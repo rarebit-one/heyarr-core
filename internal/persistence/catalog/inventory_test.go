@@ -148,6 +148,49 @@ func present(hash string, bytes int64) inventory.Entry {
 	return inventory.Entry{BlobHash: hash, State: inventory.StatePresent, BytesPresent: bytes}
 }
 
+// A placement claim can contain thousands of entries. The incremental report
+// confirms just those entries, even while another controller operation writes
+// to the database. Unmentioned rows must not be re-dated or marked missing.
+func TestLargeIncrementalReportPreservesUnmentionedReplicasDuringAnotherWrite(t *testing.T) {
+	h := newHarness(t)
+	h.seedRemotePeer(t)
+	h.exec(t, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<6000)
+		INSERT INTO blobs (hash, size, first_seen_at)
+		SELECT 'blake3:' || printf('%064x', i), 1024, ? FROM n`, stamp)
+	h.exec(t, `INSERT INTO replicas (blob_hash, peer_id, state, bytes_present, reported_at, updated_at)
+		SELECT hash, ?, 'present', 1024, ?, ? FROM blobs`, remotePeer, stamp, stamp)
+
+	entries := make([]inventory.Entry, 5000)
+	for i := range entries {
+		entries[i] = present(fmt.Sprintf("blake3:%064x", i+1), 1024)
+	}
+	ctx := context.Background()
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := h.db.Writer().ExecContext(ctx, `UPDATE peers SET name = ? WHERE id = ?`, "concurrent-peer", remotePeer)
+		writeDone <- err
+	}()
+	if _, err := h.cat.ReconcileInventory(ctx, remotePeer, report(inventory.ModeIncremental, observed, entries...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-writeDone; err != nil {
+		t.Fatal(err)
+	}
+	var confirmed, untouched, missing int
+	err := h.db.Reader().QueryRowContext(ctx, `SELECT
+		count(*) FILTER (WHERE reported_at = ?),
+		count(*) FILTER (WHERE reported_at = ?),
+		count(*) FILTER (WHERE state != 'present')
+		FROM replicas WHERE peer_id = ?`, observed.Format(time.RFC3339Nano), stamp, remotePeer).
+		Scan(&confirmed, &untouched, &missing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed != 5000 || untouched != 1000 || missing != 0 {
+		t.Fatalf("confirmed=%d untouched=%d missing=%d; want 5000, 1000, 0", confirmed, untouched, missing)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // the first non-self replicas rows this system has ever held
 
