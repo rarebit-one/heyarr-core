@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -73,6 +74,23 @@ func (c *Catalog) ReconcileInventory(ctx context.Context, peerID string, report 
 	received := receivedAt.Format(timestampFormat)
 	reportID := uuid.Must(uuid.NewV7()).String()
 
+	// An incremental report says nothing about omitted replicas. Fetch only
+	// its named hashes, rather than scanning every replica of the peer while
+	// holding the writer lock. A JSON array uses one SQLite bind parameter even
+	// for the thousands of entries in a placement claim.
+	var incrementalHashes string
+	if report.Mode == inventory.ModeIncremental {
+		hashes := make([]string, 0, len(report.Entries))
+		for _, e := range report.Entries {
+			hashes = append(hashes, e.BlobHash)
+		}
+		encoded, err := json.Marshal(hashes)
+		if err != nil {
+			return inventory.Outcome{}, fmt.Errorf("catalog: encoding inventory hashes: %w", err)
+		}
+		incrementalHashes = string(encoded)
+	}
+
 	outcome := inventory.Outcome{
 		ReportID:   reportID,
 		PeerID:     peerID,
@@ -93,7 +111,7 @@ func (c *Catalog) ReconcileInventory(ctx context.Context, peerID string, report 
 			return err
 		}
 
-		held, err := heldReplicas(ctx, tx, peerID)
+		held, err := heldReplicas(ctx, tx, peerID, incrementalHashes)
 		if err != nil {
 			return err
 		}
@@ -373,13 +391,18 @@ func (c *Catalog) emitReplicaTransition(
 
 // heldReplicas reads every `replicas` row this peer already has.
 //
-// The whole set, rather than one lookup per entry: a full report asks about
-// every blob anyway, and the absent-as-missing sweep needs rows the report did
-// NOT mention — which no per-entry lookup can find by construction.
-func heldReplicas(ctx context.Context, tx *sql.Tx, peerID string) (map[string]replicaRow, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT blob_hash, state, bytes_present, coalesce(verified_at, ''), coalesce(reported_at, '')
-		 FROM replicas WHERE peer_id = ?`, peerID)
+// A full report needs the whole set for its absent-as-missing sweep. An
+// incremental report needs only the rows it names; its encoded hash list is
+// nonempty even when the report itself has no entries (the JSON array is []).
+func heldReplicas(ctx context.Context, tx *sql.Tx, peerID, incrementalHashes string) (map[string]replicaRow, error) {
+	query := `SELECT blob_hash, state, bytes_present, coalesce(verified_at, ''), coalesce(reported_at, '')
+		 FROM replicas WHERE peer_id = ?`
+	args := []any{peerID}
+	if incrementalHashes != "" {
+		query += ` AND blob_hash IN (SELECT value FROM json_each(?))`
+		args = append(args, incrementalHashes)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: reading peer %s's replicas: %w", peerID, err)
 	}
