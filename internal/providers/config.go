@@ -431,6 +431,8 @@ type Entry struct {
 	// TITLE for attributes it does not assert structurally (ADR-0091). Off by
 	// default and meaningful only for an indexer kind; ignored elsewhere.
 	ParseTitles bool `koanf:"parse_titles"`
+	// ComicOnlyIndexers restricts Prowlarr indexers to validated comic issues.
+	ComicOnlyIndexers []ComicOnlyIndexer `koanf:"comic_only_indexers"`
 	// StallAfter is a torrent client's no-progress window (#811), as a
 	// duration ("6h"): an incomplete transfer that fetches nothing for longer
 	// is reported stalled, so its release is blocked and a fresh search runs.
@@ -486,6 +488,12 @@ type Entry struct {
 	Enabled *bool `koanf:"enabled"`
 }
 
+// ComicOnlyIndexer binds a Prowlarr instance's indexer ID to its definition.
+type ComicOnlyIndexer struct {
+	ID         int    `koanf:"id"`
+	Definition string `koanf:"definition"`
+}
+
 // PathMapping is one prefix substitution, as configuration writes it.
 //
 // Declared here rather than imported from internal/downloads because
@@ -518,7 +526,8 @@ type Resolved struct {
 	Enabled      bool
 	// ParseTitles is the resolved parse_titles flag (ADR-0091), carried to the
 	// indexer constructor. False for every non-indexer provider.
-	ParseTitles bool
+	ParseTitles       bool
+	ComicOnlyIndexers []ComicOnlyIndexer
 	// StallAfter is the resolved stall_after: zero for the default, negative
 	// for off (#811).
 	StallAfter time.Duration
@@ -600,6 +609,16 @@ func Validate(entries []Entry) ([]Resolved, error) {
 		if err := validatePathMap(name, e.PathMap); err != nil {
 			return nil, err
 		}
+		if len(e.ComicOnlyIndexers) > 0 && kind != KindProwlarr {
+			return nil, fmt.Errorf("provider %q: comic_only_indexers requires Prowlarr", name)
+		}
+		seenComicIDs := make(map[int]bool)
+		for _, indexer := range e.ComicOnlyIndexers {
+			if indexer.ID <= 0 || strings.TrimSpace(indexer.Definition) == "" || seenComicIDs[indexer.ID] {
+				return nil, fmt.Errorf("provider %q: invalid comic_only_indexers entry", name)
+			}
+			seenComicIDs[indexer.ID] = true
+		}
 
 		stallAfter, err := resolveStallAfter(name, e.StallAfter)
 		if err != nil {
@@ -615,18 +634,19 @@ func Validate(entries []Entry) ([]Resolved, error) {
 		}
 
 		out = append(out, Resolved{
-			Name:         name,
-			Kind:         kind,
-			Endpoint:     endpoint,
-			Credential:   credential,
-			Capabilities: caps,
-			PathMap:      e.PathMap,
-			Label:        strings.TrimSpace(e.Label),
-			Enabled:      enabled,
-			ParseTitles:  e.ParseTitles,
-			StallAfter:   stallAfter,
-			DownloadDir:  downloadDir,
-			Offers:       offers,
+			Name:              name,
+			Kind:              kind,
+			Endpoint:          endpoint,
+			Credential:        credential,
+			Capabilities:      caps,
+			PathMap:           e.PathMap,
+			Label:             strings.TrimSpace(e.Label),
+			Enabled:           enabled,
+			ParseTitles:       e.ParseTitles,
+			ComicOnlyIndexers: e.ComicOnlyIndexers,
+			StallAfter:        stallAfter,
+			DownloadDir:       downloadDir,
+			Offers:            offers,
 		})
 	}
 	return out, nil

@@ -201,6 +201,8 @@ const (
 // A VALUE with no transport in it. A provider turns this into whatever its
 // service wants; nothing here knows or cares what that is.
 type Query struct {
+	// ComicIssue is set only after validating an explicit immutable issue identity.
+	ComicIssue bool
 	// Title is the work's title, already normalised by the caller.
 	Title string
 	// Artist narrows music searches; it does not establish recording identity.
