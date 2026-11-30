@@ -1,0 +1,173 @@
+package identification
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// ComicIssueTarget identifies only explicitly marked comic issues. Other books,
+// including numbered titles and series, are not interpreted as comic issues.
+type ComicIssueTarget struct {
+	Series string `json:"series"`
+	Number int    `json:"number"`
+	// Year is the requested issue's publication year, not a volume start year.
+	// Matching names must independently state it after the issue number.
+	Year int `json:"year"`
+}
+
+var comicWords = regexp.MustCompile(`[[:alnum:]]+`)
+var comicAmbiguousSuffix = regexp.MustCompile(`(?i)^[[:space:]_.\-/]*(?:#|issue[[:space:]_.\-/]*)?[0-9]{1,3}(?:[^0-9]|$)`)
+var comicFourDigitRange = regexp.MustCompile(`^[[:space:]]*[-/][[:space:]]*[0-9]{4}(?:[^0-9]|$)`)
+var comicExtraNumber = regexp.MustCompile(`(?:^|[^[:alnum:]])[0-9]{1,3}(?:[^[:alnum:]]|$)`)
+var comicExtraMarkedIssue = regexp.MustCompile(`(?i)(?:#|\bissue[[:space:]_.\-/]*)[0-9]+`)
+var comicYear = regexp.MustCompile(`[12][0-9]{3}`)
+
+// ParseComicIssueTarget accepts explicit work metadata only; legacy titles and
+// keys cannot safely distinguish issue requests from ordinary numbered books.
+func ParseComicIssueTarget(attrs string) (target ComicIssueTarget, marked bool, err error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(attrs), &m); err != nil {
+		return target, false, fmt.Errorf("invalid work attributes: %w", err)
+	}
+	raw, marked := m["comic_issue"]
+	if !marked {
+		return target, false, nil
+	}
+	if string(raw) == "null" || json.Unmarshal(raw, &target) != nil || ValidateComicIssue(target) != nil {
+		return ComicIssueTarget{}, true, fmt.Errorf("invalid explicit comic issue target")
+	}
+	target.Series = strings.TrimSpace(target.Series)
+	return target, true, nil
+}
+
+func ValidateComicIssue(target ComicIssueTarget) error {
+	if strings.TrimSpace(target.Series) == "" || len(target.Series) > 200 || hasNonASCII(target.Series) || len(comicWords.FindAllString(target.Series, -1)) == 0 || target.Number <= 0 || target.Number > 9999 || target.Year < 1800 || target.Year > 2199 {
+		return fmt.Errorf("comic issue requires a series, issue number and publication year")
+	}
+	return nil
+}
+
+// Until Unicode name matching is defined, rejecting unsupported scripts is
+// safer than silently discarding characters and matching another series.
+func hasNonASCII(s string) bool {
+	for _, r := range s {
+		if r > 127 {
+			return true
+		}
+	}
+	return false
+}
+
+// ComicIssueKey is a distinct, stable identity; ordinary books never use it.
+func ComicIssueKey(target ComicIssueTarget) (string, error) {
+	if err := ValidateComicIssue(target); err != nil {
+		return "", err
+	}
+	series := strings.ToLower(strings.Join(strings.Fields(target.Series), " "))
+	b := fmt.Sprintf("%s\x00%d\x00%d", series, target.Number, target.Year)
+	return fmt.Sprintf("comic-issue:%x", sha256.Sum256([]byte(b))), nil
+}
+
+// ComicIssueMatchesName requires the entire series name and a single explicit
+// issue immediately following it. It deliberately does not accept a year, pack,
+// range, abbreviated series or unnumbered file as proof of an issue.
+type ComicIssueMatcher struct {
+	target ComicIssueTarget
+	re     *regexp.Regexp
+}
+
+// NewComicIssueMatcher compiles the bounded pattern once per batch.
+func NewComicIssueMatcher(target ComicIssueTarget) (*ComicIssueMatcher, error) {
+	if err := ValidateComicIssue(target); err != nil {
+		return nil, err
+	}
+	words := comicWords.FindAllString(target.Series, -1)
+	parts := make([]string, len(words))
+	for i, word := range words {
+		parts[i] = regexp.QuoteMeta(word)
+	}
+	series := strings.Join(parts, `[^[:alnum:]]+`)
+	// Require the series at the start: accepting it as a suffix would confuse
+	// "Alien" with "Predator vs Alien" or "The Art of Alien".
+	pattern := `(?i)^` + series + `[^[:alnum:]]+(?:issue[^[:alnum:]]*)?#?0*` + strconv.Itoa(target.Number) + `(?:$|[^[:alnum:]])`
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	return &ComicIssueMatcher{target: target, re: re}, nil
+}
+
+func ComicIssueMatchesName(target ComicIssueTarget, name string) bool {
+	m, err := NewComicIssueMatcher(target)
+	return err == nil && m.MatchesName(name)
+}
+
+func (m *ComicIssueMatcher) MatchesName(name string) bool {
+	if len(name) > 4096 || hasNonASCII(name) {
+		return false
+	}
+	loc := m.re.FindStringIndex(name)
+	if loc == nil {
+		return false
+	}
+	// Refuse a range or a second issue (003-005, 003.5, 003 #4) rather
+	// than guessing. A four-digit publication year is allowed.
+	if loc[1] > 0 && loc[1] < len(name) && comicAmbiguousSuffix.MatchString(name[loc[1]-1:]) {
+		return false
+	}
+	if comicFourDigitRange.MatchString(name[loc[1]-1:]) {
+		return false
+	}
+	// Also reject a second issue after intervening text or a publication year.
+	// A 4-digit year alone is not an issue and is ignored by this test.
+	if comicExtraNumber.MatchString(name[loc[1]:]) || comicExtraMarkedIssue.MatchString(name[loc[1]:]) {
+		return false
+	}
+	// The same series and issue number can be republished in multiple years.
+	// Require independent positive year evidence after the issue token, and
+	// reject conflicting publication years rather than guessing an edition.
+	suffix := name[loc[1]-1:]
+	seenYear := false
+	alnum := func(b byte) bool { return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
+	for _, pos := range comicYear.FindAllStringIndex(suffix, -1) {
+		if pos[0] > 0 && alnum(suffix[pos[0]-1]) || pos[1] < len(suffix) && alnum(suffix[pos[1]]) {
+			continue
+		}
+		seenYear = true
+		if suffix[pos[0]:pos[1]] != strconv.Itoa(m.target.Year) {
+			return false
+		}
+	}
+	if !seenYear {
+		return false
+	}
+	return true
+}
+
+// ComicIssueMatchesFile requires a comic archive filename, not its enclosing
+// directory, to identify the target. This is filename evidence, not content
+// authentication: a deliberately mislabeled archive cannot be detected here.
+func ComicIssueMatchesFile(target ComicIssueTarget, name string) bool {
+	m, err := NewComicIssueMatcher(target)
+	return err == nil && m.MatchesFile(name)
+}
+
+func (m *ComicIssueMatcher) MatchesFile(name string) bool {
+	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
+		name = name[i+1:]
+	}
+	dot := strings.LastIndexByte(name, '.')
+	if dot < 0 {
+		return false
+	}
+	switch strings.ToLower(name[dot:]) {
+	case ".cbz", ".cbr", ".cb7", ".cbt":
+		return m.MatchesName(name[:dot])
+	default:
+		return false
+	}
+}

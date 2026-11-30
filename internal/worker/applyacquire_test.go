@@ -156,6 +156,24 @@ func TestASiblingsAcquireOpBecomesASelectedWantAndAQueuedGrab(t *testing.T) {
 	}
 }
 
+func TestComicIssueAcquireFromSiblingIsNotApplied(t *testing.T) {
+	h := newApplyHarness(t)
+	hash := h.receive(t, h.sibling, "book", "comic-issue:test", siblingAcquire())
+	if err := h.apply(t); err != nil {
+		t.Fatal(err)
+	}
+	if h.pendingGrabs(t) != 0 {
+		t.Fatal("comic issue queued a peer acquisition")
+	}
+	all, err := h.cat.FanOutApplications(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := all[hash]; ok {
+		t.Fatal("comic issue was applied without peer capability")
+	}
+}
+
 // TestOwnOpsAreNotApplied: the origin's own op is in its log too; it is
 // recorded as own and never fans out to itself.
 func TestOwnOpsAreNotApplied(t *testing.T) {

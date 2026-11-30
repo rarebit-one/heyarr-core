@@ -10,6 +10,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/internal/api/resources"
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
+	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 )
 
@@ -58,17 +59,18 @@ func decodeArgs(raw json.RawMessage, into any) error {
 
 // wantContentArgs is what wantContent decodes (held to its schema by schemaargs_test.go).
 type wantContentArgs struct {
-	WorkID         string `json:"work_id"`
-	Title          string `json:"title"`
-	ContentType    string `json:"content_type"`
-	Artist         string `json:"artist"`
-	RecordingID    string `json:"recording_id"`
-	Year           int    `json:"year"`
-	StoreRef       string `json:"store_ref"`
-	Platform       string `json:"platform"`
-	QualityProfile string `json:"quality_profile"`
-	Monitor        *bool  `json:"monitor"`
-	Reason         string `json:"reason"`
+	WorkID         string                           `json:"work_id"`
+	Title          string                           `json:"title"`
+	ContentType    string                           `json:"content_type"`
+	Artist         string                           `json:"artist"`
+	RecordingID    string                           `json:"recording_id"`
+	ComicIssue     *identification.ComicIssueTarget `json:"comic_issue"`
+	Year           int                              `json:"year"`
+	StoreRef       string                           `json:"store_ref"`
+	Platform       string                           `json:"platform"`
+	QualityProfile string                           `json:"quality_profile"`
+	Monitor        *bool                            `json:"monitor"`
+	Reason         string                           `json:"reason"`
 }
 
 // storeRefForExisting routes store_ref: onto the request for an existing work,
@@ -95,6 +97,9 @@ func (s *Server) wantContent(ctx context.Context, raw json.RawMessage) (any, err
 	if (args.Artist != "" || args.RecordingID != "") && (args.Title == "" || args.WorkID != "") {
 		return nil, invalidParams("artist and recording_id require a title descriptor and cannot be supplied with work_id")
 	}
+	if args.ComicIssue != nil && (args.Title == "" || args.WorkID != "") {
+		return nil, invalidParams("comic_issue requires a title descriptor and cannot be supplied with work_id")
+	}
 
 	req := resources.WantContentRequest{
 		WorkID:         args.WorkID,
@@ -108,6 +113,7 @@ func (s *Server) wantContent(ctx context.Context, raw json.RawMessage) (any, err
 			ContentType: args.ContentType,
 			Artist:      args.Artist,
 			RecordingID: args.RecordingID,
+			ComicIssue:  args.ComicIssue,
 			Title:       args.Title,
 			Year:        args.Year,
 			StoreRef:    args.StoreRef,

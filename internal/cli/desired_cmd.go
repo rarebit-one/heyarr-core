@@ -87,6 +87,8 @@ func newDesiredAddCommand(_ Options, configPath *string) *cobra.Command {
 		noMonitor   bool
 		storeRef    string
 		platform    string
+		comicSeries string
+		comicNumber int
 	)
 	cmd := &cobra.Command{
 		Use:   "add <title>",
@@ -113,6 +115,9 @@ content under the same profile twice is one want written twice, and is refused.`
 				return fmt.Errorf("--content-type is required when wanting by title " +
 					"(movie, series, music, book)")
 			}
+			if (comicSeries != "" || comicNumber != 0) && (workID != "" || contentType != "book" || comicSeries == "" || comicNumber <= 0 || year <= 0) {
+				return fmt.Errorf("comic issues require a title, --content-type book, --comic-series, --comic-issue and publication --year")
+			}
 			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				req := client.CreateDesiredRequest{
 					WorkID:         workID,
@@ -128,6 +133,9 @@ content under the same profile twice is one want written twice, and is refused.`
 					req.Work = &client.WorkDescriptor{
 						ContentType: contentType, Title: args[0], Year: year,
 						StoreRef: storeRef, Platform: platform,
+					}
+					if comicSeries != "" {
+						req.Work.ComicIssue = &client.ComicIssueTarget{Series: comicSeries, Number: comicNumber, Year: year}
 					}
 				}
 				if noMonitor {
@@ -155,6 +163,8 @@ content under the same profile twice is one want written twice, and is refused.`
 	cmd.Flags().StringVar(&contentType, "content-type", "",
 		"what this is: "+contentTypeList()+" (required when wanting by title)")
 	cmd.Flags().IntVar(&year, "year", 0, "the year, when it is part of the identity")
+	cmd.Flags().StringVar(&comicSeries, "comic-series", "", "explicit comic series name (ASCII only)")
+	cmd.Flags().IntVar(&comicNumber, "comic-issue", 0, "explicit comic issue number; --year is the issue publication year")
 	cmd.Flags().StringVar(&storeRef, "store-ref", "",
 		"a game's store and the store's name for it, e.g. gog:the_witcher_3 — fetched from that store")
 	cmd.Flags().StringVar(&platform, "platform", "",

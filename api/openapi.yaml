@@ -11818,6 +11818,19 @@ components:
           type: string
           description: "`movie`, `series`, `music`, `book`, … (§12)."
         title: { type: string }
+        comic_issue:
+          type: object
+          description: |
+            Explicit local-only identity for a single comic issue. The title
+            must be `series #number` and year must equal the publication year.
+            Search and ingest require matching series, issue and publication
+            year in the file name. This is filename evidence, not verification
+            of archive contents. Currently only ASCII names are supported.
+          required: [series, number, year]
+          properties:
+            series: { type: string }
+            number: { type: integer, minimum: 1, maximum: 9999 }
+            year: { type: integer, minimum: 1800, maximum: 2199 }
         artist:
           type: string
           description: Artist for a recording-specific music request; required with recording_id.

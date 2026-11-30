@@ -62,6 +62,7 @@ func (h *Handler) handlePublications(w http.ResponseWriter, r *http.Request) {
 		JOIN assets a ON a.edition_id = e.id AND a.blob_hash IS NOT NULL AND a.role = 'primary'
 		JOIN blobs b ON b.hash = a.blob_hash
 		WHERE w.content_type IN ('book', 'document')
+		  AND (w.work_key NOT LIKE 'comic-issue:%' OR json_extract(w.attributes, '$.comic_matched_blob')=a.blob_hash)
 		ORDER BY w.sort_title, w.id, e.edition_type, e.id, a.id
 		LIMIT 5000`)
 	if err != nil {

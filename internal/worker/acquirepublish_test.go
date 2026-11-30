@@ -511,3 +511,14 @@ func TestRecordingAcquisitionDoesNotPublishToOlderPeers(t *testing.T) {
 		t.Fatal("recording was published without peer capability")
 	}
 }
+
+func TestComicIssueAcquisitionDoesNotPublishToOlderPeers(t *testing.T) {
+	facts := catalog.AcquireFacts{WorkKey: "comic-issue:test", CandidateID: "good"}
+	pub, ops := newPublisher(t, facts)
+	if err := pub.Publish(context.Background(), "want", "good", providers.Transfer{ID: fakeInfohash}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ops.recorded) != 0 {
+		t.Fatal("comic issue was published without peer capability")
+	}
+}

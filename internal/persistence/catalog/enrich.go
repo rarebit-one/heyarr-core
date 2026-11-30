@@ -301,7 +301,7 @@ func (c *Catalog) CorrectWorkIdentity(
 			return fmt.Errorf("catalog: the work to correct is gone: %w", err)
 		}
 
-		if strings.HasPrefix(workKey, "music-recording:") {
+		if strings.HasPrefix(workKey, "music-recording:") || strings.HasPrefix(workKey, "comic-issue:") {
 			return nil // album enrichment cannot rename a recording-specific request
 		}
 

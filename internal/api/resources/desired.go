@@ -158,10 +158,13 @@ type WantContentRequest struct {
 // WorkDescriptor names content semantically, whether or not it exists.
 type WorkDescriptor struct {
 	ContentType string `json:"content_type"`
-	Artist      string `json:"artist"`
-	RecordingID string `json:"recording_id"`
-	Title       string `json:"title"`
-	Year        int    `json:"year"`
+	// ComicIssue explicitly identifies one published issue; never inferred
+	// from a numbered title. It creates a distinct, currently local-only work.
+	ComicIssue  *identification.ComicIssueTarget `json:"comic_issue,omitempty"`
+	Artist      string                           `json:"artist"`
+	RecordingID string                           `json:"recording_id"`
+	Title       string                           `json:"title"`
+	Year        int                              `json:"year"`
 	// StoreRef names a game on the store it is owned on, as a tagged source
 	// ("gog:<gamename>", ADR-0120). It is the store's identity for the game, so
 	// it is matched BEFORE the title — the store's name for a game is exact
@@ -944,6 +947,21 @@ func (a *API) resolveWorkDescriptor(ctx context.Context, tx *sql.Tx, d WorkDescr
 	}
 
 	key, sortTitle := identification.Describe(contentType, title, d.Year)
+	if d.ComicIssue != nil {
+		if contentType != identification.Book || d.Year != d.ComicIssue.Year || artist != "" || recordingID != "" || d.StoreRef != "" || d.Platform != "" {
+			return "", &badRequest{errors.New("comic_issue requires a book with the same publication year and no other identity")}
+		}
+		var keyErr error
+		key, keyErr = identification.ComicIssueKey(*d.ComicIssue)
+		if keyErr != nil {
+			return "", &badRequest{keyErr}
+		}
+		canonical := fmt.Sprintf("%s #%d", strings.TrimSpace(d.ComicIssue.Series), d.ComicIssue.Number)
+		if !strings.EqualFold(strings.Join(strings.Fields(title), " "), strings.Join(strings.Fields(canonical), " ")) {
+			return "", &badRequest{errors.New("comic issue title must match its series and issue number")}
+		}
+		title = canonical
+	}
 	if contentType == identification.ROM {
 		key, sortTitle = romKey, romSort
 	}
@@ -955,6 +973,20 @@ func (a *API) resolveWorkDescriptor(ctx context.Context, tx *sql.Tx, d WorkDescr
 		contentType, key).Scan(&id)
 	switch {
 	case err == nil:
+		if d.ComicIssue != nil {
+			var raw string
+			if err := tx.QueryRowContext(ctx, `SELECT attributes FROM works WHERE id = ?`, id).Scan(&raw); err != nil {
+				return "", err
+			}
+			existing, marked, parseErr := identification.ParseComicIssueTarget(raw)
+			if parseErr != nil || !marked {
+				return "", &badRequest{errors.New("existing comic issue has invalid identity metadata")}
+			}
+			existingKey, keyErr := identification.ComicIssueKey(existing)
+			if keyErr != nil || existingKey != key {
+				return "", &badRequest{errors.New("existing comic issue identity does not match")}
+			}
+		}
 		if recordingID != "" {
 			var existingTitle, existingAttrs string
 			if err := tx.QueryRowContext(ctx, `SELECT title, attributes FROM works WHERE id = ?`, id).Scan(&existingTitle, &existingAttrs); err != nil {
@@ -982,15 +1014,26 @@ func (a *API) resolveWorkDescriptor(ctx context.Context, tx *sql.Tx, d WorkDescr
 		year = d.Year
 	}
 	attrs := "{}"
+	if d.ComicIssue != nil {
+		encoded, err := json.Marshal(map[string]any{"comic_issue": d.ComicIssue})
+		if err != nil {
+			return "", err
+		}
+		attrs = string(encoded)
+	}
 	if recordingID != "" {
 		encoded, _ := json.Marshal(map[string]string{"artist": artist, "recording_id": recordingID})
 		attrs = string(encoded)
+	}
+	displayTitle := identification.DisplayTitle(contentType, title)
+	if d.ComicIssue != nil {
+		displayTitle = title
 	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO works (id, content_type, work_key, title, sort_title, year,
 			attributes, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, contentType, key, identification.DisplayTitle(contentType, title), sortTitle, year, attrs, now, now)
+		id, contentType, key, displayTitle, sortTitle, year, attrs, now, now)
 	if err != nil {
 		return "", err
 	}

@@ -23,6 +23,8 @@ heyarr desired add <title> [flags]
 
 ```
       --addr string               where the API is: a unix socket path, unix:///path, http://host:port or host:port (default: the unix socket in the data directory)
+      --comic-issue int           explicit comic issue number; --year is the issue publication year
+      --comic-series string       explicit comic series name (ASCII only)
       --content-type string       what this is: movie, series, music, book, document, game, rom (required when wanting by title)
       --edition-id string         want one edition — a season, a particular release — rather than the whole work
       --json[=true|false]         emit machine-readable JSON

@@ -12,6 +12,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/domain/desired"
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
 	"github.com/rarebit-one/heyarr-core/internal/domain/policy"
+	"github.com/rarebit-one/heyarr-core/internal/events"
 )
 
 // Content and peer reconciliation (§56, §57).
@@ -120,19 +121,7 @@ func (c *Catalog) ReconcileDesired(ctx context.Context, desiredItemID string) (R
 		}
 	}
 
-	before, err := c.Acquisition(ctx, desiredItemID)
-	if err != nil {
-		return ReconcileResult{}, err
-	}
-
-	// Content satisfaction is a statement about managed bytes, so a want that
-	// holds nothing cannot be satisfied — and the `managed` fact has to move
-	// with it, or the state fails its own validation.
-	if err := c.setManaged(ctx, desiredItemID, len(assets) > 0); err != nil {
-		return ReconcileResult{}, err
-	}
-
-	after, err := c.SetSatisfaction(ctx, desiredItemID, content.Satisfaction, placement.Satisfaction)
+	after, changed, err := c.recordReconcileState(ctx, desiredItemID, len(assets) > 0, content.Satisfaction, placement.Satisfaction)
 	if err != nil {
 		return ReconcileResult{}, err
 	}
@@ -152,36 +141,51 @@ func (c *Catalog) ReconcileDesired(ctx context.Context, desiredItemID string) (R
 		Content:           content,
 		Placement:         placement,
 		PlacementUnproven: soleSelf,
-		Changed:           after.State != before.State,
+		Changed:           changed,
 		State:             after.State,
 	}, nil
 }
 
-// setManaged records whether Heyarr holds bytes for this want.
-//
-// It is written before the axes because Validate refuses "content satisfied
-// while holding nothing", and the two have to move together or the write is
-// rejected by the state machine that exists to catch exactly that.
-func (c *Catalog) setManaged(ctx context.Context, desiredItemID string, managed bool) error {
-	flag := 0
-	if managed {
-		flag = 1
-	}
+// recordReconcileState updates managed and both axes together and publishes
+// exactly the durable event describing the final visible state.
+func (c *Catalog) recordReconcileState(ctx context.Context, desiredItemID string, managed bool, content, placement acquisition.Satisfaction) (AcquisitionRecord, bool, error) {
 	now := c.clock.Now().Format(timestampFormat)
-	return c.db.InTx(ctx, func(tx *sql.Tx) error {
-		// Only clears content when it has to. Setting managed = 0 while
-		// content says satisfied would violate the CHECK, so the two move in
-		// one statement.
-		_, err := tx.ExecContext(ctx, `
-			UPDATE acquisition_state
-			   SET managed = ?,
-			       content = CASE WHEN ? = 0 AND content = 'satisfied' THEN 'not_satisfied' ELSE content END,
-			       placement = CASE WHEN ? = 0 AND content = 'satisfied' THEN 'unknown' ELSE placement END,
-			       updated_at = ?
-			 WHERE desired_item_id = ?`,
-			flag, flag, flag, now, desiredItemID)
-		return err
+	var rec AcquisitionRecord
+	var ev events.Event
+	changed := false
+	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
+		before, err := acquisitionInTx(ctx, tx, desiredItemID)
+		if err != nil {
+			return err
+		}
+		after := before.State
+		after.Managed, after.Content, after.Placement = managed, content, placement
+		if err := after.Validate(); err != nil {
+			return err
+		}
+		rec = AcquisitionRecord{DesiredItemID: desiredItemID, State: after, Detail: before.Detail}
+		if after == before.State {
+			return nil
+		}
+		if err := writeAcquisition(ctx, tx, desiredItemID, after, before.Detail, now, false); err != nil {
+			return err
+		}
+		ev, err = c.events.EmitTx(ctx, tx, events.TypeAcquisitionSatisfaction, "desired_item", desiredItemID, map[string]any{
+			"desired_item_id": desiredItemID, "content": string(after.Content), "placement": string(after.Placement), "state": after.Name(), "was": before.State.Name(),
+		})
+		if err != nil {
+			return err
+		}
+		changed = true
+		return nil
 	})
+	if err != nil {
+		return AcquisitionRecord{}, false, err
+	}
+	if changed {
+		c.events.Publish(ev)
+	}
+	return rec, changed, nil
 }
 
 // desiredWant is the slice of a DesiredItem reconciliation needs.
@@ -190,6 +194,7 @@ type desiredWant struct {
 	scope            string
 	workID           string
 	workKey          string
+	workAttrs        string
 	editionID        string
 	itemID           string
 	aspect           string
@@ -201,9 +206,9 @@ func (c *Catalog) desiredForReconcile(ctx context.Context, id string) (desiredWa
 	var w desiredWant
 	var edition, item sql.NullString
 	err := c.db.Reader().QueryRowContext(ctx, `
-		SELECT d.id, d.scope, d.work_id, d.edition_id, d.item_id, d.aspect, d.language, d.quality_profile_id, w.work_key
+		SELECT d.id, d.scope, d.work_id, d.edition_id, d.item_id, d.aspect, d.language, d.quality_profile_id, w.work_key, w.attributes
 		FROM desired_items d JOIN works w ON w.id = d.work_id WHERE d.id = ?`, id).
-		Scan(&w.id, &w.scope, &w.workID, &edition, &item, &w.aspect, &w.language, &w.qualityProfileID, &w.workKey)
+		Scan(&w.id, &w.scope, &w.workID, &edition, &item, &w.aspect, &w.language, &w.qualityProfileID, &w.workKey, &w.workAttrs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return desiredWant{}, fmt.Errorf("catalog: no desired item %s: %w", id, err)
 	}
@@ -277,6 +282,21 @@ func (c *Catalog) assetsAndPackagesForWant(
 		assets, err := c.subtitleAssetsForWant(ctx, w)
 		return assets, nil, err
 	}
+	var issue *identification.ComicIssueMatcher
+	if strings.HasPrefix(w.workKey, "comic-issue:") {
+		target, marked, err := identification.ParseComicIssueTarget(w.workAttrs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("catalog: invalid comic issue target: %w", err)
+		}
+		key, keyErr := identification.ComicIssueKey(target)
+		if !marked || keyErr != nil || key != w.workKey {
+			return nil, nil, fmt.Errorf("catalog: comic issue identity is missing or inconsistent")
+		}
+		issue, err = identification.NewComicIssueMatcher(target)
+		if err != nil {
+			return nil, nil, fmt.Errorf("catalog: invalid comic issue matcher: %w", err)
+		}
+	}
 
 	// The scope of the want decides which assets can satisfy it. An item-scoped
 	// want (a series episode, ADR-0086) is satisfied ONLY by an asset linked to
@@ -305,7 +325,7 @@ func (c *Catalog) assetsAndPackagesForWant(
 		       b.size,
 		       e.edition_type, e.language, e.attributes,
 		       p.container, p.bitrate_bps, p.streams,
-		       a.role, a.source_path, wk.content_type
+		       a.role, a.source_path, wk.content_type, a.filename
 		FROM assets a
 		JOIN editions e ON e.id = a.edition_id
 		JOIN works wk ON wk.id = e.work_id
@@ -314,6 +334,7 @@ func (c *Catalog) assetsAndPackagesForWant(
 		WHERE ` + where + `
 		  AND a.missing_since IS NULL
           AND (wk.work_key NOT LIKE 'music-recording:%' OR json_extract(wk.attributes, '$.metadata_matched_blob') = a.blob_hash)
+		  AND (wk.work_key NOT LIKE 'comic-issue:%' OR json_extract(wk.attributes, '$.comic_matched_blob') = a.blob_hash)
 		ORDER BY a.id`
 
 	rows, err := c.db.Reader().QueryContext(ctx, stmt, args...)
@@ -333,12 +354,22 @@ func (c *Catalog) assetsAndPackagesForWant(
 			editionAttrs           sql.NullString
 			container, streamsJSON sql.NullString
 			role, sourcePath       sql.NullString
+			filename               sql.NullString
 			workContentType        string
 		)
 		if err := rows.Scan(&id, &sourceClass, &blobHash, &size,
 			&editionType, &language, &editionAttrs, &container, &bitrate, &streamsJSON,
-			&role, &sourcePath, &workContentType); err != nil {
+			&role, &sourcePath, &workContentType, &filename); err != nil {
 			return nil, nil, err
+		}
+		if issue != nil {
+			name := filename.String
+			if strings.TrimSpace(name) == "" {
+				name = sourcePath.String
+			}
+			if !issue.MatchesFile(name) {
+				continue
+			}
 		}
 		// A ROM want is satisfied by a dump, never by the cover art or a cue
 		// sheet beside it (ADR-0121): `rom-indexed` judges size alone, and any

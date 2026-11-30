@@ -72,6 +72,11 @@ var schemaWantContent = obj(map[string]any{
 	"content_type": str("Required with title: movie, series, music, book, document, game, rom."),
 	"artist":       str("For a recording-specific music request, supply its artist together with recording_id."),
 	"recording_id": str("Canonical MusicBrainz recording UUID. Automatic acquisition and satisfaction are disabled until audio verification is supported."),
+	"comic_issue": obj(map[string]any{
+		"series": str("Exact ASCII series name, including any year in the name."),
+		"number": integer("Positive issue number."),
+		"year":   integer("Publication year that must also appear in the release and archive filename."),
+	}, "series", "number", "year"),
 	"year": integer("Part of the identity when known. A year inside the title is " +
 		"understood too; an explicit one wins."),
 	"store_ref": str("For a game: the store it is owned on and the store's own name " +

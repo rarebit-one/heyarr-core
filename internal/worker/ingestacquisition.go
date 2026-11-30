@@ -84,6 +84,7 @@ type IngestAcquisitionStore interface {
 	SelectedCandidate(ctx context.Context, desiredItemID string) (catalog.Candidate, error)
 	RecordVerifiedStoreEditions(ctx context.Context, editionIDs []string, pkg catalog.VerifiedStorePackage) error
 	RecordMusicMetadataMatch(ctx context.Context, workID, assetID, hash string) error
+	RecordComicFilenameMatch(ctx context.Context, workID, assetID, hash string) error
 	BlobSize(ctx context.Context, blobHash string) (int64, error)
 	HoldAcquisitionForRepair(ctx context.Context, id, detail string) error
 	SetAssetItem(ctx context.Context, assetID, itemID string) error
@@ -189,6 +190,13 @@ func IngestAcquisitionHandler(
 			return failAcquisition(ctx, cat, payload.DesiredItemID, acq,
 				catalog.BlockVerificationFailed, verifyErr, log)
 		}
+		if sc.ComicIssue != nil {
+			batch, verifyErr = selectComicIssueArtifact(batch, *sc.ComicIssue)
+			if verifyErr != nil {
+				return failAcquisition(ctx, cat, payload.DesiredItemID, acq,
+					catalog.BlockVerificationFailed, verifyErr, log)
+			}
+		}
 
 		if sc.RecordingID != "" {
 			batch, err = selectMusicArtifact(ctx, pipeline, batch, sc.Title, sc.Artist)
@@ -237,6 +245,11 @@ func IngestAcquisitionHandler(
 		if sc.RecordingID != "" && len(results) == 1 && results[0].AssetID != "" {
 			if err := cat.RecordMusicMetadataMatch(ctx, results[0].WorkID, results[0].AssetID, results[0].BlobHash); err != nil {
 				return fmt.Errorf("recording music tag match: %w", err)
+			}
+		}
+		if sc.ComicIssue != nil && len(results) == 1 && results[0].AssetID != "" {
+			if err := cat.RecordComicFilenameMatch(ctx, results[0].WorkID, results[0].AssetID, results[0].BlobHash); err != nil {
+				return fmt.Errorf("recording comic filename match: %w", err)
 			}
 		}
 
