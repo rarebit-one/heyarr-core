@@ -3,7 +3,6 @@ package providers
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/url"
 	"path"
 	"strings"
@@ -681,7 +680,7 @@ func canonicalProwlarrEndpoint(u *url.URL) string {
 			port = "80"
 		}
 	}
-	return strings.ToLower(u.Scheme) + "://" + net.JoinHostPort(host, port) + path.Clean("/"+u.Path)
+	return strings.ToLower(u.Scheme) + "\x00" + host + "\x00" + port + "\x00" + path.Clean("/"+u.Path)
 }
 
 // resolveOffers turns a fake's canned answers into domain candidates.
