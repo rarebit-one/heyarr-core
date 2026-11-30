@@ -173,6 +173,12 @@ unavailable indexers and an empty eligible set fail the search rather than
 falling back to an unrestricted search. With no configured IDs, behavior is
 unchanged. Legacy numbered book wants are ordinary requests and must be
 individually converted to explicit comic issues to use these sources.
+The provider health check also requires all restricted IDs to be enabled and
+correctly identified, and at least one indexer eligible for ordinary searches.
+Adding a restriction before enabling its indexer makes the provider unhealthy
+and blocks its searches until Prowlarr is ready; stage both settings together.
+Before rollout, verify multi-indexer query binding against an isolated instance
+of the actual Prowlarr version; the automated tests exercise an HTTP fixture.
 The restriction applies only to this provider. Equivalent enabled Prowlarr
 endpoints are rejected when either has restrictions, to prevent inconsistent
 duplicate entries. Hostname aliases, reverse proxies and different network

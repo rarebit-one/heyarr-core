@@ -110,3 +110,30 @@ func TestProwlarrRestrictedKeepsSourceAndProvider(t *testing.T) {
 		t.Fatalf("candidate lost source/provider/protocol: %+v", got[0])
 	}
 }
+
+func TestProwlarrRestrictedHealthChecksEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		name, list string
+		healthy    bool
+	}{
+		{"valid", `[{"id":1,"enable":true,"definitionName":"general"},{"id":7,"enable":true,"definitionName":"comics"}]`, true},
+		{"disabled", `[{"id":1,"enable":true},{"id":7,"enable":false,"definitionName":"comics"}]`, false},
+		{"missing", `[{"id":1,"enable":true}]`, false},
+		{"changed", `[{"id":1,"enable":true},{"id":7,"enable":true,"definitionName":"other"}]`, false},
+		{"no ordinary eligible", `[{"id":7,"enable":true,"definitionName":"comics"}]`, false},
+		{"invalid list", `null`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, tc.list) }))
+			defer srv.Close()
+			c, err := NewProwlarr(ProwlarrOptions{Name: "test", Endpoint: srv.URL, ComicOnlyIndexers: []providers.ComicOnlyIndexer{{ID: 7, Definition: "comics"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := c.Check(t.Context())
+			if h.Healthy != tc.healthy {
+				t.Fatalf("health=%+v", h)
+			}
+		})
+	}
+}

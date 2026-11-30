@@ -836,3 +836,25 @@ func TestPeerPullDefaultsOff(t *testing.T) {
 		t.Fatalf("opt-in = %+v", cfg.Acquisition.PeerPull)
 	}
 }
+
+func TestLoadProwlarrComicOnlyIndexers(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `providers:
+  - name: aggregator
+    type: prowlarr
+    endpoint: http://localhost:9696
+    api_key: key
+    comic_only_indexers:
+      - id: 7
+        definition: example-comics
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Providers) != 1 || len(cfg.Providers[0].ComicOnlyIndexers) != 1 {
+		t.Fatalf("missing configured indexer: %+v", cfg.Providers)
+	}
+	got := cfg.Providers[0].ComicOnlyIndexers[0]
+	if got.ID != 7 || got.Definition != "example-comics" {
+		t.Fatalf("indexer = %+v", got)
+	}
+}

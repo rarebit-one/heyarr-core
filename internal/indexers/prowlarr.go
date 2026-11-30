@@ -218,6 +218,15 @@ func (c *prowlarrClient) indexerPrivacyMap(ctx context.Context) (map[int]string,
 // and that is a different, actionable state from "unreachable". Returns a Health
 // rather than an error because "unreachable" is a REPORT, not a failed call.
 func (c *prowlarrClient) Check(ctx context.Context) providers.Health {
+	if len(c.comicOnly) > 0 {
+		allowed, _, err := c.restrictedSearchIndexers(ctx, false)
+		if err != nil {
+			return providers.Unhealthy(err.Error(), c.now())
+		}
+		h := providers.Healthy("v1", c.now())
+		h.Detail = fmt.Sprintf("reachable — Prowlarr, %d indexers eligible for ordinary searches; comic restrictions valid", len(allowed))
+		return h
+	}
 	body, err := c.get(ctx, "/api/v1/indexer", nil, prowlarrCheckTimeout)
 	if err != nil {
 		return providers.Unhealthy(c.detailFor(err), c.now())
