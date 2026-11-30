@@ -173,8 +173,12 @@ unavailable indexers and an empty eligible set fail the search rather than
 falling back to an unrestricted search. With no configured IDs, behavior is
 unchanged. Legacy numbered book wants are ordinary requests and must be
 individually converted to explicit comic issues to use these sources.
-The restriction applies only to this provider; another provider pointing at
-the same indexer can still search it and must be configured separately.
+The restriction applies only to this provider. Equivalent enabled Prowlarr
+endpoints are rejected when either has restrictions, to prevent inconsistent
+duplicate entries. Hostname aliases, reverse proxies and different network
+addresses cannot reliably be recognized as the same service: operators must
+avoid registering those as separate unrestricted providers. Direct Torznab
+providers and other applications can still search an indexer independently.
 
 The list and search are separate Prowlarr calls, so operators must not change
 indexer configuration during a search; Prowlarr offers no atomic snapshot for

@@ -3,7 +3,9 @@ package providers
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -649,7 +651,37 @@ func Validate(entries []Entry) ([]Resolved, error) {
 			Offers:            offers,
 		})
 	}
+	// An unscoped second adapter to the same instance would bypass a restriction.
+	// Reject all equivalent duplicate endpoints when either declares restrictions,
+	// even if their configurations currently match, so they cannot drift apart.
+	for i := range out {
+		if out[i].Kind != KindProwlarr || !out[i].Enabled {
+			continue
+		}
+		for j := 0; j < i; j++ {
+			if out[j].Kind == KindProwlarr && out[j].Enabled &&
+				(len(out[i].ComicOnlyIndexers) > 0 || len(out[j].ComicOnlyIndexers) > 0) &&
+				canonicalProwlarrEndpoint(out[i].Endpoint) == canonicalProwlarrEndpoint(out[j].Endpoint) {
+				return nil, fmt.Errorf("providers %q and %q: duplicate Prowlarr endpoint with comic-only restrictions", out[j].Name, out[i].Name)
+			}
+		}
+	}
 	return out, nil
+}
+
+// canonicalProwlarrEndpoint compares network-equivalent URL spellings, without
+// DNS resolution (which cannot establish that two hostnames are the same app).
+func canonicalProwlarrEndpoint(u *url.URL) string {
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return strings.ToLower(u.Scheme) + "://" + net.JoinHostPort(host, port) + path.Clean("/"+u.Path)
 }
 
 // resolveOffers turns a fake's canned answers into domain candidates.
