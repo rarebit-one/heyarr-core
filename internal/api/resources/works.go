@@ -153,6 +153,14 @@ func (a *API) patchWork(w http.ResponseWriter, r *http.Request) {
 			}
 			after.Attributes = encoded
 		}
+		if strings.HasPrefix(before.WorkKey, "comic-issue:") {
+			target, marked, parseErr := identification.ParseComicIssueTarget(string(after.Attributes))
+			key, keyErr := identification.ComicIssueKey(target)
+			canonical := fmt.Sprintf("%s #%d", target.Series, target.Number)
+			if parseErr != nil || !marked || keyErr != nil || key != before.WorkKey || after.ContentType != identification.Book || after.Year == nil || int(*after.Year) != target.Year || !strings.EqualFold(strings.Join(strings.Fields(after.Title), " "), strings.Join(strings.Fields(canonical), " ")) {
+				return &badRequest{errors.New("comic issue identity, title and year are immutable; create a different issue work")}
+			}
+		}
 		// sort_title follows the title (and the content type it is normalised
 		// under); work_key does not — see the doc comment.
 		year := 0

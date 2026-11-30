@@ -99,7 +99,7 @@ func (p *CatalogAcquirePublisher) Publish(ctx context.Context, desiredItemID, ca
 	}
 	// Older peers do not understand recording-level metadata evidence. Keep
 	// these acquisitions local until capability-gated replication exists.
-	if strings.HasPrefix(facts.WorkKey, "music-recording:") {
+	if strings.HasPrefix(facts.WorkKey, "music-recording:") || strings.HasPrefix(facts.WorkKey, "comic-issue:") {
 		return nil
 	}
 	// A release taken from a sibling's acquire op is not published again.

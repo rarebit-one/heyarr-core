@@ -830,6 +830,25 @@ func TestWantContentRecordingKeepsStructuredIdentity(t *testing.T) {
 	}
 }
 
+func TestWantContentComicIssueKeepsStructuredIdentity(t *testing.T) {
+	h := newHarness(t, false)
+	var item struct {
+		ID     string `json:"id"`
+		WorkID string `json:"work_id"`
+	}
+	h.call("", "want_content", `{"title":"Alien #1","content_type":"book","year":2021,"comic_issue":{"series":"Alien","number":1,"year":2021},"quality_profile":"living-room"}`).structured(t, &item)
+	if item.ID == "" || item.WorkID == "" {
+		t.Fatalf("missing comic want: %+v", item)
+	}
+	var key, attrs string
+	if err := h.db.Reader().QueryRow(`SELECT work_key,attributes FROM works WHERE id=?`, item.WorkID).Scan(&key, &attrs); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(key, "comic-issue:") || !strings.Contains(attrs, `"comic_issue"`) {
+		t.Fatalf("missing typed identity: %q %q", key, attrs)
+	}
+}
+
 func TestWantContentRejectsRecordingIdentityWithWorkID(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, false)

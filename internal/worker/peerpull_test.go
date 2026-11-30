@@ -320,6 +320,32 @@ var romLibrary = map[string]string{
 	"gba/Advance Wars (USA, Europe).gba": strings.Repeat("aw", 2000),
 }
 
+func TestComicIssueHoldIsNotPublishedOrAppliedWithoutPeerCapability(t *testing.T) {
+	_, a, b := twoSites(t)
+	a.scan(map[string]string{"snes/Test (USA).sfc": strings.Repeat("test", 1000)})
+	a.exec(`UPDATE works SET work_key='comic-issue:test'`)
+	a.pass("roms")
+	ops, err := a.ops.Ops(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) != 0 {
+		t.Fatal("typed comic issue was published to older peers")
+	}
+	hold := catalogop.Hold{Scope: catalogop.ScopeEditionPrefix + "usa", Blob: "blake3:" + strings.Repeat("a", 64), Size: 123, Path: "Test.cbr", Role: "primary", WorkTitle: "Test #1", Library: "roms", Site: "site-a", HeldAt: peerPullNow}
+	token, err := catalogop.SignHold(a.signer, "book", "comic-issue:test", hold, nil, peerPullNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ops.RecordOps(t.Context(), []string{token}); err != nil {
+		t.Fatal(err)
+	}
+	b.pass("roms")
+	if len(b.pendingPulls()) != 0 {
+		t.Fatal("typed comic issue was pulled without peer capability")
+	}
+}
+
 // TestARomLibraryScannedAtOneSiteIsHeldAtItsSibling is #833's acceptance.
 func TestARomLibraryScannedAtOneSiteIsHeldAtItsSibling(t *testing.T) {
 	f, a, b := twoSites(t)

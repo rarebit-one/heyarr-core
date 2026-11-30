@@ -998,6 +998,29 @@
             "description": "For a recording-specific music request, supply its artist together with recording_id.",
             "type": "string"
           },
+          "comic_issue": {
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "description": "Positive issue number.",
+                "type": "integer"
+              },
+              "series": {
+                "description": "Exact ASCII series name, including any year in the name.",
+                "type": "string"
+              },
+              "year": {
+                "description": "Publication year that must also appear in the release and archive filename.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "series",
+              "number",
+              "year"
+            ],
+            "type": "object"
+          },
           "content_type": {
             "description": "Required with title: movie, series, music, book, document, game, rom.",
             "type": "string"

@@ -94,7 +94,7 @@ func backdropPick(ctx context.Context, workRef string) pick {
 // `primary`-role asset in creation order — a series' copies span episodes,
 // and ranking them by picture would pick an arbitrary episode. Either way the
 // answer is stable across requests.
-const recordingAssetVisible = `EXISTS (SELECT 1 FROM works musicw WHERE musicw.id=e2.work_id AND (musicw.work_key NOT LIKE 'music-recording:%' OR json_extract(musicw.attributes, '$.metadata_matched_blob')=a2.blob_hash))`
+const recordingAssetVisible = `EXISTS (SELECT 1 FROM works musicw WHERE musicw.id=e2.work_id AND (musicw.work_key NOT LIKE 'music-recording:%' OR json_extract(musicw.attributes, '$.metadata_matched_blob')=a2.blob_hash) AND (musicw.work_key NOT LIKE 'comic-issue:%' OR json_extract(musicw.attributes, '$.comic_matched_blob')=a2.blob_hash))`
 
 func primaryPick(ctx context.Context, workRef string) pick {
 	return assetPick(ctx, "e2.work_id = "+workRef+" AND "+recordingAssetVisible, "primary", filmCopyRank)

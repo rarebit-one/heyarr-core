@@ -374,13 +374,21 @@ type AcquisitionState struct {
 // WorkDescriptor names content semantically, for wanting something that does
 // not exist yet.
 type WorkDescriptor struct {
-	ContentType string `json:"content_type"`
-	Title       string `json:"title"`
-	Year        int    `json:"year,omitempty"`
+	ContentType string            `json:"content_type"`
+	Title       string            `json:"title"`
+	Year        int               `json:"year,omitempty"`
+	ComicIssue  *ComicIssueTarget `json:"comic_issue,omitempty"`
 	// StoreRef names a game on its store, "gog:<gamename>" (ADR-0120).
 	StoreRef string `json:"store_ref,omitempty"`
 	// Platform is the console a ROM is for, e.g. "snes" (ADR-0121).
 	Platform string `json:"platform,omitempty"`
+}
+
+// ComicIssueTarget identifies an individual issue by series, number and publication year.
+type ComicIssueTarget struct {
+	Series string `json:"series"`
+	Number int    `json:"number"`
+	Year   int    `json:"year"`
 }
 
 // CreateDesiredRequest is the POST /desired body.

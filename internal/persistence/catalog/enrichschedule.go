@@ -78,6 +78,7 @@ var (
 const enrichHeldWhere = `
 	w.content_type IN ` + enrichContentTypes + `
 	AND w.work_key NOT LIKE 'music-recording:%'
+	AND w.work_key NOT LIKE 'comic-issue:%'
 	AND EXISTS (
 		SELECT 1 FROM editions e JOIN assets a ON a.edition_id = e.id
 		WHERE e.work_id = w.id AND a.source_class = 'managed'
@@ -180,7 +181,7 @@ func (c *Catalog) EnrichContext(ctx context.Context, workID string) (DueEnrichWo
 		           AND `+artworkIsBackdrop+`)
 		FROM works w
 		`+enrichBackoff.leftJoin("w.id")+`
-		WHERE w.id = ? AND w.work_key NOT LIKE 'music-recording:%' AND w.content_type IN `+enrichContentTypes, workID).
+		WHERE w.id = ? AND w.work_key NOT LIKE 'music-recording:%' AND w.work_key NOT LIKE 'comic-issue:%' AND w.content_type IN `+enrichContentTypes, workID).
 		Scan(&d.ContentType, &d.Title, &d.Year, &d.Artist, &d.Author, &d.Fruitless, &hasPoster, &hasBackdrop)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DueEnrichWork{}, false, nil

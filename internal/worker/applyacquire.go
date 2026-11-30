@@ -83,7 +83,7 @@ func ApplyAcquireHandler(ops OpsReader, cat FanOutStore, q ProbeEnqueuer, selfKe
 		}
 		var applied, skipped int
 		for _, op := range view.Acquisitions {
-			if strings.HasPrefix(op.Target.WorkKey, "music-recording:") {
+			if strings.HasPrefix(op.Target.WorkKey, "music-recording:") || strings.HasPrefix(op.Target.WorkKey, "comic-issue:") {
 				continue // old peers cannot enforce recording evidence
 			}
 			prior, seen := done[op.Hash]

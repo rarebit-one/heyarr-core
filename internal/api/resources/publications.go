@@ -66,7 +66,8 @@ const publicationFrom = `FROM publications p
 	JOIN blobs b ON b.hash = p.blob_hash
 	JOIN assets a ON a.blob_hash = p.blob_hash
 	JOIN editions e ON e.id = a.edition_id
-	JOIN works w ON w.id = e.work_id`
+	JOIN works w ON w.id = e.work_id
+	  AND (w.work_key NOT LIKE 'comic-issue:%' OR json_extract(w.attributes, '$.comic_matched_blob')=a.blob_hash)`
 
 func scanPublicationRow(row interface{ Scan(...any) error }) (Publication, error) {
 	var p Publication

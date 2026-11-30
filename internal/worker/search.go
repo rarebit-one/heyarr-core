@@ -324,6 +324,24 @@ func SearchHandler(
 		// scorer; quality never again decides across seasons.
 		var ranked []acquisition.Ranked
 		switch {
+		case sc.ComicIssue != nil:
+			matcher, matchErr := identification.NewComicIssueMatcher(*sc.ComicIssue)
+			if matchErr != nil {
+				return fmt.Errorf("invalid comic issue matcher: %w", matchErr)
+			}
+			var plausible []acquisition.ReleaseCandidate
+			for _, c := range considered {
+				if matcher.MatchesName(c.Title) {
+					plausible = append(plausible, c)
+				} else {
+					ranked = append(ranked, acquisition.RejectedByMatch(c, acquisition.Reason{
+						Rule: "comic.issue", Section: acquisition.SectionMatch, Result: acquisition.ResultFail,
+						Detail: "release title does not identify the requested series and single issue",
+					}))
+				}
+			}
+			ranked = append(ranked, acquisition.EvaluateAll(plausible, sc.Profile)...)
+			acquisition.SortRanked(ranked)
 		case sc.RecordingID != "":
 			var plausible []acquisition.ReleaseCandidate
 			for _, c := range considered {

@@ -458,6 +458,8 @@ type SearchContext struct {
 	Season    int
 	Episode   int
 	IsEpisode bool
+	// ComicIssue is non-nil only for explicitly marked comic-issue works.
+	ComicIssue *identification.ComicIssueTarget
 	// Platform is a ROM want's platform (ADR-0121), read from its work key —
 	// the one place a fan-out Work keeps it — and "" for every other content
 	// type. When set, the platform gate runs on the candidates.
@@ -517,6 +519,19 @@ func (c *Catalog) SearchContextFor(ctx context.Context, desiredItemID string) (S
 	}
 	if year.Valid {
 		out.Year = int(year.Int64)
+	}
+	if strings.HasPrefix(workKey, "comic-issue:") {
+		target, marked, err := identification.ParseComicIssueTarget(workAttrs)
+		if err != nil {
+			return SearchContext{}, fmt.Errorf("catalog: invalid comic issue target: %w", err)
+		}
+		key, keyErr := identification.ComicIssueKey(target)
+		if !marked || keyErr != nil || key != workKey || out.ContentType != identification.Book {
+			return SearchContext{}, fmt.Errorf("catalog: comic issue identity is missing or inconsistent")
+		}
+		out.ComicIssue = &target
+		out.Title = fmt.Sprintf("%s #%d", target.Series, target.Number)
+		out.Year = target.Year
 	}
 	if scope == string(desired.ScopeItem) && itemKey.Valid {
 		if season, episode, ok := episodeTarget(itemKey.String, itemAttrs.String); ok {
