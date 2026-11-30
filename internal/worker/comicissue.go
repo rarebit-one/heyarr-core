@@ -2,6 +2,7 @@ package worker
 
 import (
 	"fmt"
+
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
 )
 

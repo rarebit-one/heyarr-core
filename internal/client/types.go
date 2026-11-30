@@ -384,6 +384,7 @@ type WorkDescriptor struct {
 	Platform string `json:"platform,omitempty"`
 }
 
+// ComicIssueTarget identifies an individual issue by series, number and publication year.
 type ComicIssueTarget struct {
 	Series string `json:"series"`
 	Number int    `json:"number"`

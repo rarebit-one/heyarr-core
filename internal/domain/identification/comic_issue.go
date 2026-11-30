@@ -19,12 +19,14 @@ type ComicIssueTarget struct {
 	Year int `json:"year"`
 }
 
-var comicWords = regexp.MustCompile(`[[:alnum:]]+`)
-var comicAmbiguousSuffix = regexp.MustCompile(`(?i)^[[:space:]_.\-/]*(?:#|issue[[:space:]_.\-/]*)?[0-9]{1,3}(?:[^0-9]|$)`)
-var comicFourDigitRange = regexp.MustCompile(`^[[:space:]]*[-/][[:space:]]*[0-9]{4}(?:[^0-9]|$)`)
-var comicExtraNumber = regexp.MustCompile(`(?:^|[^[:alnum:]])[0-9]{1,3}(?:[^[:alnum:]]|$)`)
-var comicExtraMarkedIssue = regexp.MustCompile(`(?i)(?:#|\bissue[[:space:]_.\-/]*)[0-9]+`)
-var comicYear = regexp.MustCompile(`[12][0-9]{3}`)
+var (
+	comicWords            = regexp.MustCompile(`[[:alnum:]]+`)
+	comicAmbiguousSuffix  = regexp.MustCompile(`(?i)^[[:space:]_.\-/]*(?:#|issue[[:space:]_.\-/]*)?[0-9]{1,3}(?:[^0-9]|$)`)
+	comicFourDigitRange   = regexp.MustCompile(`^[[:space:]]*[-/][[:space:]]*[0-9]{4}(?:[^0-9]|$)`)
+	comicExtraNumber      = regexp.MustCompile(`(?:^|[^[:alnum:]])[0-9]{1,3}(?:[^[:alnum:]]|$)`)
+	comicExtraMarkedIssue = regexp.MustCompile(`(?i)(?:#|\bissue[[:space:]_.\-/]*)[0-9]+`)
+	comicYear             = regexp.MustCompile(`[12][0-9]{3}`)
+)
 
 // ParseComicIssueTarget accepts explicit work metadata only; legacy titles and
 // keys cannot safely distinguish issue requests from ordinary numbered books.
@@ -44,6 +46,7 @@ func ParseComicIssueTarget(attrs string) (target ComicIssueTarget, marked bool, 
 	return target, true, nil
 }
 
+// ValidateComicIssue checks the supported bounds and character set of an issue target.
 func ValidateComicIssue(target ComicIssueTarget) error {
 	if strings.TrimSpace(target.Series) == "" || len(target.Series) > 200 || hasNonASCII(target.Series) || len(comicWords.FindAllString(target.Series, -1)) == 0 || target.Number <= 0 || target.Number > 9999 || target.Year < 1800 || target.Year > 2199 {
 		return fmt.Errorf("comic issue requires a series, issue number and publication year")
@@ -72,9 +75,7 @@ func ComicIssueKey(target ComicIssueTarget) (string, error) {
 	return fmt.Sprintf("comic-issue:%x", sha256.Sum256([]byte(b))), nil
 }
 
-// ComicIssueMatchesName requires the entire series name and a single explicit
-// issue immediately following it. It deliberately does not accept a year, pack,
-// range, abbreviated series or unnumbered file as proof of an issue.
+// ComicIssueMatcher matches a bounded, explicit comic issue target.
 type ComicIssueMatcher struct {
 	target ComicIssueTarget
 	re     *regexp.Regexp
@@ -101,11 +102,13 @@ func NewComicIssueMatcher(target ComicIssueTarget) (*ComicIssueMatcher, error) {
 	return &ComicIssueMatcher{target: target, re: re}, nil
 }
 
+// ComicIssueMatchesName reports whether the name identifies the target issue.
 func ComicIssueMatchesName(target ComicIssueTarget, name string) bool {
 	m, err := NewComicIssueMatcher(target)
 	return err == nil && m.MatchesName(name)
 }
 
+// MatchesName requires the series, one issue number and its publication year.
 func (m *ComicIssueMatcher) MatchesName(name string) bool {
 	if len(name) > 4096 || hasNonASCII(name) {
 		return false
@@ -142,10 +145,7 @@ func (m *ComicIssueMatcher) MatchesName(name string) bool {
 			return false
 		}
 	}
-	if !seenYear {
-		return false
-	}
-	return true
+	return seenYear
 }
 
 // ComicIssueMatchesFile requires a comic archive filename, not its enclosing
@@ -156,6 +156,7 @@ func ComicIssueMatchesFile(target ComicIssueTarget, name string) bool {
 	return err == nil && m.MatchesFile(name)
 }
 
+// MatchesFile requires a matching comic archive basename.
 func (m *ComicIssueMatcher) MatchesFile(name string) bool {
 	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
 		name = name[i+1:]
