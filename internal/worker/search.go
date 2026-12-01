@@ -133,6 +133,7 @@ func SearchHandler(
 		}
 
 		query := providers.Query{
+			ComicIssue:  sc.ComicIssue != nil,
 			Title:       sc.Title,
 			Artist:      sc.Artist,
 			Year:        sc.Year,

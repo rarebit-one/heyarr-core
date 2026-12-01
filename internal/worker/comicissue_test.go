@@ -117,3 +117,33 @@ func setComicWork(t *testing.T, h *searchHarness) {
 	}
 	h.exec(t, `UPDATE works SET content_type='book', work_key=?, title='Blade Runner 2019 #5', year=2019, attributes='{"comic_issue":{"series":"Blade Runner 2019","number":5,"year":2019}}' WHERE id='w1'`, key)
 }
+
+func TestComicRestrictedRoutingRequiresValidatedIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setup   func(*testing.T, *searchHarness)
+		want    bool
+		wantErr bool
+	}{
+		{"typed issue", setComicWork, true, false},
+		{"legacy issue title", func(t *testing.T, h *searchHarness) {
+			h.exec(t, `UPDATE works SET content_type='book', work_key='book:alien 1:2021', title='Alien #1', year=2021 WHERE id='w1'`)
+		}, false, false},
+		{"inconsistent typed identity", func(t *testing.T, h *searchHarness) {
+			setComicWork(t, h)
+			h.exec(t, `UPDATE works SET attributes='{}' WHERE id='w1'`)
+		}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSearchHarness(t)
+			tc.setup(t, h)
+			err := h.run(t)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("search error = %v", err)
+			}
+			if got := h.fake.LastQuery().ComicIssue; got != tc.want {
+				t.Fatalf("comic routing = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

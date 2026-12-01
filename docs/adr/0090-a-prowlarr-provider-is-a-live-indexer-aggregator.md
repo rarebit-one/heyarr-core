@@ -36,7 +36,8 @@ engine.
 **A new `prowlarr` provider kind is a single `CapabilityIndexer` Entry that speaks
 Prowlarr's native API and covers *every* indexer Prowlarr currently manages —
 queried live, so heyarr's searchable set tracks Prowlarr's as it changes, with no
-per-indexer heyarr config.** One Entry, one key, the whole of Prowlarr; Prowlarr
+per-indexer heyarr config by default.** The optional comic-only restriction below
+adds explicit per-site indexer bindings. One Entry, one key; Prowlarr
 keeps owning the definitions, the anti-bot and the GPL boundary.
 
 ### 1. One Entry, the whole aggregator
@@ -56,9 +57,8 @@ download/magnet URL). heyarr maps those to its release model exactly as the
 `torznab` provider maps a Torznab feed — same `Indexer` contract, same grading
 downstream. No dynamic provider registration: the registry stays config-driven
 (one Entry), and "which indexers" is answered **live at search time** by Prowlarr,
-not baked into heyarr's config. That is what makes it self-syncing — add or remove
-an indexer in Prowlarr and the next search reflects it, because heyarr never held
-the list.
+not baked into heyarr's config by default. That makes it self-syncing; the optional
+comic-only restriction deliberately validates configured bindings first.
 
 ### 2. Health reports the aggregate
 
@@ -148,3 +148,45 @@ direction, read-only.
 - **A managed/bundled Prowlarr** — heyarr owning Prowlarr's lifecycle (deploy,
   update, the auth wall) is a further ergonomic step that keeps this same seam; a
   separate concern from consuming it.
+
+### Optional comic-only indexers
+
+A Prowlarr provider may bind site-local indexer IDs to expected Prowlarr
+`definitionName` values. Configure each provider independently, for example:
+
+```yaml
+providers:
+  - name: aggregator
+    type: prowlarr
+    endpoint: http://127.0.0.1:9696
+    comic_only_indexers:
+      - id: 7
+        definition: example-comics
+```
+
+With this option set, each search first reads the live enabled indexers and
+requires every configured ID to have its expected definition. It sends explicit
+`indexerIds` parameters: ordinary requests exclude the restricted IDs, while
+validated explicit comic-issue requests may include them. Returned releases
+must identify an allowed indexer. Missing, disabled, changed, malformed or
+unavailable indexers and an empty eligible set fail the search rather than
+falling back to an unrestricted search. With no configured IDs, behavior is
+unchanged. Legacy numbered book wants are ordinary requests and must be
+individually converted to explicit comic issues to use these sources.
+The provider health check also requires all restricted IDs to be enabled and
+correctly identified, and at least one indexer eligible for ordinary searches.
+Adding a restriction before enabling its indexer makes the provider unhealthy
+and blocks its searches until Prowlarr is ready; stage both settings together.
+Before rollout, verify multi-indexer query binding against an isolated instance
+of the actual Prowlarr version; the automated tests exercise an HTTP fixture.
+The restriction applies only to this provider. Equivalent enabled Prowlarr
+endpoints are rejected when either has restrictions, to prevent inconsistent
+duplicate entries. Hostname aliases, reverse proxies and different network
+addresses cannot reliably be recognized as the same service: operators must
+avoid registering those as separate unrestricted providers. Direct Torznab
+providers and other applications can still search an indexer independently.
+
+The list and search are separate Prowlarr calls, so operators must not change
+indexer configuration during a search; Prowlarr offers no atomic snapshot for
+this check. A definition and ID are not proof of source ownership, and filename
+matching remains evidence rather than content authentication (ADR-0130).

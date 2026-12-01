@@ -69,6 +69,8 @@ type ProwlarrOptions struct {
 	// SIZE and nothing else across its indexers, so without this every quality
 	// rule is undetermined on a prowlarr candidate.
 	ParseTitles bool
+	// ComicOnlyIndexers binds restricted indexer IDs to their expected definitions.
+	ComicOnlyIndexers []providers.ComicOnlyIndexer
 	// HTTPClient is injected by tests. Nil means a client of this package's own
 	// making — callers outside a test have no business supplying one.
 	HTTPClient *http.Client
@@ -84,6 +86,7 @@ type prowlarrClient struct {
 	parseTitles bool
 	http        *http.Client
 	now         func() time.Time
+	comicOnly   map[int]string
 }
 
 // Compile-time proof that this satisfies the registry's contracts.
@@ -110,6 +113,13 @@ func NewProwlarr(o ProwlarrOptions) (*prowlarrClient, error) {
 		parseTitles: o.ParseTitles,
 		http:        o.HTTPClient,
 		now:         o.Now,
+		comicOnly:   make(map[int]string, len(o.ComicOnlyIndexers)),
+	}
+	for _, i := range o.ComicOnlyIndexers {
+		if i.ID <= 0 || strings.TrimSpace(i.Definition) == "" || c.comicOnly[i.ID] != "" {
+			return nil, errors.New("prowlarr: invalid restricted indexer configuration")
+		}
+		c.comicOnly[i.ID] = i.Definition
 	}
 	if c.http == nil {
 		c.http = &http.Client{Timeout: prowlarrSearchTimeout}
@@ -130,10 +140,54 @@ func (c *prowlarrClient) Capabilities() []providers.Capability {
 
 // prowlarrIndexer is one row of Prowlarr's `/api/v1/indexer`.
 type prowlarrIndexer struct {
-	ID      int    `json:"id"`
-	Name    string `json:"name"`
-	Enable  bool   `json:"enable"`
-	Privacy string `json:"privacy"` // "public" | "private" | "semiPrivate"
+	ID         int    `json:"id"`
+	Name       string `json:"name"`
+	Enable     bool   `json:"enable"`
+	Privacy    string `json:"privacy"` // "public" | "private" | "semiPrivate"
+	Definition string `json:"definitionName"`
+}
+
+// restrictedSearchIndexers checks the live indexer identities before allowing
+// an explicitly scoped query. Any uncertainty aborts rather than widening it.
+func (c *prowlarrClient) restrictedSearchIndexers(ctx context.Context, comic bool) (map[int]bool, map[int]string, error) {
+	body, err := c.get(ctx, "/api/v1/indexer", nil, prowlarrCheckTimeout)
+	if err != nil {
+		return nil, nil, errors.New("prowlarr: restricted indexer lookup failed")
+	}
+	var rows []prowlarrIndexer
+	if err := json.Unmarshal(body, &rows); err != nil || rows == nil {
+		return nil, nil, errors.New("prowlarr: invalid restricted indexer list")
+	}
+	var presence []struct {
+		Enable *bool `json:"enable"`
+	}
+	if err := json.Unmarshal(body, &presence); err != nil || len(presence) != len(rows) {
+		return nil, nil, errors.New("prowlarr: invalid restricted indexer list")
+	}
+	allowed, privacy, seen := map[int]bool{}, map[int]string{}, map[int]bool{}
+	for n, row := range rows {
+		if row.ID <= 0 || seen[row.ID] || presence[n].Enable == nil {
+			return nil, nil, errors.New("prowlarr: invalid indexer identity")
+		}
+		seen[row.ID] = true
+		expected, restricted := c.comicOnly[row.ID]
+		if restricted && (!row.Enable || row.Definition != expected) {
+			return nil, nil, errors.New("prowlarr: restricted indexer is disabled or identity changed")
+		}
+		if row.Enable && (!restricted || comic) {
+			allowed[row.ID] = true
+			privacy[row.ID] = indexerPrivacy(row.Privacy)
+		}
+	}
+	for id := range c.comicOnly {
+		if !seen[id] {
+			return nil, nil, errors.New("prowlarr: restricted indexer is missing")
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, nil, errors.New("prowlarr: no eligible indexers")
+	}
+	return allowed, privacy, nil
 }
 
 // indexerPrivacyMap reads Prowlarr's indexer list and returns each indexer's
@@ -164,6 +218,15 @@ func (c *prowlarrClient) indexerPrivacyMap(ctx context.Context) (map[int]string,
 // and that is a different, actionable state from "unreachable". Returns a Health
 // rather than an error because "unreachable" is a REPORT, not a failed call.
 func (c *prowlarrClient) Check(ctx context.Context) providers.Health {
+	if len(c.comicOnly) > 0 {
+		allowed, _, err := c.restrictedSearchIndexers(ctx, false)
+		if err != nil {
+			return providers.Unhealthy(err.Error(), c.now())
+		}
+		h := providers.Healthy("v1", c.now())
+		h.Detail = fmt.Sprintf("reachable — Prowlarr, %d indexers eligible for ordinary searches; comic restrictions valid", len(allowed))
+		return h
+	}
 	body, err := c.get(ctx, "/api/v1/indexer", nil, prowlarrCheckTimeout)
 	if err != nil {
 		return providers.Unhealthy(c.detailFor(err), c.now())
@@ -241,6 +304,23 @@ func (c *prowlarrClient) Search(ctx context.Context, q providers.Query) ([]acqui
 	if q.Limit > 0 {
 		params.Set("limit", strconv.Itoa(q.Limit))
 	}
+	var allowed map[int]bool
+	var privacy map[int]string
+	if len(c.comicOnly) > 0 {
+		var err error
+		allowed, privacy, err = c.restrictedSearchIndexers(ctx, q.ComicIssue)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]int, 0, len(allowed))
+		for id := range allowed {
+			ids = append(ids, id)
+		}
+		sort.Ints(ids)
+		for _, id := range ids {
+			params.Add("indexerIds", strconv.Itoa(id))
+		}
+	}
 
 	body, err := c.get(ctx, "/api/v1/search", params, prowlarrSearchTimeout)
 	if err != nil {
@@ -250,11 +330,22 @@ func (c *prowlarrClient) Search(ctx context.Context, q providers.Query) ([]acqui
 	if err := json.Unmarshal(body, &releases); err != nil {
 		return nil, fmt.Errorf("prowlarr: the search answer was not a release list: %w", err)
 	}
+	if allowed != nil {
+		if releases == nil {
+			return nil, errors.New("prowlarr: invalid restricted search response")
+		}
+		for _, release := range releases {
+			if !allowed[release.IndexerID] {
+				return nil, errors.New("prowlarr: search returned an unexpected indexer")
+			}
+		}
+		return prowlarrCandidates(c.name, releases, c.parseTitles, privacy), nil
+	}
 	// A release row names its indexer by id only; the privacy class lives on
 	// the indexer list (ADR-0119 needs it to say whether a sibling may join
 	// the swarm). One extra read per search, and a failure here costs the
 	// class, not the search.
-	privacy, err := c.indexerPrivacyMap(ctx)
+	privacy, err = c.indexerPrivacyMap(ctx)
 	if err != nil {
 		privacy = nil
 	}
