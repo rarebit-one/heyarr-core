@@ -88,6 +88,8 @@ func TestComicPayloadRequiresOneMatchingFile(t *testing.T) {
 	}{
 		{"wrong file despite previously selected release", []string{"Blade Runner 2019 003 (2019).cbr"}, "", true},
 		{"single matching file", []string{"Blade Runner 2019 005 (2019).cbr"}, "Blade Runner 2019 005 (2019).cbr", false},
+		{"matching file with cover count", []string{"Blade Runner 2019 005 (2019) (3 covers) (digital) (Son of Ultron-Empire).cbr"}, "Blade Runner 2019 005 (2019) (3 covers) (digital) (Son of Ultron-Empire).cbr", false},
+		{"wrong issue with cover count", []string{"Blade Runner 2019 003 (2019) (3 covers) (digital) (Son of Ultron-Empire).cbr"}, "", true},
 		{"bundle selects only target", []string{"Blade Runner 2019 003 (2019).cbr", "Blade Runner 2019 005 (2019).cbr"}, "Blade Runner 2019 005 (2019).cbr", false},
 		{"ambiguous bundle", []string{"Blade Runner 2019 005 (2019).cbr", "Blade Runner 2019 005 (2019).cbz"}, "", true},
 		{"noncomic file", []string{"Blade Runner 2019 005 (2019).pdf"}, "", true},

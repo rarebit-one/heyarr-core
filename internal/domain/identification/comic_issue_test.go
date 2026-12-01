@@ -98,3 +98,49 @@ func TestComicIssueRejectsOtherSeriesWithSameSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestComicIssueCoverCountDoesNotMaskOtherIssues(t *testing.T) {
+	target := ComicIssueTarget{Series: "Blade Runner 2019", Number: 3, Year: 2019}
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"Blade Runner 2019 003 (2019) (3 covers) (digital) (Son of Ultron-Empire) cbr", true},
+		{"Blade Runner 2019 003 (2019) (3 covers) (digital) (Son of Ultron-Empire).cbr", true},
+		{"Blade Runner 2019 003 (2019) (3 COVERS).cbr", true},
+		{"Blade Runner 2019 005 (2019) (3 covers) (digital).cbr", false},
+		{"Blade Runner 2019 003-005 (2019) (3 covers).cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) 005.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) 0005.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) 00005.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) 00005a.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) 005a1.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) v005.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) vol.005.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) 9999.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) 2019.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) 005a.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) #005a.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) issue 005a.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) digital3.cbr", true},
+		{"Blade Runner 2019 003 (2019) 005 (3 covers).cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers) #005.cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers-005).cbr", false},
+		{"Blade Runner 2019 003 (2019) #(3 covers).cbr", false},
+		{"Blade Runner 2019 003 (2020) (3 covers).cbr", false},
+		{"Blade Runner 2019 003 (2019-2020) (3 covers).cbr", false},
+		{"Blade Runner 2019 003 (3 covers).cbr", false},
+		{"The Art of Blade Runner 2019 003 (2019) (3 covers).cbr", false},
+		{"Blade Runner 2019 003 (2019) (3 covers 5).cbr", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ComicIssueMatchesName(target, tc.name); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+	target.Number = 5
+	if !ComicIssueMatchesFile(target, "Blade Runner 2019 005 (2019) (3 covers) (digital) (Son of Ultron-Empire).cbr") {
+		t.Fatal("matching issue 5 archive rejected")
+	}
+}
