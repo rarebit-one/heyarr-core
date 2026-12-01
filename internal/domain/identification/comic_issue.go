@@ -24,8 +24,12 @@ var (
 	comicAmbiguousSuffix  = regexp.MustCompile(`(?i)^[[:space:]_.\-/]*(?:#|issue[[:space:]_.\-/]*)?[0-9]{1,3}(?:[^0-9]|$)`)
 	comicFourDigitRange   = regexp.MustCompile(`^[[:space:]]*[-/][[:space:]]*[0-9]{4}(?:[^0-9]|$)`)
 	comicExtraNumber      = regexp.MustCompile(`(?:^|[^[:alnum:]])[0-9]{1,3}(?:[^[:alnum:]]|$)`)
+	comicExtraLongNumber  = regexp.MustCompile(`(?:^|[^[:alnum:]])[0-9]{5,}(?:[^[:alnum:]]|$)`)
+	comicExtraIssueSuffix = regexp.MustCompile(`(?:^|[^[:alnum:]])[0-9]+[[:alpha:]][[:alnum:]]*(?:[^[:alnum:]]|$)`)
+	comicExtraVolume      = regexp.MustCompile(`(?i)(?:^|[^[:alnum:]])(?:v|vol|volume)[[:space:]_.-]*[0-9]+`)
+	comicCoverCount       = regexp.MustCompile(`(?i)(?:^|[[:space:].])\([1-9][0-9]{0,2} covers\)`)
 	comicExtraMarkedIssue = regexp.MustCompile(`(?i)(?:#|\bissue[[:space:]_.\-/]*)[0-9]+`)
-	comicYear             = regexp.MustCompile(`[12][0-9]{3}`)
+	comicYear             = regexp.MustCompile(`[0-9]{4}`)
 )
 
 // ParseComicIssueTarget accepts explicit work metadata only; legacy titles and
@@ -127,7 +131,12 @@ func (m *ComicIssueMatcher) MatchesName(name string) bool {
 	}
 	// Also reject a second issue after intervening text or a publication year.
 	// A 4-digit year alone is not an issue and is ignored by this test.
-	if comicExtraNumber.MatchString(name[loc[1]:]) || comicExtraMarkedIssue.MatchString(name[loc[1]:]) {
+	extra := name[loc[1]:]
+	// A parenthesized cover count describes one issue, not another issue.
+	// Strip only that exact form before checking for further issue numbers;
+	// year checks below still inspect the original name.
+	withoutCoverCount := comicCoverCount.ReplaceAllString(extra, " ")
+	if comicExtraNumber.MatchString(withoutCoverCount) || comicExtraLongNumber.MatchString(withoutCoverCount) || comicExtraIssueSuffix.MatchString(withoutCoverCount) || comicExtraVolume.MatchString(withoutCoverCount) || comicExtraMarkedIssue.MatchString(extra) {
 		return false
 	}
 	// The same series and issue number can be republished in multiple years.
@@ -140,10 +149,10 @@ func (m *ComicIssueMatcher) MatchesName(name string) bool {
 		if pos[0] > 0 && alnum(suffix[pos[0]-1]) || pos[1] < len(suffix) && alnum(suffix[pos[1]]) {
 			continue
 		}
-		seenYear = true
-		if suffix[pos[0]:pos[1]] != strconv.Itoa(m.target.Year) {
+		if seenYear || suffix[pos[0]:pos[1]] != strconv.Itoa(m.target.Year) {
 			return false
 		}
+		seenYear = true
 	}
 	return seenYear
 }
