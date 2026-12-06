@@ -3,8 +3,10 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -217,15 +219,31 @@ var (
 // created under THAT key, with the op's title and year, when absent — so an
 // asset the grab ingests lands on the same work at both sites.
 //
-// The scope must already be materialised here: an edition by edition_key or an
-// item by item_key under the work. If it is not, ErrFanOutScopeUnresolved is
-// the caller's cue to try again later (a followed source's next poll, a scan).
+// An episode item on a series may be materialised from its canonical key. Other
+// missing scopes remain unresolved until a source or scan materialises them.
 func (c *Catalog) EnsureFanOutWant(ctx context.Context, op catalogop.Op) (FanOutWant, error) {
 	if op.Kind != catalogop.OpAcquire || op.Acquire == nil {
 		return FanOutWant{}, errors.New("catalog: not an acquire op")
 	}
 	a := op.Acquire
 	ct := strings.ToLower(strings.TrimSpace(op.Target.ContentType))
+
+	// Existing ops may have been selected by an older, title-blind scorer.
+	// Check identity at the receiving boundary before creating any catalog row
+	// or submitting a torrent; otherwise a fix to the origin cannot protect
+	// siblings from already-published incorrect releases.
+	if ct == "series" && strings.HasPrefix(a.Scope, catalogop.ScopeItemPrefix) {
+		key := strings.TrimPrefix(a.Scope, catalogop.ScopeItemPrefix)
+		season, episode, ok := canonicalEpisodeKey(key)
+		if ok {
+			if !identification.SeriesReleaseTitleMatches(a.Title, a.WorkTitle, a.Year) {
+				return FanOutWant{}, fmt.Errorf("%w: release title does not identify series %q", errFanOutScopeUnresolved, a.WorkTitle)
+			}
+			if !identification.ParseReleaseSeasonEpisode(a.Title).ContainsEpisode(season, episode) {
+				return FanOutWant{}, fmt.Errorf("%w: release does not identify episode %q", errFanOutScopeUnresolved, key)
+			}
+		}
+	}
 
 	// The profile, by NAME. Unknown here means the sibling runs a profile this
 	// site never created; the content type's seeded default is the standard a
@@ -326,7 +344,26 @@ func (c *Catalog) EnsureFanOutWant(ctx context.Context, op catalogop.Op) (FanOut
 			switch err := tx.QueryRowContext(ctx,
 				`SELECT id FROM items WHERE work_id = ? AND item_key = ?`, workID, key).Scan(&id); {
 			case errors.Is(err, sql.ErrNoRows):
-				return fmt.Errorf("%w: item %q", errFanOutScopeUnresolved, key)
+				season, episode, ok := canonicalEpisodeKey(key)
+				if ct != "series" || !ok {
+					return fmt.Errorf("%w: item %q", errFanOutScopeUnresolved, key)
+				}
+				id = uuid.Must(uuid.NewV7()).String()
+				attrs, err := json.Marshal(map[string]string{"season": strconv.Itoa(season), "episode": strconv.Itoa(episode)})
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `INSERT INTO items
+					(id, work_id, edition_id, item_key, title, attributes, created_at, updated_at)
+					VALUES (?, ?, NULL, ?, '', ?, ?, ?)`, id, workID, key, string(attrs), stamp, stamp); err != nil {
+					return fmt.Errorf("catalog: creating fan-out episode: %w", err)
+				}
+				ev, err := c.events.EmitTx(ctx, tx, events.TypeItemDiscovered, "item", id,
+					map[string]any{"item_id": id, "work_id": workID, "item_key": key, "title": "", "created_by": "fan-out"})
+				if err != nil {
+					return err
+				}
+				pending = append(pending, ev)
 			case err != nil:
 				return err
 			}
@@ -425,3 +462,12 @@ func IsFanOutTombstoned(err error) bool { return errors.Is(err, errFanOutTombsto
 // IsFanOutNoProfile reports an EnsureFanOutWant error that means no profile
 // could be resolved for the op.
 func IsFanOutNoProfile(err error) bool { return errors.Is(err, errFanOutNoProfile) }
+
+// canonicalEpisodeKey accepts exactly the identity emitted by the series adapters.
+func canonicalEpisodeKey(key string) (int, int, bool) {
+	var season, episode int
+	if _, err := fmt.Sscanf(key, "S%dE%d", &season, &episode); err != nil || season < 0 || episode <= 0 || key != fmt.Sprintf("S%02dE%02d", season, episode) {
+		return 0, 0, false
+	}
+	return season, episode, true
+}

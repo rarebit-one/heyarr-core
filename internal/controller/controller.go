@@ -200,9 +200,9 @@ func (c *Controller) Run(ctx context.Context) error {
 	return c.serve(ctx, srv, peerSrv, advertiser)
 }
 
-// prepareSchema migrates the database and converges the configuration-owned
-// rows on it, returning the schema version it is at. It runs on the STARTUP
-// context (see Run).
+// prepareSchema migrates the database and has the service converge the
+// configuration-owned rows on it, returning the schema version it is at. It
+// runs on the STARTUP context (see Run).
 func (c *Controller) prepareSchema(startupCtx context.Context, db *sqlite.DB) (int64, error) {
 	if err := sqlite.Migrate(startupCtx, db); err != nil {
 		return 0, fmt.Errorf("controller: migrating database: %w", err)
@@ -212,28 +212,12 @@ func (c *Controller) prepareSchema(startupCtx context.Context, db *sqlite.DB) (i
 		return 0, fmt.Errorf("controller: reading schema version: %w", err)
 	}
 
-	// The libraries block is control-plane configuration, so the controller
-	// owns turning it into rows — and the scan that follows is a job, because
-	// the worker that runs it may be another process entirely (§4, ADR-0002).
-	//
-	// Like the migration above it, this runs on the STARTUP context rather than
-	// the shutdown one, and for the same reason: it is idempotent schema-shaped
-	// work that the next start would only have to redo, and a SIGTERM arriving
-	// here should be an ordinary stop rather than a start that half-happened.
-	// A misconfigured library is a startup failure — discovering it hours later
-	// when a scan silently never happens is much more expensive.
-	if err := reconcileLibraries(startupCtx, db, c.cfg, c.log); err != nil {
-		return 0, err
-	}
-
-	// Quality profiles are seeded before anything else can want them (§62,
-	// M3-01). A Heyarr with no profiles is one where the first interesting
-	// thing you can do — want something — requires authoring JSON against a
-	// vocabulary you have not read.
-	//
-	// It converges on the profile name and never overwrites, so an operator
-	// who tunes a default keeps their tuning across every restart.
-	if err := seedQualityProfiles(startupCtx, db, c.cfg, c.log); err != nil {
+	// The rows the configuration owns are the service's: heyarr reconciles its
+	// libraries and seeds its quality profiles, Mnemosyne has neither (#961).
+	// Like the migration above, this runs on the STARTUP context — idempotent,
+	// schema-shaped work that a SIGTERM arriving here must not cut in half —
+	// and a failure is a startup failure, not something discovered hours later.
+	if err := c.svc.PrepareSchema(startupCtx, service.SchemaDeps{Config: c.cfg, Log: c.log, DB: db}); err != nil {
 		return 0, err
 	}
 	return version, nil
@@ -725,7 +709,7 @@ func (c *Controller) routes(ctx context.Context, d routeDeps) (service.Routes, e
 		return service.Routes{}, fmt.Errorf("controller: %w", err)
 	}
 	// The catalog answers §56's satisfaction questions for the API. It is the
-	// same construction reconcileLibraries and the worker use — one catalog
+	// same construction heyarr's library reconcile and the worker use — one catalog
 	// per process would be tidier, and is a refactor rather than this issue.
 	cat, err := catalog.New(catalog.Options{
 		DB: d.db, Events: d.eventLog,

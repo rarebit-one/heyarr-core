@@ -403,6 +403,15 @@ stable.
   profile with `vault.enabled=false`.
 
 ### Upgrading
+- **Mnemosyne refuses a `libraries:` block, and no longer seeds quality
+  profiles** (#961, #757). Library reconcile and quality-profile seeding are
+  heyarr's media control plane: on Mnemosyne a library became rows and scan
+  jobs that no Mnemosyne worker runs, and the profiles were never read. Both now
+  run only in heyarr's service, and `mnemosyne` fails at startup, naming the
+  block, if its configuration has one. Remove any `libraries:` block from a
+  Mnemosyne config **before** upgrading. Library and quality-profile rows an
+  earlier release seeded into a Mnemosyne database are left in place, inert;
+  nothing deletes them.
 - **`mnemosyne device gateway` and `mnemosyne device mcp` are gone** (#757).
   Both serve heyarr's media state — the Subsonic gateway over playlists,
   starred and history (ADR-0051) and the Personal MCP's reads (§73) — so they
