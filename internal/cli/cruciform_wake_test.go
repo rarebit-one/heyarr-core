@@ -14,7 +14,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/device"
 
-	"github.com/rarebit-one/heyarr-core/internal/api/weblogin"
+	"github.com/rarebit-one/heyarr-core/internal/api/unwrapwake"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 )
 
@@ -42,8 +42,8 @@ func TestCruciformWakePostsToTheNode(t *testing.T) {
 	if err := wake(context.Background(), "https://relay.example/pair", "sess-9"); err != nil {
 		t.Fatalf("wake: %v", err)
 	}
-	if gotPath != weblogin.UnwrapWakePrefix {
-		t.Fatalf("posted to %q, want %q", gotPath, weblogin.UnwrapWakePrefix)
+	if gotPath != unwrapwake.Path {
+		t.Fatalf("posted to %q, want %q", gotPath, unwrapwake.Path)
 	}
 	if got.Cert != "cert-abc" || got.Possession != "proof-xyz" || got.RelayBase != "https://relay.example/pair" || got.Session != "sess-9" {
 		t.Fatalf("wake body = %+v", got)

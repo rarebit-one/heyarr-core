@@ -15,7 +15,7 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/device"
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 
-	"github.com/rarebit-one/heyarr-core/internal/api/weblogin"
+	"github.com/rarebit-one/heyarr-core/internal/api/unwrapwake"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/client/cruciform"
 )
@@ -93,17 +93,13 @@ func newCruciformWake(base string, hc *http.Client, cert string, ops []string, p
 		if err != nil {
 			return fmt.Errorf("cruciform wake: proving possession: %w", err)
 		}
-		body, err := json.Marshal(struct {
-			Cert       string   `json:"cert"`
-			Possession string   `json:"possession,omitempty"`
-			Ops        []string `json:"ops,omitempty"`
-			RelayBase  string   `json:"relay_base"`
-			Session    string   `json:"session"`
-		}{Cert: cert, Possession: possession, Ops: ops, RelayBase: relayBase, Session: session})
+		body, err := json.Marshal(unwrapwake.Request{
+			Cert: cert, Possession: possession, Ops: ops, RelayBase: relayBase, Session: session,
+		})
 		if err != nil {
 			return fmt.Errorf("cruciform wake: encoding request: %w", err)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+weblogin.UnwrapWakePrefix, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+unwrapwake.Path, bytes.NewReader(body))
 		if err != nil {
 			return err
 		}

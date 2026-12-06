@@ -9,17 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/internal/api/unwrapwake"
 	"github.com/rarebit-one/heyarr-core/internal/deviceauth"
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 	"github.com/rarebit-one/void-which-binds-go/notify"
 	"github.com/rarebit-one/void-which-binds-go/rp"
 )
-
-// UnwrapWakePrefix is where the cruciform-offload wake endpoint mounts — POST
-// /v1/unwrap-wake. Like /login it sits OUTSIDE /api/v1 and its bearer guard: the
-// request is self-authenticating by the device's enrolment cert against the
-// pinned trust set (ADR-0098).
-const UnwrapWakePrefix = "/v1/unwrap-wake" // #nosec G101 -- a URL path, not a credential
 
 // unwrapWaker serves POST /v1/unwrap-wake: an enrolled device (the offload
 // desktop) asks the node to wake ITS user's paired phone for a vault-key unwrap.
@@ -60,21 +55,6 @@ type unwrapWaker struct {
 	log      *slog.Logger
 }
 
-// unwrapWakeReq is the wire request: the device's enrolment cert and the
-// membership ops it presents (ADR-0007), plus the relay session the phone should
-// open for this unwrap. relay_base and session are the SAME opaque pointer the
-// desktop posted its signed request into — public, unguessable, no secret.
-type unwrapWakeReq struct {
-	Cert string `json:"cert"`
-	// Possession is the device's possession proof for Cert
-	// (enrolment.SignPossession), unless Cert already carries it as
-	// `<cert>~<proof>`. Optional for now: see authenticate.
-	Possession string   `json:"possession,omitempty"`
-	Ops        []string `json:"ops,omitempty"`
-	RelayBase  string   `json:"relay_base"`
-	Session    string   `json:"session"`
-}
-
 // unwrapWakeResp reports how many of the user's devices were woken — 0 is not an
 // error (the phone may be reachable on the LAN, simply unsubscribed, or this node
 // has no notify plane configured), just as a login push to an unsubscribed user
@@ -97,7 +77,7 @@ func (u *unwrapWaker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Cap the body at the presented-op budget, and refuse an oversized op set
 	// before any verification with the same opaque 401 the cert chain gives.
-	var req unwrapWakeReq
+	var req unwrapwake.Request
 	if err := json.NewDecoder(io.LimitReader(r.Body, rp.MaxPresentedOpsBodyBytes)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return

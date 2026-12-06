@@ -75,12 +75,6 @@ allow-mnemosyne internal/scanner
 allow-mnemosyne internal/providers
 # internal/api/http and internal/config import the provider registry too.
 
-# Web login's cruciform-offload wake (internal/cli/cruciform_wake.go) is used
-# by the shared space and vault commands' custody path.
-# TODO(#757 follow-up): move the wake client out of api/weblogin into a
-# package both binaries may share, or into the CLI.
-allow-mnemosyne internal/api/weblogin
-
 # ---------------------------------------------------------------------------
 # Mnemosyne's personal-media service
 # ---------------------------------------------------------------------------
@@ -129,3 +123,6 @@ allow-heyarr internal/peer/placementsync
 #   as personal.
 # - internal/personalstate/custody, recipientkey, spacerecover and the rest
 #   of personalstate: the space and recover commands both binaries carry.
+# - internal/api/unwrapwake: the cruciform-offload wake's wire contract,
+#   served by web login (heyarr's) and called by the shared space and vault
+#   custody path in internal/cli (#956).
