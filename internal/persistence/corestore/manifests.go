@@ -1,4 +1,4 @@
-package catalog
+package corestore
 
 import (
 	"context"
@@ -40,9 +40,9 @@ import (
 // The foreign key would refuse it anyway; this says why.
 var ErrManifestBlobUnknown = errors.New("catalog: no blob is recorded with that hash")
 
-var _ manifests.Store = (*Catalog)(nil)
+var _ manifests.Store = (*Store)(nil)
 
-var _ manifests.Index = (*Catalog)(nil)
+var _ manifests.Index = (*Store)(nil)
 
 // SaveChunkManifest writes a manifest, replacing whatever was held for the
 // blob (§15, §16).
@@ -53,7 +53,7 @@ var _ manifests.Index = (*Catalog)(nil)
 //
 // The manifest is validated BEFORE it is stored, digest included, so a
 // malformed or mis-digested manifest never reaches the table a reader trusts.
-func (c *Catalog) SaveChunkManifest(ctx context.Context, m manifests.Manifest) error {
+func (c *Store) SaveChunkManifest(ctx context.Context, m manifests.Manifest) error {
 	if err := m.Validate(); err != nil {
 		return fmt.Errorf("catalog: refusing to store a manifest that does not check out: %w", err)
 	}
@@ -121,7 +121,7 @@ func (c *Catalog) SaveChunkManifest(ctx context.Context, m manifests.Manifest) e
 }
 
 // Save satisfies [manifests.Store].
-func (c *Catalog) Save(ctx context.Context, m manifests.Manifest) error {
+func (c *Store) Save(ctx context.Context, m manifests.Manifest) error {
 	return c.SaveChunkManifest(ctx, m)
 }
 
@@ -141,7 +141,7 @@ func (c *Catalog) Save(ctx context.Context, m manifests.Manifest) error {
 //
 // found is false when the blob has no manifest. That is an ordinary answer.
 // Nothing is generated.
-func (c *Catalog) ChunkManifest(
+func (c *Store) ChunkManifest(
 	ctx context.Context, blob hashing.Hash,
 ) (manifests.Manifest, bool, error) {
 	var (
@@ -218,7 +218,7 @@ func (c *Catalog) ChunkManifest(
 }
 
 // Load satisfies [manifests.Store].
-func (c *Catalog) Load(ctx context.Context, blob hashing.Hash) (manifests.Manifest, bool, error) {
+func (c *Store) Load(ctx context.Context, blob hashing.Hash) (manifests.Manifest, bool, error) {
 	return c.ChunkManifest(ctx, blob)
 }
 
@@ -240,7 +240,7 @@ func (c *Catalog) Load(ctx context.Context, blob hashing.Hash) (manifests.Manife
 // moves those blobs back to 'undecided' automatically. A stored enum would
 // keep saying 'present' after the recovery and would be the only record that
 // disagreed with the tables.
-func (c *Catalog) ChunkManifestState(
+func (c *Store) ChunkManifestState(
 	ctx context.Context, blob hashing.Hash,
 ) (manifests.State, error) {
 	states, err := c.chunkManifestStates(ctx, blob.String())
@@ -255,13 +255,13 @@ func (c *Catalog) ChunkManifestState(
 }
 
 // StateOf satisfies [manifests.Store].
-func (c *Catalog) StateOf(ctx context.Context, blob hashing.Hash) (manifests.State, error) {
+func (c *Store) StateOf(ctx context.Context, blob hashing.Hash) (manifests.State, error) {
 	return c.ChunkManifestState(ctx, blob)
 }
 
 // ChunkManifestStates answers the same question for the whole catalog, in one
 // read, so that a listing does not become one query per blob.
-func (c *Catalog) ChunkManifestStates(ctx context.Context) (map[string]manifests.State, error) {
+func (c *Store) ChunkManifestStates(ctx context.Context) (map[string]manifests.State, error) {
 	return c.chunkManifestStates(ctx)
 }
 
@@ -282,7 +282,7 @@ const chunkManifestStateSQL = `
 	FROM blobs b
 	LEFT JOIN chunk_manifests m ON m.blob_hash = b.hash`
 
-func (c *Catalog) chunkManifestStates(
+func (c *Store) chunkManifestStates(
 	ctx context.Context, only ...string,
 ) (map[string]manifests.State, error) {
 	query := chunkManifestStateSQL
@@ -327,7 +327,7 @@ func (c *Catalog) chunkManifestStates(
 // Idempotent, and it refuses a blob that already has a manifest: "these bytes
 // never need chunking" and "here are their chunks" cannot both be true, and
 // silently accepting the second would put the two facts in a race.
-func (c *Catalog) RecordChunkingNotRequired(
+func (c *Store) RecordChunkingNotRequired(
 	ctx context.Context, blob hashing.Hash, reason string,
 ) error {
 	if reason == "" {
@@ -365,7 +365,7 @@ func (c *Catalog) RecordChunkingNotRequired(
 }
 
 // RecordNotRequired satisfies [manifests.Store].
-func (c *Catalog) RecordNotRequired(ctx context.Context, blob hashing.Hash, reason string) error {
+func (c *Store) RecordNotRequired(ctx context.Context, blob hashing.Hash, reason string) error {
 	return c.RecordChunkingNotRequired(ctx, blob, reason)
 }
 
@@ -378,7 +378,7 @@ func (c *Catalog) RecordNotRequired(ctx context.Context, blob hashing.Hash, reas
 //
 // The blob returns to 'undecided', which is the truth: nobody has decided
 // anything about it any more.
-func (c *Catalog) DiscardChunkManifest(ctx context.Context, blob hashing.Hash) error {
+func (c *Store) DiscardChunkManifest(ctx context.Context, blob hashing.Hash) error {
 	return c.db.InTx(ctx, func(tx *sql.Tx) error {
 		// manifest_chunks cascades from chunk_manifests, so this is the whole
 		// delete. The cascade is asserted rather than assumed — see
@@ -389,7 +389,7 @@ func (c *Catalog) DiscardChunkManifest(ctx context.Context, blob hashing.Hash) e
 }
 
 // Discard satisfies [manifests.Store].
-func (c *Catalog) Discard(ctx context.Context, blob hashing.Hash) error {
+func (c *Store) Discard(ctx context.Context, blob hashing.Hash) error {
 	return c.DiscardChunkManifest(ctx, blob)
 }
 
@@ -400,7 +400,7 @@ func (c *Catalog) Discard(ctx context.Context, blob hashing.Hash) error {
 // leaving the old rows would leave the index claiming bytes at offsets nothing
 // cuts at any more — a reuse index whose entries point at nothing is worse
 // than no index, because a transfer acts on it.
-func (c *Catalog) RecordLocal(
+func (c *Store) RecordLocal(
 	ctx context.Context, blob hashing.Hash, chunks []manifests.LocalChunk,
 ) error {
 	now := c.clock.Now().UTC().Format(timestampFormat)
@@ -442,7 +442,7 @@ func (c *Catalog) RecordLocal(
 // this method deliberately cannot be used to ask it. Identity is the
 // whole-object BLAKE3 and Milestone 5 does not add a second (ADR-0034,
 // ADR-0005).
-func (c *Catalog) Locate(
+func (c *Store) Locate(
 	ctx context.Context, digest hashing.Hash,
 ) ([]manifests.LocalChunk, error) {
 	rows, err := c.db.Reader().QueryContext(ctx, `
@@ -476,7 +476,7 @@ func (c *Catalog) Locate(
 }
 
 // LocalChunksOf lists this node's index entries for one blob, in offset order.
-func (c *Catalog) LocalChunksOf(
+func (c *Store) LocalChunksOf(
 	ctx context.Context, blob hashing.Hash,
 ) ([]manifests.LocalChunk, error) {
 	rows, err := c.db.Reader().QueryContext(ctx, `

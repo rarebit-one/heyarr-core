@@ -111,6 +111,40 @@ linters:
         # and the fingerprint cache are heyarr's (internal/persistence/scanstore);
         # a catalog file that imported the scanner would link it into Mnemosyne
         # again. scripts/link-guard.sh holds the transitive closure.
+        # #959: the shared ledger (blob transfer, manifests, snapshots,
+        # inventory, durability, management grants) is what both services
+        # build on, so it may not depend on the media catalog or the media
+        # domain — or the personal service would link them through it.
+        corestore-imports-no-media:
+          files:
+            - "**/internal/persistence/corestore/**"
+          deny:
+            - pkg: github.com/rarebit-one/heyarr-core/internal/persistence/catalog
+              desc: "the shared ledger must not reach back into the media catalog — persistence/catalog embeds it, not the other way round (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/providers
+              desc: "the shared ledger names no provider — acquisition is heyarr's (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/scanner
+              desc: "the shared ledger holds no scan state — that is persistence/scanstore, heyarr's (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/media
+              desc: "the shared ledger knows no media toolchain (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/domain/acquisition
+              desc: "wants and acquisition are heyarr's media catalog (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/domain/desired
+              desc: "wants are heyarr's media catalog (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/domain/followed
+              desc: "followed sources are heyarr's media catalog (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/domain/identification
+              desc: "works and editions are heyarr's media catalog (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/domain/ingest
+              desc: "library ingest is heyarr's media catalog (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/domain/policy
+              desc: "quality profiles are heyarr's media catalog (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/domain/playback
+              desc: "playback is heyarr's (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/domain/publication
+              desc: "publications are heyarr's media catalog (#959)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/domain/strategy
+              desc: "acquisition strategy is heyarr's media catalog (#959)"
         shared-catalog-imports-no-scanner:
           files:
             - "**/internal/persistence/catalog/**"

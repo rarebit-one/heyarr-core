@@ -1,0 +1,100 @@
+// Package corestore is the part of the control-plane catalog both services
+// read and write: blob transfer and adoption, chunk manifests, peer catalog
+// snapshots and inventory reports, durability evidence and session management
+// grants. It is the storage fabric's and the peer fabric's ledger, with no
+// works, editions, libraries, wants or providers in it.
+//
+// It left persistence/catalog (#959, #757) so that, once the placement tables
+// follow (#958), the personal service can be built on it without linking the
+// media catalog. Until then persistence/catalog embeds a *Store and keeps
+// every name it had, so no caller changes: the same database, the same event
+// log and the same transactions.
+package corestore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/rarebit-one/heyarr-core/internal/events"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+)
+
+// timestampFormat is the catalog's, kept identical so rows written here are
+// byte for byte what they were when this code lived in persistence/catalog:
+// RFC3339Nano, trailing zeros trimmed. A column that SQL compares or sorts by
+// is written with sqlite.FormatTimestamp instead; both parse with either
+// layout.
+const timestampFormat = time.RFC3339Nano
+
+// Clock is the catalog's source of "now". A test injects one; production uses
+// the system clock in UTC.
+type Clock interface{ Now() time.Time }
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now().UTC() }
+
+// Options configures a Store. Every field but Clock is required.
+type Options struct {
+	DB     *sqlite.DB
+	Events *events.Log
+	// SelfPeer returns this node's peer id. It stays with the catalog, which
+	// owns the peer identity row and its cache; the store asks rather than
+	// keeping a second copy.
+	SelfPeer func(context.Context) (string, error)
+	// Clock defaults to the system clock.
+	Clock Clock
+	// BytesGone is the error a transfer wraps when its bytes left the store
+	// before it was recorded. It is persistence/catalog's ErrBytesGone, which
+	// callers test with errors.Is, and it stays defined beside the placement
+	// pins that also return it until those leave the catalog (#958); the store
+	// is handed the same value rather than minting a second one.
+	BytesGone error
+}
+
+// Store is the shared ledger. Its methods are the ones persistence/catalog's
+// Catalog exposed for the same tables; Catalog embeds a *Store.
+type Store struct {
+	db        *sqlite.DB
+	events    *events.Log
+	clock     Clock
+	selfPeer  func(context.Context) (string, error)
+	bytesGone error
+}
+
+// New returns a Store. It refuses a missing database, event log or self-peer
+// source rather than failing on the first write.
+func New(o Options) (*Store, error) {
+	if o.DB == nil || o.Events == nil || o.SelfPeer == nil || o.BytesGone == nil {
+		return nil, errors.New("corestore: DB, Events, SelfPeer and BytesGone are required")
+	}
+	clock := o.Clock
+	if clock == nil {
+		clock = systemClock{}
+	}
+	return &Store{db: o.DB, events: o.Events, clock: clock, selfPeer: o.SelfPeer, bytesGone: o.BytesGone}, nil
+}
+
+// The transaction-scoped helpers the rest of the catalog runs inside its own
+// transactions. Exported so persistence/catalog can keep calling them by
+// their old names (it wraps each) — a placement, purge or thumbnail write
+// adopts a blob in the same transaction as the rest of its rows.
+
+// AdoptBlobTx records that a blob exists, inside tx; see adoptBlob.
+func AdoptBlobTx(ctx context.Context, tx *sql.Tx, hash string, size int64, now string) (bool, error) {
+	return adoptBlob(ctx, tx, hash, size, now)
+}
+
+// HasDurabilityEvidenceTx reports whether a blob has durability evidence,
+// inside tx; see hasDurabilityEvidence.
+func HasDurabilityEvidenceTx(ctx context.Context, tx *sql.Tx, hash string) (bool, error) {
+	return hasDurabilityEvidence(ctx, tx, hash)
+}
+
+// PeerExistsTx refuses a peer id with no peers row, inside tx; see
+// peerExists.
+func PeerExistsTx(ctx context.Context, tx *sql.Tx, peerID string) error {
+	return peerExists(ctx, tx, peerID)
+}
