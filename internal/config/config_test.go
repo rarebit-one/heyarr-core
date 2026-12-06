@@ -158,6 +158,36 @@ func TestDiscoveryAdvertisesByDefaultAndTogglesOff(t *testing.T) {
 	}
 }
 
+// Mnemosyne runs no library reconcile (#961), so a `libraries:` block in its
+// config is refused where the operator meets it — at load, naming the block —
+// and the same block still loads for heyarr.
+func TestMnemosyneRefusesALibrariesBlock(t *testing.T) {
+	path := writeConfig(t, "peer:\n  name: peer-a\nlibraries:\n  - name: films\n    content_type: movie\n    roots: [/srv/media/films]\n")
+
+	_, err := LoadMnemosyne(path)
+	if err == nil {
+		t.Fatal("LoadMnemosyne accepted a libraries block; Mnemosyne would queue scans nothing runs")
+	}
+	for _, want := range []string{"libraries", "media profile only", "Remove the libraries block"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("heyarr's Load refused the same libraries block: %v", err)
+	}
+	if len(cfg.Libraries) != 1 {
+		t.Fatalf("heyarr loaded %d libraries, want 1", len(cfg.Libraries))
+	}
+
+	// And a Mnemosyne config without one still loads.
+	if _, err := LoadMnemosyne(writeConfig(t, "peer:\n  name: peer-a\n")); err != nil {
+		t.Fatalf("LoadMnemosyne refused a config with no libraries block: %v", err)
+	}
+}
+
 func TestMissingConfigFileNamesThePath(t *testing.T) {
 	_, err := Load("/nonexistent/heyarr.yaml")
 	if err == nil {
@@ -264,6 +294,10 @@ func TestValidateRejectsBadValues(t *testing.T) {
 		{"peer-pull negative cap", func(c *Config) {
 			c.Acquisition.PeerPull.MaxBlobBytes = -1
 		}, "max_blob_bytes must not be negative"},
+		{"libraries on the personal profile", func(c *Config) {
+			c.Profile = ProfilePersonal
+			c.Libraries = []Library{{Name: "films", ContentType: "movie", Roots: []string{"/srv/media/films"}}}
+		}, "libraries is for the media profile only"},
 		{"library without name", func(c *Config) {
 			c.Libraries = []Library{{Roots: []string{"/srv/media"}}}
 		}, "has no name"},

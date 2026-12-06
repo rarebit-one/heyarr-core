@@ -62,6 +62,31 @@ func New() Service { return Service{} }
 // Discovery announces heyarr as `_heyarr._tcp` (ADR-0094, #758).
 func (Service) Discovery() discovery.Service { return discovery.ServiceMedia }
 
+// PrepareSchema converges the rows heyarr's configuration owns, after the core
+// has migrated: the `libraries:` block becomes libraries and library roots with
+// a scan queued for each, and the default quality profiles are seeded (§62).
+// Both are media control-plane configuration, so they are heyarr's alone;
+// Mnemosyne runs neither (#961).
+func (Service) PrepareSchema(ctx context.Context, d service.SchemaDeps) error {
+	// The libraries block is control-plane configuration, so the controller
+	// owns turning it into rows — and the scan that follows is a job, because
+	// the worker that runs it may be another process entirely (§4, ADR-0002).
+	// A misconfigured library is a startup failure — discovering it hours later
+	// when a scan silently never happens is much more expensive.
+	if err := reconcileLibraries(ctx, d.DB, d.Config, d.Log); err != nil {
+		return err
+	}
+
+	// Quality profiles are seeded before anything else can want them (§62,
+	// M3-01). A Heyarr with no profiles is one where the first interesting
+	// thing you can do — want something — requires authoring JSON against a
+	// vocabulary you have not read.
+	//
+	// It converges on the profile name and never overwrites, so an operator
+	// who tunes a default keeps their tuning across every restart.
+	return seedQualityProfiles(ctx, d.DB, d.Config, d.Log)
+}
+
 // PeerPlacements is nil: heyarr keeps no two-site vault placement (ADR-0114),
 // so the peer placement route answers 503.
 func (Service) PeerPlacements(service.PeerDeps) peerapi.PlacementSource { return nil }
