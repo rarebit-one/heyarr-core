@@ -291,3 +291,108 @@ func TestAGameWantFanOutCreatedIsNotStoreFetched(t *testing.T) {
 		t.Fatalf("a fan-out game want is due a store fetch: %+v", due)
 	}
 }
+
+// A sibling that has never seen a series can create the episode from the
+// canonical identity in the acquire op and keep it idempotent across retries.
+func TestEnsureFanOutWantMaterialisesSeriesEpisode(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	a := arrivalAcquire()
+	a.Scope = catalogop.ScopeItemPrefix + "S02E03"
+	a.WorkTitle, a.Year, a.Title = "Example Show", 2010, "Example.Show.S02E03.1080p.WEB-DL"
+	op := acquireOp(t, "series", "series:example show:2010", a)
+	got, err := h.cat.EnsureFanOutWant(context.Background(), op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Created || !got.WorkCreated {
+		t.Fatalf("want and work not created: %+v", got)
+	}
+	var key, attrs string
+	if err := h.db.Reader().QueryRow(`SELECT i.item_key,i.attributes FROM items i JOIN desired_items d ON d.item_id=i.id WHERE d.id=?`, got.DesiredItemID).Scan(&key, &attrs); err != nil {
+		t.Fatal(err)
+	}
+	if key != "S02E03" || attrs != `{"episode":"3","season":"2"}` {
+		t.Fatalf("episode identity = %q %q", key, attrs)
+	}
+	again, err := h.cat.EnsureFanOutWant(context.Background(), op)
+	if err != nil || again.DesiredItemID != got.DesiredItemID || again.Created || again.WorkCreated {
+		t.Fatalf("retry = %+v, %v", again, err)
+	}
+	var n int
+	if err := h.db.Reader().QueryRow(`SELECT count(*) FROM items WHERE item_key='S02E03'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("item count %d, %v", n, err)
+	}
+}
+
+func TestEnsureFanOutWantDoesNotInventNonEpisodeScope(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"arbitrary-guid", "s01e01", "S1E1", "S01E01junk"} {
+		t.Run(key, func(t *testing.T) {
+			h := newHarness(t)
+			a := arrivalAcquire()
+			a.Scope = catalogop.ScopeItemPrefix + key
+			a.WorkTitle, a.Title = "Example Show", "Example.Show.S01E01"
+			_, err := h.cat.EnsureFanOutWant(context.Background(), acquireOp(t, "series", "series:example show", a))
+			if !catalog.IsFanOutScopeUnresolved(err) {
+				t.Fatalf("err = %v, want unresolved", err)
+			}
+			var n int
+			if err := h.db.Reader().QueryRow(`SELECT count(*) FROM works WHERE work_key='series:example show'`).Scan(&n); err != nil || n != 0 {
+				t.Fatalf("work count %d, %v", n, err)
+			}
+		})
+	}
+}
+
+func TestEnsureFanOutWantRejectsHistoricalWrongSeries(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	a := arrivalAcquire()
+	a.Scope = catalogop.ScopeItemPrefix + "S01E01"
+	a.WorkTitle, a.Year, a.Title = "Example Show", 2010, "Example.Show.And.Daughter.S01E01.1080p"
+	_, err := h.cat.EnsureFanOutWant(context.Background(), acquireOp(t, "series", "series:example show:2010", a))
+	if !catalog.IsFanOutScopeUnresolved(err) {
+		t.Fatalf("wrong series err = %v", err)
+	}
+	var n int
+	if err := h.db.Reader().QueryRow(`SELECT count(*) FROM works WHERE work_key='series:example show:2010'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("wrong work count %d, %v", n, err)
+	}
+	// A previously materialised item does not bypass the receiver's identity check.
+	good := a
+	good.Title = "Example.Show.S01E01.1080p"
+	if _, err := h.cat.EnsureFanOutWant(context.Background(), acquireOp(t, "series", "series:example show:2010", good)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.cat.EnsureFanOutWant(context.Background(), acquireOp(t, "series", "series:example show:2010", a)); !catalog.IsFanOutScopeUnresolved(err) {
+		t.Fatalf("wrong series against an existing episode: %v", err)
+	}
+}
+
+func TestEnsureFanOutWantChecksReleaseEpisode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, title string
+		allowed     bool
+	}{
+		{"wrong episode", "Example.Show.S01E02.1080p", false},
+		{"wrong season", "Example.Show.S02E01.1080p", false},
+		{"multi episode", "Example.Show.S01E01E02.1080p", true},
+		{"season pack", "Example.Show.S01.1080p", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			a := arrivalAcquire()
+			a.Scope = catalogop.ScopeItemPrefix + "S01E01"
+			a.WorkTitle, a.Year, a.Title = "Example Show", 2010, tc.title
+			_, err := h.cat.EnsureFanOutWant(context.Background(), acquireOp(t, "series", "series:example show:2010", a))
+			if tc.allowed && err != nil {
+				t.Fatal(err)
+			}
+			if !tc.allowed && !catalog.IsFanOutScopeUnresolved(err) {
+				t.Fatalf("err=%v, want unresolved", err)
+			}
+		})
+	}
+}

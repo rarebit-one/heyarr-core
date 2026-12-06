@@ -456,3 +456,25 @@ should see it.
   is an op-log signal (option 1 or 2 above), not this route.
 - One-way reachability between siblings becoming the normal case, so the
   origin sees `unknown` for most of its siblings most of the time.
+
+## Amendment: materialise series episode scopes at the receiving site (2026-12-06)
+
+A series selected at one site may be new to its sibling. An item-scoped
+`acquire` carries its stable episode key, but waiting for a local feed to
+materialise that item can leave it unresolved forever: fan-out's own want does
+not configure a followed source. For series only, the receiver creates a
+missing item from an exact canonical `S%02dE%02d` scope key, in the same
+transaction as the work and its discovery event. A later metadata poll may fill
+in the episode's title and other facts. Other item keys and edition scopes keep
+the existing unresolved-and-retry behavior; the op is insufficient to invent
+those identities.
+
+Before accepting a canonical series episode scope, the receiver checks that the published
+release title identifies the work's series name. This applies to old ops as well
+as new ones: a title-blind earlier scorer may already have published a different
+series. An unrecognised or mismatched title remains unresolved and does not
+create a work, want or download. A release using an unrecognised alias therefore
+needs a future explicit alias mechanism rather than a guess. The receiver also verifies that the named episode is contained in the release,
+including multi-episode releases and whole-season packs. Quality is decided at
+the originating selection; the two sites seek the same infohash, and connecting
+to each other is not guaranteed.
