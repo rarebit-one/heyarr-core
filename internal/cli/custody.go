@@ -36,6 +36,40 @@ func selectCustody(ctx context.Context, configPath *string, deviceDir string, st
 	return selectCustodyWith(ctx, configPath, deviceDir, custodyOverride{}, stderr)
 }
 
+// SelectCustody is selectCustody for a device command defined outside this
+// package (heyarr's `device mcp`, #757).
+func SelectCustody(ctx context.Context, configPath *string, deviceDir string, stderr io.Writer) (client.Custody, error) {
+	return selectCustody(ctx, configPath, deviceDir, stderr)
+}
+
+// DeviceCustodyOptions turns a configuration's vault.unwrapper selection into
+// custody options for this machine's device directory, which must already be
+// resolved: the YubiKey and TPM PINs, the cruciform pairing file and — for the
+// offload backend — the away-path wake, so an unwrap can wake the paired phone
+// via the node (nil when this device is not enrolled: the offload then opens
+// only when the phone is already reachable). stderr receives best-effort wake
+// warnings.
+func DeviceCustodyOptions(cfg config.Config, deviceDir string, stderr io.Writer) (custody.Options, error) {
+	opts := custody.Options{
+		Backend:           cfg.Vault.Unwrapper,
+		DeviceDir:         deviceDir,
+		YubiKeySocket:     cfg.Vault.YubiKey.Socket,
+		YubiKeyPIN:        pinFromFileOrEnv(cfg.Vault.YubiKey.PINFile, VaultYubiKeyPINEnvVar, "vault.yubikey.pin_file"),
+		TPMSealedKeyFile:  cfg.Vault.TPM.SealedKeyFile,
+		TPMDevice:         cfg.Vault.TPM.Device,
+		TPMPIN:            pinFromFileOrEnv(cfg.Vault.TPM.PINFile, VaultTPMPINEnvVar, "vault.tpm.pin_file"),
+		CruciformPairFile: cruciformPairFile(cfg.Vault.Cruciform.PairFile, deviceDir),
+	}
+	if opts.Backend == custody.Cruciform {
+		wake, err := buildCruciformWake(cfg, deviceDir)
+		if err != nil {
+			return custody.Options{}, err
+		}
+		opts.CruciformWake, opts.CruciformWakeFailed = wake, warnWakeFailedOn(stderr)
+	}
+	return opts, nil
+}
+
 // custodyOverride is a per-invocation custody selection that wins over the
 // config file: the vault commands' --unwrapper/--sealed-key/--pin-file, so an
 // executor can name its sealed recipient key without a config of its own.
@@ -96,26 +130,9 @@ func selectCustodyWith(ctx context.Context, configPath *string, deviceDir string
 			return nil, err
 		}
 	}
-	opts := custody.Options{
-		Backend:           cfg.Vault.Unwrapper,
-		DeviceDir:         deviceDir,
-		YubiKeySocket:     cfg.Vault.YubiKey.Socket,
-		YubiKeyPIN:        pinFromFileOrEnv(cfg.Vault.YubiKey.PINFile, VaultYubiKeyPINEnvVar, "vault.yubikey.pin_file"),
-		TPMSealedKeyFile:  cfg.Vault.TPM.SealedKeyFile,
-		TPMDevice:         cfg.Vault.TPM.Device,
-		TPMPIN:            pinFromFileOrEnv(cfg.Vault.TPM.PINFile, VaultTPMPINEnvVar, "vault.tpm.pin_file"),
-		CruciformPairFile: cruciformPairFile(cfg.Vault.Cruciform.PairFile, deviceDir),
-	}
-	// For the offload backend, wire the away-path wake so an unwrap can wake the
-	// paired phone via the node (nil for the other backends, and nil when this
-	// device is not enrolled — the offload then opens only when the phone is
-	// already reachable).
-	if opts.Backend == custody.Cruciform {
-		wake, err := buildCruciformWake(cfg, deviceDir)
-		if err != nil {
-			return nil, err
-		}
-		opts.CruciformWake, opts.CruciformWakeFailed = wake, warnWakeFailedOn(stderr)
+	opts, err := DeviceCustodyOptions(cfg, deviceDir, stderr)
+	if err != nil {
+		return nil, err
 	}
 	return custody.Select(opts)
 }

@@ -60,7 +60,7 @@ none) — it only authenticates unwrap requests as coming from this paired
 terminal. Re-running reuses the existing transport key if one is already paired.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			deviceDir, err := resolveDeviceDir(*dir)
+			deviceDir, err := ResolveDeviceDir(*dir)
 			if err != nil {
 				return err
 			}
@@ -145,9 +145,9 @@ terminal. Re-running reuses the existing transport key if one is already paired.
 	return cmd
 }
 
-// resolveDeviceDir returns the device directory, defaulting to the platform
+// ResolveDeviceDir returns the device directory, defaulting to the platform
 // default when empty — the same resolution openDeviceStore performs.
-func resolveDeviceDir(dir string) (string, error) {
+func ResolveDeviceDir(dir string) (string, error) {
 	if dir != "" {
 		return dir, nil
 	}

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,14 +11,8 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/device"
 	"github.com/spf13/cobra"
 
-	"github.com/rarebit-one/heyarr-core/internal/buildinfo"
-	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
 	heyarrdevice "github.com/rarebit-one/heyarr-core/internal/device"
 	"github.com/rarebit-one/heyarr-core/internal/device/devicekeys"
-	"github.com/rarebit-one/heyarr-core/internal/device/personalmcp"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/client"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/statesync"
 )
 
 // newDeviceCommand builds `heyarr device`.
@@ -30,7 +23,7 @@ import (
 // directory belongs to the service account. Reading the server's configuration
 // here would be the first step towards putting the key in it (§38, §40,
 // ADR-0032).
-func newDeviceCommand(opts Options, configPath *string) *cobra.Command {
+func newDeviceCommand(opts Options, configPath *string, extras []DeviceCommand) *cobra.Command {
 	var dir string
 	cmd := &cobra.Command{
 		Use:   "device",
@@ -59,11 +52,24 @@ token scope (ADR-0011) until Milestone 8. The key exists now so that Milestone
 		newDeviceSealTPMCommand(opts, configPath, &dir),
 		newDevicePairOffloadCommand(opts, &dir),
 		newDeviceEnrolCommand(opts, &dir),
-		newDeviceMCPCommand(opts, &dir),
-		newDeviceGatewayCommand(opts, &dir),
 	)
+	// heyarr adds `device mcp` and `device gateway`, which serve its own media
+	// state (§73, ADR-0051) and live with its assembly; Mnemosyne adds none
+	// (#757).
+	for _, extra := range extras {
+		cmd.AddCommand(extra(opts, &dir))
+	}
 	return cmd
 }
+
+// DeviceCommand builds a `device` subcommand defined outside this package,
+// given the --device-dir the `device` command owns.
+type DeviceCommand func(opts Options, deviceDir *string) *cobra.Command
+
+// OpenDeviceStore opens this machine's device store, as every `device`
+// subcommand does: the keys wherever they are held, never asking for a
+// passphrase until the first private operation.
+func OpenDeviceStore(dir string) (*device.Store, error) { return openDeviceStore(dir) }
 
 // openDeviceStore resolves the device directory and opens the store with its
 // keys wherever they are held (devicekeys.Open): seed files for a software
@@ -287,177 +293,6 @@ required and is matched exactly, because an unrecoverable command that accepts
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit machine-readable JSON")
 	return cmd
-}
-
-// newDeviceMCPCommand runs the Personal MCP (§73) on this machine.
-//
-// Local stdio, and deliberately not a tool on the controller's MCP: §72 says
-// controller-side MCP cannot decrypt user artifacts, and a controller tool that
-// managed device keys would put the private key on the server. See ADR-0032.
-func newDeviceMCPCommand(_ Options, dir *string) *cobra.Command {
-	var configPath string
-	cmd := &cobra.Command{
-		Use:   "mcp",
-		Short: "Run the Personal MCP for this machine's device key and personal state (§73)",
-		Long: `Serve the Personal MCP over stdio, for an agent running on THIS machine.
-
-This is not the Heyarr MCP. The Heyarr MCP is served by the controller and
-covers the library, acquisition, peers and playback; it cannot see private
-state and never will (§72). This one runs here and exposes the key-management
-verbs this device can perform.
-
-With --config it also exposes the READ tools over your encrypted personal state
-(§73) — your playlists, starred items, listening history and reading positions:
-it fetches the ciphertext from the controller, unwraps the space key with THIS
-device's key, and decrypts and merges the matching CRDT locally — the controller
-sees only ciphertext and can read none of it. Without --config it serves the
-device-key tools alone.
-
-It speaks newline-delimited JSON-RPC 2.0 on stdin and stdout, so configure your
-agent to launch it as a command rather than to dial a URL. Nothing but protocol
-messages goes to stdout.
-
-On a device whose keys are held in a sealed file, the first read that unwraps
-asks for the passphrase on the terminal (never on stdin, which carries the
-protocol), or reads ` + devicekeys.PassphraseFileEnvVar + ` when it is set — which
-an agent-launched server with no terminal needs.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			store, err := openDeviceStore(*dir)
-			if err != nil {
-				return err
-			}
-			opts := personalmcp.Options{
-				Store:   store,
-				Version: buildinfo.Get().Version,
-				Stdin:   cmd.InOrStdin(),
-				Stdout:  cmd.OutOrStdout(),
-			}
-			// With a controller configured, wire the read-over-real-state tools.
-			// The decrypt happens here, on the device; the controller only ever
-			// serves ciphertext (§72, §73).
-			if configPath != "" {
-				var flags clientFlags
-				c, err := flags.newClient(cmd.Context(), configPath)
-				if err != nil {
-					return err
-				}
-				cust, err := selectCustody(cmd.Context(), &configPath, *dir, cmd.ErrOrStderr())
-				if err != nil {
-					return err
-				}
-				opts.PersonalState = personalStateReader{ctx: cmd.Context(), c: c, cust: cust}
-			}
-			srv, err := personalmcp.New(opts)
-			if err != nil {
-				return err
-			}
-			// Readiness on stderr, never stdout: on this transport a stray
-			// line of prose on stdout is a protocol error.
-			fmt.Fprintf(cmd.ErrOrStderr(), "heyarr personal mcp: serving %s over stdio (%d tools)\n",
-				store.Dir(), len(srv.Names()))
-			return srv.Serve(cmd.Context())
-		},
-	}
-	cmd.Flags().StringVar(&configPath, "config", "",
-		"connect to this controller to expose the read tools over your encrypted personal state (§73)")
-	return cmd
-}
-
-// personalStateReader is the device-side decrypt path behind the Personal MCP's
-// read tools (§73): it opens a space by unwrapping the space key with this
-// device's key, decrypts the changes the controller holds, and merges them into
-// the playlist — all locally, so the controller only ever serves ciphertext.
-type personalStateReader struct {
-	ctx  context.Context
-	c    *apiclient.Client
-	cust client.Custody
-}
-
-func (r personalStateReader) Playlist(spaceID string) ([]string, error) {
-	mgr, err := openSpace(r.ctx, r.c, r.cust, spaceID)
-	if err != nil {
-		return nil, err
-	}
-	changes, err := r.c.Changes(r.ctx, spaceID)
-	if err != nil {
-		return nil, err
-	}
-	decoded, err := statesync.DecodeAll(mgr, changes)
-	if err != nil {
-		return nil, err
-	}
-	st := crdt.New()
-	st.Apply(decoded...)
-	return st.IDs(), nil
-}
-
-// Starred opens the space, decrypts its changes as star/unstar operations, and
-// folds them into the add-wins OR-Set — all on this device (§46, §72).
-func (r personalStateReader) Starred(spaceID string) ([]string, error) {
-	changes, err := decodeSpaceChanges[crdt.StarChange](r, spaceID)
-	if err != nil {
-		return nil, err
-	}
-	s := crdt.NewStarSet()
-	s.Apply(changes...)
-	return s.StarredIDs(), nil
-}
-
-// History opens the space, decrypts its changes as play events, and folds them
-// into the grow-only play log, returning the recent/frequent/now-playing views
-// a stock client asks for — all decrypted on this device (§46, §72).
-func (r personalStateReader) History(spaceID string) (personalmcp.PlayHistory, error) {
-	changes, err := decodeSpaceChanges[crdt.PlayChange](r, spaceID)
-	if err != nil {
-		return personalmcp.PlayHistory{}, err
-	}
-	log := crdt.NewPlayLog()
-	log.Apply(changes...)
-
-	var recent []string
-	for _, e := range log.Recent() {
-		recent = append(recent, e.ID)
-	}
-	var frequent []personalmcp.ItemCount
-	for _, e := range log.Frequent() {
-		frequent = append(frequent, personalmcp.ItemCount{ID: e.ID, Count: e.Count})
-	}
-	now, _ := log.NowPlaying()
-	return personalmcp.PlayHistory{Recent: recent, Frequent: frequent, NowPlaying: now}, nil
-}
-
-// ReadingPositions opens the space, decrypts its writes as position updates, and
-// folds them into the per-publication LWW register — all on this device (§45,
-// §72).
-func (r personalStateReader) ReadingPositions(spaceID string) ([]personalmcp.ReadingPosition, error) {
-	changes, err := decodeSpaceChanges[crdt.PositionChange](r, spaceID)
-	if err != nil {
-		return nil, err
-	}
-	positions := crdt.NewReadingPositions()
-	positions.Apply(changes...)
-	var out []personalmcp.ReadingPosition
-	for _, e := range positions.All() {
-		out = append(out, personalmcp.ReadingPosition{PubID: e.PubID, Position: e.Position})
-	}
-	return out, nil
-}
-
-// decodeSpaceChanges is the shared device-side decrypt path for a typed CRDT
-// read: open the space by unwrapping its key with this device's key, fetch the
-// opaque changes the controller holds, and decrypt+decode them into CRDT changes
-// of type T ready to fold. The controller only ever serves ciphertext.
-func decodeSpaceChanges[T any](r personalStateReader, spaceID string) ([]T, error) {
-	mgr, err := openSpace(r.ctx, r.c, r.cust, spaceID)
-	if err != nil {
-		return nil, err
-	}
-	changes, err := r.c.Changes(r.ctx, spaceID)
-	if err != nil {
-		return nil, err
-	}
-	return statesync.DecodeAllChanges[T](mgr, changes)
 }
 
 // printDevice renders one device for a person. The private key is represented

@@ -218,12 +218,14 @@ func TestSpaceRotateRekeysEverySpaceKind(t *testing.T) {
 				pushChanges(h, id, []crdt.PlayChange{l.Record("tr:one"), l.Record("tr:one"), l.Record("tr:two")})
 			},
 			check: func(h *psHarness, id string) {
-				got, err := h.reader().History(id)
+				log, err := h.reader().PlayLog(id)
 				if err != nil {
 					h.t.Fatal(err)
 				}
-				if got.NowPlaying != "tr:two" || len(got.Frequent) != 2 || got.Frequent[0].ID != "tr:one" || got.Frequent[0].Count != 2 {
-					h.t.Errorf("play history after rotation = %+v, want tr:one twice then tr:two now playing", got)
+				now, _ := log.NowPlaying()
+				frequent := log.Frequent()
+				if now != "tr:two" || len(frequent) != 2 || frequent[0].ID != "tr:one" || frequent[0].Count != 2 {
+					h.t.Errorf("play history after rotation: now playing %q, frequent %+v; want tr:one twice then tr:two now playing", now, frequent)
 				}
 			},
 		},
@@ -234,10 +236,11 @@ func TestSpaceRotateRekeysEverySpaceKind(t *testing.T) {
 				pushChanges(h, id, []crdt.PositionChange{r.Set("pub:one", "page 3"), r.Set("pub:one", "page 7")})
 			},
 			check: func(h *psHarness, id string) {
-				got, err := h.reader().ReadingPositions(id)
+				positions, err := h.reader().ReadingPositions(id)
 				if err != nil {
 					h.t.Fatal(err)
 				}
+				got := positions.All()
 				if len(got) != 1 || got[0].PubID != "pub:one" || got[0].Position != "page 7" {
 					h.t.Errorf("reading positions after rotation = %+v, want pub:one at page 7", got)
 				}

@@ -381,3 +381,22 @@ func (f *clientFlags) withClient(cmd *cobra.Command, configPath *string,
 	}
 	return fn(cmd.Context(), c)
 }
+
+// ClientFlags are the controller-client flags (--addr, --token, --token-file,
+// --timeout, --json) for a command defined outside this package (heyarr's
+// `device gateway` and `device mcp`, #757). They resolve exactly as every
+// client command here does.
+type ClientFlags struct{ f clientFlags }
+
+// Register adds the flags to cmd.
+func (c *ClientFlags) Register(cmd *cobra.Command) { c.f.register(cmd) }
+
+// NewClient builds the API client the flags and the configuration at
+// configPath name.
+func (c *ClientFlags) NewClient(ctx context.Context, configPath string) (*client.Client, error) {
+	return c.f.newClient(ctx, configPath)
+}
+
+// ResolveToken resolves the bearer token the flags, the environment or the
+// data directory name, in that order; "" when none does.
+func (c *ClientFlags) ResolveToken(cfg config.Config) (string, error) { return c.f.resolveToken(cfg) }

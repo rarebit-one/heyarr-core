@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -15,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rarebit-one/void-which-binds-go/device"
 
@@ -328,12 +326,8 @@ func TestNoDeviceCommandEverPrintsThePrivateKey(t *testing.T) {
 		// scanned for the key it left behind.
 		collect()
 	}
-	// And the MCP door, over its real transport.
-	transcript.WriteString(runMCP(t, dir,
-		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"device_list","arguments":{}}}`,
-	))
-	collect()
+	// The MCP door (`heyarr device mcp`) is scanned the same way where that
+	// command lives: internal/app/heyarr/devicecmd.
 
 	captured := transcript.String()
 	if strings.TrimSpace(captured) == "" {
@@ -453,56 +447,5 @@ func TestDeviceHumanOutputSaysTheKeyAuthorisesNothing(t *testing.T) {
 				t.Errorf("`heyarr %s` leaked the %s command name:\n%s", strings.Join(args, " "), leaked, out)
 			}
 		}
-	}
-}
-
-// runMCP drives `heyarr device mcp` over its real stdio transport.
-func runMCP(t *testing.T, dir string, requests ...string) string {
-	t.Helper()
-	var out, errOut bytes.Buffer
-	cmd := newHeyarrTree(Options{Stdout: &out, Stderr: &errOut, ShutdownGrace: 2 * time.Second})
-	cmd.SetArgs([]string{"device", "mcp", "--device-dir", dir})
-	cmd.SetIn(strings.NewReader(strings.Join(requests, "\n") + "\n"))
-	if err := cmd.ExecuteContext(context.Background()); err != nil {
-		t.Fatalf("device mcp: %v", err)
-	}
-	return out.String() + errOut.String()
-}
-
-// TestDeviceMCPIsLocalAndPublishesExactlyItsTools.
-func TestDeviceMCPIsLocalAndPublishesExactlyItsTools(t *testing.T) {
-	dir := deviceDir(t)
-	generateDevice(t, dir)
-
-	var out, errOut bytes.Buffer
-	cmd := newHeyarrTree(Options{Stdout: &out, Stderr: &errOut, ShutdownGrace: 2 * time.Second})
-	cmd.SetArgs([]string{"device", "mcp", "--device-dir", dir})
-	cmd.SetIn(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n"))
-	if err := cmd.ExecuteContext(context.Background()); err != nil {
-		t.Fatalf("device mcp: %v", err)
-	}
-
-	var reply struct {
-		Result struct {
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &reply); err != nil {
-		t.Fatalf("stdout is not one JSON-RPC message: %v\n%s", err, out.String())
-	}
-	var names []string
-	for _, tool := range reply.Result.Tools {
-		names = append(names, tool.Name)
-	}
-	want := []string{"device_generate", "device_list", "device_remove", "device_show"}
-	if strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Errorf("the personal MCP publishes %v, want exactly %v", names, want)
-	}
-	// Diagnostics go to stderr. On this transport a stray line of prose on
-	// stdout is a protocol error.
-	if !strings.Contains(errOut.String(), "personal mcp") {
-		t.Errorf("nothing was reported on stderr:\n%s", errOut.String())
 	}
 }

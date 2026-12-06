@@ -151,8 +151,9 @@ func NewRoot(opts Options, b Binary, adds func(opts Options, configPath *string)
 
 // CommonCommands are the commands both binaries carry: host administration,
 // the device, identity and pairing commands, and the client commands that are
-// not one service's alone.
-func CommonCommands(opts Options, configPath *string) []*cobra.Command {
+// not one service's alone. deviceExtras are added under `device`: heyarr's
+// `device mcp` and `device gateway` (#757).
+func CommonCommands(opts Options, configPath *string, deviceExtras ...DeviceCommand) []*cobra.Command {
 	return []*cobra.Command{
 		newTokenCommand(opts, configPath),
 		newAdminCommand(opts, configPath),
@@ -162,7 +163,7 @@ func CommonCommands(opts Options, configPath *string) []*cobra.Command {
 		// administration: they manage the key of the person at the keyboard,
 		// in that person's own config directory (§40, ADR-0032). They take no
 		// --config on purpose.
-		newDeviceCommand(opts, configPath),
+		newDeviceCommand(opts, configPath, deviceExtras),
 		// The identity commands sit beside the device commands and for the same
 		// reason: they manage the key of the person at the keyboard — here the
 		// user identity that vouches for device keys (§40, ADR-0048) — in that

@@ -161,3 +161,15 @@ func TestHeyarrRefusesThePersonalProfile(t *testing.T) {
 		})
 	}
 }
+
+// TestHeyarrDeviceCarriesMCPAndGateway: `device mcp` and `device gateway` serve
+// heyarr's media state and stay in its tree; Mnemosyne's has neither (#757).
+func TestHeyarrDeviceCarriesMCPAndGateway(t *testing.T) {
+	root := NewRootCommand(cli.Options{})
+	for _, sub := range []string{"mcp", "gateway"} {
+		cmd, _, err := root.Find([]string{"device", sub})
+		if err != nil || cmd.Name() != sub {
+			t.Errorf("heyarr device %s: found %v (err %v), want the command", sub, cmd.CommandPath(), err)
+		}
+	}
+}
