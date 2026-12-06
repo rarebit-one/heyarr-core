@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/devicecmd"
+	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/mediacmd"
 	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/mediasvc"
 	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/mediaworker"
 	"github.com/rarebit-one/heyarr-core/internal/cli"
@@ -38,6 +39,7 @@ func NewRootCommand(opts cli.Options) *cobra.Command {
 		// which serve its media state; Mnemosyne's does not (#757).
 		cmds := append(cli.CommonCommands(opts, configPath, devicecmd.MCP, devicecmd.Gateway),
 			cli.MediaCommands(opts, configPath)...)
+		cmds = append(cmds, mediacmd.Commands(opts, configPath)...)
 		return append(cmds,
 			newRoleCommand("controller",
 				"Own coordinated mutable state: catalog, policy, jobs, API", opts, configPath, rolesController),

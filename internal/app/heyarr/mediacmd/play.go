@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 )
 
@@ -35,8 +36,8 @@ import (
 // calls itself. A UDN is accepted too, for scripts, but nobody is going to
 // type uuid:9cf4b79e-8ddf-4f8d-a3e3-9266fb4f5484 at a prompt.
 
-func newPlayCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newPlayCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "play <asset-id> <renderer>",
 		Short: "Play an asset on a television, speaker or projector (§68)",
@@ -51,7 +52,7 @@ the reason: your device does not declare this codec, or the only replica is on
 another peer. That refusal is the answer, not an error to work around.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				rend, err := c.ResolveRenderer(ctx, args[1])
 				if err != nil {
 					return err
@@ -60,8 +61,8 @@ another peer. That refusal is the answer, not an error to work around.`,
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), result)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), result)
 				}
 				out := cmd.OutOrStdout()
 				fmt.Fprintf(out, "playing %s\n", orDash(result.Playing))
@@ -76,7 +77,7 @@ another peer. That refusal is the answer, not an error to work around.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }
 
@@ -85,7 +86,7 @@ another peer. That refusal is the answer, not an error to work around.`,
 // They are grouped under `renderers` rather than promoted to top-level verbs:
 // `heyarr pause` reads like it pauses Heyarr. Only `play` is top-level,
 // because that is the one anybody types.
-func newRenderersTransportCommands(_ Options, configPath *string) []*cobra.Command {
+func newRenderersTransportCommands(_ cli.Options, configPath *string) []*cobra.Command {
 	simple := []struct {
 		verb, short, long string
 	}{
@@ -109,14 +110,14 @@ func newRenderersTransportCommands(_ Options, configPath *string) []*cobra.Comma
 
 	cmds := make([]*cobra.Command, 0, len(simple)+2)
 	for _, s := range simple {
-		var flags clientFlags
+		var flags cli.ClientFlags
 		cmd := &cobra.Command{
 			Use:   s.verb + " <renderer>",
 			Short: s.short,
 			Long:  s.long,
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+				return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 					rend, err := c.ResolveRenderer(ctx, args[0])
 					if err != nil {
 						return err
@@ -125,15 +126,15 @@ func newRenderersTransportCommands(_ Options, configPath *string) []*cobra.Comma
 					if err != nil {
 						return err
 					}
-					return emitStatus(cmd.OutOrStdout(), status, flags.asJSON)
+					return emitStatus(cmd.OutOrStdout(), status, flags.JSON())
 				})
 			},
 		}
-		flags.register(cmd)
+		flags.Register(cmd)
 		cmds = append(cmds, cmd)
 	}
 
-	var seekFlags clientFlags
+	var seekFlags cli.ClientFlags
 	seek := &cobra.Command{
 		Use:   "seek <renderer> <position>",
 		Short: "Jump to a position",
@@ -147,7 +148,7 @@ the renderer is now. "90", "1:30" and "0:01:30" are the same place.`,
 			if err != nil {
 				return err
 			}
-			return seekFlags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return seekFlags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				rend, err := c.ResolveRenderer(ctx, args[0])
 				if err != nil {
 					return err
@@ -156,14 +157,14 @@ the renderer is now. "90", "1:30" and "0:01:30" are the same place.`,
 				if err != nil {
 					return err
 				}
-				return emitStatus(cmd.OutOrStdout(), status, seekFlags.asJSON)
+				return emitStatus(cmd.OutOrStdout(), status, seekFlags.JSON())
 			})
 		},
 	}
-	seekFlags.register(seek)
+	seekFlags.Register(seek)
 	cmds = append(cmds, seek)
 
-	var statusFlags clientFlags
+	var statusFlags cli.ClientFlags
 	status := &cobra.Command{
 		Use:   "status <renderer>",
 		Short: "Report what a renderer is playing and how far in",
@@ -174,7 +175,7 @@ have parsed enough of the stream, and some never report one at all — the field
 is simply omitted rather than shown as zero.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return statusFlags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return statusFlags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				rend, err := c.ResolveRenderer(ctx, args[0])
 				if err != nil {
 					return err
@@ -183,17 +184,17 @@ is simply omitted rather than shown as zero.`,
 				if err != nil {
 					return err
 				}
-				return emitStatus(cmd.OutOrStdout(), st, statusFlags.asJSON)
+				return emitStatus(cmd.OutOrStdout(), st, statusFlags.JSON())
 			})
 		},
 	}
-	statusFlags.register(status)
+	statusFlags.Register(status)
 	return append(cmds, status)
 }
 
 func emitStatus(w io.Writer, s client.RendererStatus, asJSON bool) error {
 	if asJSON {
-		return emitJSON(w, s)
+		return cli.EmitJSON(w, s)
 	}
 	fmt.Fprintf(w, "  renderer    %s\n", orDash(s.Renderer))
 	fmt.Fprintf(w, "  state       %s\n", orDash(s.State))
@@ -251,7 +252,7 @@ func formatPosition(seconds float64) string {
 
 // orDash renders an empty string as a dash.
 //
-// Separate from dash(), which takes a *string: these fields are values that a
+// Separate from internal/cli's dash(), which takes a *string: these fields are values that a
 // server may legitimately leave blank, not pointers that may be absent, and
 // conflating the two would mean taking the address of a loop variable to
 // print a word.

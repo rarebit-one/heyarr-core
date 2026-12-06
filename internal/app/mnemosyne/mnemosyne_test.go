@@ -161,3 +161,16 @@ func TestMnemosyneVaultCarriesTheClient(t *testing.T) {
 		}
 	}
 }
+
+// TestMnemosyneHasNoRenderersOrPlay: renderer discovery and control and `play`
+// are heyarr's (internal/app/heyarr/mediacmd, #955); cmd/mnemosyne carries
+// neither, and links neither the renderer stack nor the playback domain
+// (scripts/link-guard.list).
+func TestMnemosyneHasNoRenderersOrPlay(t *testing.T) {
+	root := NewRootCommand(cli.Options{})
+	for _, c := range root.Commands() {
+		if c.Name() == "renderers" || c.Name() == "play" {
+			t.Errorf("mnemosyne carries %q", c.Name())
+		}
+	}
+}
