@@ -46,8 +46,10 @@ if [[ "${1:-}" == "--self-test" ]]; then
 	}
 	# A media package Mnemosyne links, no longer allowlisted: a leak.
 	expect_refused leak-into-mnemosyne '/^allow-mnemosyne internal\/renderer$/d'
-	# A personal package heyarr links, no longer allowlisted: a leak.
-	expect_refused leak-into-heyarr '/^allow-heyarr internal\/personalstate\/vaultframe$/d'
+	# A personal package heyarr links, not allowlisted: a leak. heyarr has no
+	# allow entries left (#957, #958), so classify one it links as personal.
+	expect_refused leak-into-heyarr '$a\
+personal internal/personalstate/custody'
 	# An allow entry for a package the binary does not link: stale.
 	expect_refused stale-allow '$a\
 allow-mnemosyne internal/api/mcp'
@@ -118,17 +120,19 @@ check() {
 	local bin=$1 other=$2 set=$3
 	shift 3
 	local -a forbidden allow
+	# An allowlist can be empty (heyarr's is, since #958); the ${a[@]+...}
+	# form keeps `set -u` quiet about that on bash 3.2.
 	eval "forbidden=(\"\${${other}[@]}\")"
-	eval "allow=(\"\${allow_${bin}[@]}\")"
+	eval "allow=(\${allow_${bin}[@]+\"\${allow_${bin}[@]}\"})"
 	local pat pkg
 	for pat in "${forbidden[@]}"; do
 		for pkg in $(linked "$pat" "$set"); do
-			if ! in_list "$pkg" "${allow[@]}"; then
+			if ! in_list "$pkg" ${allow[@]+"${allow[@]}"}; then
 				problem "cmd/$bin links $pkg, which is $other-only ($list). Find the import that pulls it in with: go list -deps -f '{{.ImportPath}}: {{join .Imports \" \"}}' ./cmd/$bin | grep $pkg"
 			fi
 		done
 	done
-	for pat in "${allow[@]}"; do
+	for pat in ${allow[@]+"${allow[@]}"}; do
 		if [[ -z "$(linked "$pat" "$set")" ]]; then
 			problem "allow-$bin $pat: cmd/$bin does not link it (any more) — delete the entry so the guard tightens"
 		fi
