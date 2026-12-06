@@ -342,7 +342,12 @@ func (c *Controller) newPeerSurface(
 	// Two-site vault placement (ADR-0114): Mnemosyne's service answers a
 	// sibling asking which blobs it wants kept there. heyarr's offers none, and
 	// its route answers 503.
-	placements := c.svc.PeerPlacements(service.PeerDeps{Config: c.cfg, DB: db, Events: peerEvents, Catalog: peerCatalog})
+	peerDeps := service.PeerDeps{Config: c.cfg, DB: db, Events: peerEvents, Catalog: peerCatalog}
+	placements := c.svc.PeerPlacements(peerDeps)
+	// What this node did with the acquire ops a sibling signed (ADR-0119 #924
+	// amendment): media fan-out, heyarr's service's. Mnemosyne's answers none,
+	// and its route answers 503.
+	fanOut := c.svc.PeerFanOut(peerDeps)
 
 	srv, err := peerapi.New(peerapi.Options{
 		Addr:       c.cfg.Peer.Listen,
@@ -388,10 +393,8 @@ func (c *Controller) newPeerSurface(
 		// re-verified, so a sibling push writes no state it could not sign for.
 		CatalogOps: catalogTomb,
 		Placements: placements,
-		// What this node did with the acquire ops a sibling signed, for the
-		// sibling's acquisition status (ADR-0119 #924 amendment). A read.
-		FanOut: fanOutAnswers{cat: peerCatalog, site: c.cfg.Peer.Site},
-		Logger: c.log,
+		FanOut:     fanOut,
+		Logger:     c.log,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("controller: %w", err)

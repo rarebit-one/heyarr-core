@@ -47,6 +47,10 @@ func (Service) Discovery() discovery.Service { return discovery.ServicePersonal 
 // them, and deleting them is not worth a migration that can only lose data.
 func (Service) PrepareSchema(context.Context, service.SchemaDeps) error { return nil }
 
+// PeerFanOut is nil: Mnemosyne evaluates no siblings' acquire ops (ADR-0119 is
+// media fan-out), so the peer fan-out route answers 503 (#959).
+func (Service) PeerFanOut(service.PeerDeps) peerapi.FanOutSource { return nil }
+
 // PeerPlacements answers a sibling asking which blobs it wants kept there:
 // two-site vault placement (ADR-0114).
 func (Service) PeerPlacements(d service.PeerDeps) peerapi.PlacementSource {

@@ -90,6 +90,20 @@ func (o *custodyOverride) register(cmd *cobra.Command) {
 			recipientkey.DefaultPINCredential+")")
 }
 
+// CustodyOverride is custodyOverride for a command defined outside this
+// package (Mnemosyne's `vault`, #957): --unwrapper, --sealed-key and
+// --pin-file, registered as persistent flags.
+type CustodyOverride struct{ o custodyOverride }
+
+// Register adds the flags to cmd and its subcommands.
+func (c *CustodyOverride) Register(cmd *cobra.Command) { c.o.register(cmd) }
+
+// SelectCustodyWith is SelectCustody with the override's flags winning over
+// the configuration, as selectCustodyWith.
+func SelectCustodyWith(ctx context.Context, configPath *string, deviceDir string, ov *CustodyOverride, stderr io.Writer) (client.Custody, error) {
+	return selectCustodyWith(ctx, configPath, deviceDir, ov.o, stderr)
+}
+
 func selectCustodyWith(ctx context.Context, configPath *string, deviceDir string, ov custodyOverride, stderr io.Writer) (client.Custody, error) {
 	path := ""
 	if configPath != nil {

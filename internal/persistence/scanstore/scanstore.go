@@ -1,10 +1,20 @@
-package catalog
+// Package scanstore is the scanner's view of the control-plane database: the
+// scan_runs rows and the per-root fingerprint cache that make a rescan of an
+// unchanged library cost a stat per file (M1-12), and the asset.missing
+// transitions a scan records.
+//
+// It is heyarr's alone. The tables are the media library's, so the store left
+// the catalog both binaries share (#959, #757): Mnemosyne runs no scanner and
+// must not link one. Library roots themselves are still read through the
+// catalog (Options.Roots) until the library tables follow.
+package scanstore
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -12,10 +22,57 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/internal/domain/ingest"
 	"github.com/rarebit-one/heyarr-core/internal/events"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/scanner"
 )
 
-var _ scanner.Store = (*Catalog)(nil)
+var _ scanner.Store = (*Store)(nil)
+
+// timestampFormat is the catalog's (persistence/catalog), kept identical so the
+// scan rows this store writes are byte-for-byte what they were before it left
+// the catalog: RFC3339Nano, trailing zeros trimmed. No column it writes is
+// compared or sorted as text.
+const timestampFormat = time.RFC3339Nano
+
+// Roots reads a library root's configuration: the catalog, which owns the
+// library tables.
+type Roots interface {
+	Root(ctx context.Context, rootID string) (ingest.Root, error)
+}
+
+// Options configures a Store. Every field is required except Logger.
+type Options struct {
+	DB     *sqlite.DB
+	Events *events.Log
+	Roots  Roots
+	Logger *slog.Logger
+}
+
+// Store implements scanner.Store over the control-plane database.
+type Store struct {
+	db     *sqlite.DB
+	events *events.Log
+	roots  Roots
+	log    *slog.Logger
+}
+
+// New returns a Store. It refuses a missing database, event log or root
+// source rather than failing on the first scan.
+func New(o Options) (*Store, error) {
+	if o.DB == nil || o.Events == nil || o.Roots == nil {
+		return nil, errors.New("scanstore: DB, Events and Roots are required")
+	}
+	log := o.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Store{db: o.DB, events: o.Events, roots: o.Roots, log: log}, nil
+}
+
+// Root returns the library root's configuration, from the catalog.
+func (s *Store) Root(ctx context.Context, rootID string) (ingest.Root, error) {
+	return s.roots.Root(ctx, rootID)
+}
 
 // Fingerprints returns every cached fingerprint for a root.
 //
@@ -24,7 +81,7 @@ var _ scanner.Store = (*Catalog)(nil)
 // answer once. The cost is holding the root's cache in memory for the length of
 // the scan, which for a million files is tens of megabytes — the trade that
 // makes a rescan take seconds.
-func (c *Catalog) Fingerprints(ctx context.Context, rootID string) (map[string]scanner.Fingerprint, error) {
+func (s *Store) Fingerprints(ctx context.Context, rootID string) (map[string]scanner.Fingerprint, error) {
 	// Which of this root's enqueued ingests have given up. Read as its own
 	// query rather than joined per row: jobs.dedupe_key is indexed only for
 	// LIVE jobs (the uniqueness rule applies only to those), so an EXISTS
@@ -37,12 +94,12 @@ func (c *Catalog) Fingerprints(ctx context.Context, rootID string) (map[string]s
 	// that ingested cleanly has no dead job either way. The column was doing
 	// nothing, so it is not here: the job queue already knows which ingests
 	// gave up, and asking it cannot go stale.
-	dead, err := c.deadIngestPaths(ctx, rootID)
+	dead, err := s.deadIngestPaths(ctx, rootID)
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := c.db.Reader().QueryContext(ctx,
+	rows, err := s.db.Reader().QueryContext(ctx,
 		`SELECT path, size, mtime_ns, dev, inode FROM scanned_files WHERE root_id = ?`, rootID)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: reading the fingerprint cache for root %s: %w", rootID, err)
@@ -74,9 +131,9 @@ func (c *Catalog) Fingerprints(ctx context.Context, rootID string) (map[string]s
 // ingest.DedupeKey — which survives the job going dead because the uniqueness
 // index covers only live states. Matching on that rather than on the payload
 // JSON means the two sides agree by construction.
-func (c *Catalog) deadIngestPaths(ctx context.Context, rootID string) (map[string]bool, error) {
+func (s *Store) deadIngestPaths(ctx context.Context, rootID string) (map[string]bool, error) {
 	prefix := ingest.DedupeKey(rootID, "")
-	rows, err := c.db.Reader().QueryContext(ctx,
+	rows, err := s.db.Reader().QueryContext(ctx,
 		`SELECT dedupe_key FROM jobs
 		 WHERE type = ? AND state = 'dead' AND dedupe_key LIKE ? || '%'`,
 		ingest.JobType, prefix)
@@ -106,12 +163,12 @@ func (c *Catalog) deadIngestPaths(ctx context.Context, rootID string) (map[strin
 // fingerprint writes, and without this a single SIGKILL would make that index
 // permanently refuse every later scan of the root — a safety property that
 // turns into an outage is not a safety property.
-func (c *Catalog) BeginScan(ctx context.Context, rootID string, now time.Time) (string, error) {
+func (s *Store) BeginScan(ctx context.Context, rootID string, now time.Time) (string, error) {
 	id := uuid.Must(uuid.NewV7()).String()
 	stamp := now.Format(timestampFormat)
 
 	var pending []events.Event
-	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.InTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 			UPDATE scan_runs
 			SET state = 'cancelled', finished_at = ?, updated_at = ?,
@@ -121,7 +178,7 @@ func (c *Catalog) BeginScan(ctx context.Context, rootID string, now time.Time) (
 			return fmt.Errorf("catalog: closing abandoned scans of root %s: %w", rootID, err)
 		}
 		if n, err := res.RowsAffected(); err == nil && n > 0 {
-			c.log.Warn("closed an abandoned scan run before starting a new one",
+			s.log.Warn("closed an abandoned scan run before starting a new one",
 				"root_id", rootID, "abandoned", n)
 		}
 
@@ -131,7 +188,7 @@ func (c *Catalog) BeginScan(ctx context.Context, rootID string, now time.Time) (
 			return fmt.Errorf("catalog: opening a scan run for root %s: %w", rootID, err)
 		}
 
-		ev, err := c.events.EmitTx(ctx, tx, events.TypeScanProgress, "scan_run", id, map[string]any{
+		ev, err := s.events.EmitTx(ctx, tx, events.TypeScanProgress, "scan_run", id, map[string]any{
 			"root_id": rootID,
 			"state":   "running",
 		})
@@ -144,7 +201,7 @@ func (c *Catalog) BeginScan(ctx context.Context, rootID string, now time.Time) (
 	if err != nil {
 		return "", err
 	}
-	c.events.Publish(pending...)
+	s.events.Publish(pending...)
 	return id, nil
 }
 
@@ -156,11 +213,11 @@ func (c *Catalog) BeginScan(ctx context.Context, rootID string, now time.Time) (
 // written separately, a crash between them leaves a scan that says it handled
 // 4 000 files and a cache that remembers 3 800, and the difference is silently
 // re-hashed or silently skipped depending on which way round it fell.
-func (c *Catalog) RecordProgress(ctx context.Context, run scanner.Run, seen []scanner.Fingerprint, now time.Time) error {
+func (s *Store) RecordProgress(ctx context.Context, run scanner.Run, seen []scanner.Fingerprint, now time.Time) error {
 	stamp := now.Format(timestampFormat)
 	var pending []events.Event
 
-	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.InTx(ctx, func(tx *sql.Tx) error {
 		for _, fp := range seen {
 			// An upsert rather than an insert: a file that changed already has
 			// a row, and this is the write that says "this version of it is
@@ -181,7 +238,7 @@ func (c *Catalog) RecordProgress(ctx context.Context, run scanner.Run, seen []sc
 			return err
 		}
 
-		ev, err := c.events.EmitTx(ctx, tx, events.TypeScanProgress, "scan_run", run.ID,
+		ev, err := s.events.EmitTx(ctx, tx, events.TypeScanProgress, "scan_run", run.ID,
 			progressPayload(run, "running"))
 		if err != nil {
 			return err
@@ -192,7 +249,7 @@ func (c *Catalog) RecordProgress(ctx context.Context, run scanner.Run, seen []sc
 	if err != nil {
 		return err
 	}
-	c.events.Publish(pending...)
+	s.events.Publish(pending...)
 	return nil
 }
 
@@ -203,7 +260,7 @@ func (c *Catalog) RecordProgress(ctx context.Context, run scanner.Run, seen []sc
 // bytes are reclaimed by a refcounted garbage collector after a grace window
 // (ADR-0018). A scanner that unlinked bytes because a mount was not ready when
 // it ran would be the most destructive component in the system.
-func (c *Catalog) MarkVanished(ctx context.Context, run scanner.Run, gone []scanner.Vanished, now time.Time) (int64, error) {
+func (s *Store) MarkVanished(ctx context.Context, run scanner.Run, gone []scanner.Vanished, now time.Time) (int64, error) {
 	if len(gone) == 0 {
 		return 0, nil
 	}
@@ -213,7 +270,7 @@ func (c *Catalog) MarkVanished(ctx context.Context, run scanner.Run, gone []scan
 		marked  int64
 	)
 
-	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.InTx(ctx, func(tx *sql.Tx) error {
 		for _, v := range gone {
 			if _, err := tx.ExecContext(ctx,
 				`DELETE FROM scanned_files WHERE root_id = ? AND path = ?`,
@@ -243,7 +300,7 @@ func (c *Catalog) MarkVanished(ctx context.Context, run scanner.Run, gone []scan
 			}
 			marked++
 
-			ev, err := c.events.EmitTx(ctx, tx, events.TypeAssetMissing, "asset", assetID, map[string]any{
+			ev, err := s.events.EmitTx(ctx, tx, events.TypeAssetMissing, "asset", assetID, map[string]any{
 				"library_id":  run.LibraryID,
 				"root_id":     run.RootID,
 				"scan_run_id": run.ID,
@@ -263,20 +320,20 @@ func (c *Catalog) MarkVanished(ctx context.Context, run scanner.Run, gone []scan
 	if err != nil {
 		return 0, err
 	}
-	c.events.Publish(pending...)
+	s.events.Publish(pending...)
 	if marked > 0 {
-		c.log.Info("marked assets missing after a scan",
+		s.log.Info("marked assets missing after a scan",
 			"root_id", run.RootID, "scan_run_id", run.ID, "assets", marked, "paths", len(gone))
 	}
 	return marked, nil
 }
 
 // FinishScan closes the run and emits a final progress event.
-func (c *Catalog) FinishScan(ctx context.Context, run scanner.Run, state, failure string, now time.Time) error {
+func (s *Store) FinishScan(ctx context.Context, run scanner.Run, state, failure string, now time.Time) error {
 	stamp := now.Format(timestampFormat)
 	var pending []events.Event
 
-	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.InTx(ctx, func(tx *sql.Tx) error {
 		if err := updateRunCounters(ctx, tx, run, stamp); err != nil {
 			return err
 		}
@@ -289,7 +346,7 @@ func (c *Catalog) FinishScan(ctx context.Context, run scanner.Run, state, failur
 		if failure != "" {
 			payload["error"] = failure
 		}
-		ev, err := c.events.EmitTx(ctx, tx, events.TypeScanProgress, "scan_run", run.ID, payload)
+		ev, err := s.events.EmitTx(ctx, tx, events.TypeScanProgress, "scan_run", run.ID, payload)
 		if err != nil {
 			return err
 		}
@@ -299,7 +356,7 @@ func (c *Catalog) FinishScan(ctx context.Context, run scanner.Run, state, failur
 	if err != nil {
 		return err
 	}
-	c.events.Publish(pending...)
+	s.events.Publish(pending...)
 	return nil
 }
 
@@ -330,4 +387,11 @@ func progressPayload(run scanner.Run, state string) map[string]any {
 		"errors":          p.Errors,
 		"bytes_seen":      p.BytesSeen,
 	}
+}
+
+func nullString(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
 }

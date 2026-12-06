@@ -1,4 +1,12 @@
-package cli
+// Package vaultcmd is `mnemosyne vault`: the vault client, Mnemosyne's alone
+// (ADR-0107, #754, #957). It seals files and objects into a vault space on
+// this device and reads them back; the vault codec (vaultframe, vaultread),
+// the drive (vaultcrdt) and object refs (vaultref) are linked through here and
+// nowhere else, so cmd/heyarr links none of them (scripts/link-guard.list).
+//
+// It is assembled only by internal/app/mnemosyne. heyarr's `vault` is the
+// legacy pin purge (internal/cli, #823), which needs none of this.
+package vaultcmd
 
 import (
 	"bytes"
@@ -12,6 +20,7 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/protocol"
@@ -22,12 +31,12 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultread"
 )
 
-// newVaultCommand builds `heyarr vault` — the media-vault client (ADR-0021,
+// New builds `mnemosyne vault` — the media-vault client (ADR-0021,
 // ADR-0095, ADR-0096, ADR-0097). It is the reference client for the vault: an
 // admin-blind, cross-site personal-media store whose bytes the peer holds only as
 // ciphertext it cannot open.
 //
-// Like `space` it is a HYBRID (see newSpaceCommand): it talks to a running
+// Like `space` it is a HYBRID (see internal/cli's newSpaceCommand): it talks to a running
 // controller over /api/v1 (--config) AND holds this machine's device key
 // (--device-dir). The split is the whole point — the peer stores the opaque
 // ciphertext blobs, the encrypted drive changes and the opaque placement pins, and
@@ -38,7 +47,7 @@ import (
 // at a path in the space's DRIVE CRDT (vaultcrdt.Drive) as one encrypted change. Pulling
 // reverses it: materialise the drive, resolve the path to its manifest blob, and
 // range-read + decrypt the content frames (vaultread).
-func newVaultCommand(opts Options, configPath *string) *cobra.Command {
+func New(opts cli.Options, configPath *string) *cobra.Command {
 	vc := &vaultCustody{configPath: configPath}
 	cmd := &cobra.Command{
 		Use:   "vault",
@@ -64,7 +73,7 @@ spaces an owner's device granted it, and decrypts only those wrapped for it.`,
 	}
 	cmd.PersistentFlags().StringVar(&vc.deviceDir, "device-dir", "",
 		"where this machine's device key lives (default: your config directory; "+device.EnvDir+" overrides)")
-	vc.override.register(cmd)
+	vc.override.Register(cmd)
 
 	cmd.AddCommand(
 		newVaultPushCommand(opts, configPath, vc),
@@ -84,7 +93,7 @@ spaces an owner's device granted it, and decrypts only those wrapped for it.`,
 type vaultCustody struct {
 	configPath *string
 	deviceDir  string
-	override   custodyOverride
+	override   cli.CustodyOverride
 	stderr     func() io.Writer
 }
 
@@ -93,7 +102,7 @@ func (v *vaultCustody) selectCustody(ctx context.Context) (client.Custody, error
 	if v.stderr != nil {
 		w = v.stderr()
 	}
-	return selectCustodyWith(ctx, v.configPath, v.deviceDir, v.override, w)
+	return cli.SelectCustodyWith(ctx, v.configPath, v.deviceDir, &v.override, w)
 }
 
 // loadDrive materialises a space's vault DRIVE CRDT on this device: list the
@@ -168,9 +177,9 @@ type vaultPushView struct {
 	ChangeID     string `json:"change_id"`
 }
 
-func newVaultPushCommand(_ Options, configPath *string, vc *vaultCustody) *cobra.Command {
+func newVaultPushCommand(_ cli.Options, configPath *string, vc *vaultCustody) *cobra.Command {
 	var (
-		flags     clientFlags
+		flags     cli.ClientFlags
 		spaceID   string
 		vaultPath string
 	)
@@ -187,7 +196,7 @@ peer stores ciphertext it cannot open.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filePath := args[0]
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
 				cust, err := vc.selectCustody(cmd.Context())
 				if err != nil {
 					return err
@@ -201,13 +210,13 @@ peer stores ciphertext it cannot open.`,
 				if err != nil {
 					return err
 				}
-				open := func(ctx context.Context) (*client.Manager, error) { return openSpace(ctx, c, cust, spaceID) }
+				open := func(ctx context.Context) (*client.Manager, error) { return cli.OpenSpace(ctx, c, cust, spaceID) }
 				view, err := vaultPutFresh(ctx, c, open, spaceID, vaultPath, f, info.ModTime().Unix())
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), view)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), view)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(),
 					"pushed %s (%d bytes) to %s\n\n  manifest: %s\n  content:  %s\n  change:   %s\n",
@@ -216,7 +225,7 @@ peer stores ciphertext it cannot open.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&spaceID, "space", "", "the vault's space id (required)")
 	cmd.Flags().StringVar(&vaultPath, "path", "", "the vault path to write the file at (required)")
 	_ = cmd.MarkFlagRequired("space")
@@ -375,9 +384,9 @@ var (
 	errVaultPathConflicted = errors.New("conflicting versions")
 )
 
-func newVaultPullCommand(_ Options, configPath *string, vc *vaultCustody) *cobra.Command {
+func newVaultPullCommand(_ cli.Options, configPath *string, vc *vaultCustody) *cobra.Command {
 	var (
-		flags   clientFlags
+		flags   cli.ClientFlags
 		outPath string
 	)
 	cmd := &cobra.Command{
@@ -392,12 +401,12 @@ conflict), is refused rather than guessing which bytes were meant.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spaceID, vaultPath := args[0], args[1]
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
 				cust, err := vc.selectCustody(cmd.Context())
 				if err != nil {
 					return err
 				}
-				mgr, err := openSpace(ctx, c, cust, spaceID)
+				mgr, err := cli.OpenSpace(ctx, c, cust, spaceID)
 				if err != nil {
 					return err
 				}
@@ -417,7 +426,7 @@ conflict), is refused rather than guessing which bytes were meant.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write to this file instead of stdout")
 	return cmd
 }
@@ -433,8 +442,8 @@ type vaultEntryView struct {
 	Conflicted bool   `json:"conflicted"`
 }
 
-func newVaultLsCommand(_ Options, configPath *string, vc *vaultCustody) *cobra.Command {
-	var flags clientFlags
+func newVaultLsCommand(_ cli.Options, configPath *string, vc *vaultCustody) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "ls <space-id>",
 		Short: "List the live files in a vault",
@@ -444,12 +453,12 @@ and whether the path is currently conflicted (more than one live version).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spaceID := args[0]
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
 				cust, err := vc.selectCustody(cmd.Context())
 				if err != nil {
 					return err
 				}
-				mgr, err := openSpace(ctx, c, cust, spaceID)
+				mgr, err := cli.OpenSpace(ctx, c, cust, spaceID)
 				if err != nil {
 					return err
 				}
@@ -458,31 +467,31 @@ and whether the path is currently conflicted (more than one live version).`,
 					return err
 				}
 				entries := drive.List()
-				if flags.asJSON {
+				if flags.JSON() {
 					views := make([]vaultEntryView, 0, len(entries))
 					for _, e := range entries {
 						views = append(views, vaultEntryView{
 							Path: e.Path, Size: e.Size, Mime: e.Meta.Mime, TakenAt: e.Meta.TakenAt, Conflicted: e.Conflicted,
 						})
 					}
-					return emitJSON(cmd.OutOrStdout(), views)
+					return cli.EmitJSON(cmd.OutOrStdout(), views)
 				}
 				if len(entries) == 0 {
 					fmt.Fprintln(cmd.OutOrStdout(), "(empty vault)")
 					return nil
 				}
-				t := newTable("PATH", "SIZE", "TYPE", "CONFLICTED")
+				t := cli.NewTable("PATH", "SIZE", "TYPE", "CONFLICTED")
 				for _, e := range entries {
 					conflicted := ""
 					if e.Conflicted {
 						conflicted = "conflicted"
 					}
-					t.add(e.Path, fmt.Sprintf("%d", e.Size), e.Meta.Mime, conflicted)
+					t.Add(e.Path, fmt.Sprintf("%d", e.Size), e.Meta.Mime, conflicted)
 				}
-				return t.render(cmd.OutOrStdout(), "(empty vault)")
+				return t.Render(cmd.OutOrStdout(), "(empty vault)")
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }

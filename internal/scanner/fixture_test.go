@@ -19,6 +19,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/scanstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/scanner"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
@@ -170,6 +171,10 @@ func newFixture(t *testing.T, opts ...func(*fixtureOptions)) *fixture {
 		apply(&cfg)
 	}
 
+	scans, err := scanstore.New(scanstore.Options{DB: db, Events: eventLog, Roots: cat})
+	if err != nil {
+		t.Fatal(err)
+	}
 	roots, err := cat.ReconcileLibraries(t.Context(), []catalog.LibrarySpec{{
 		Name: "films", ContentType: cfg.contentType, Roots: []string{library},
 	}})
@@ -188,7 +193,7 @@ func newFixture(t *testing.T, opts ...func(*fixtureOptions)) *fixture {
 	fsys := newCountingFS()
 	s, err := scanner.New(scanner.Options{
 		FS:               fsys,
-		Store:            cat,
+		Store:            scans,
 		Queue:            queue,
 		Policy:           cfg.policy,
 		BatchSize:        cfg.batchSize,

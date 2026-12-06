@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -82,18 +81,6 @@ func (f *integrityFixture) withCatalog(fn func(cat *catalog.Catalog, self string
 	}
 }
 
-// runHeyarr drives heyarr's own tree. The shared run helper sends every `vault`
-// command to Mnemosyne's, whose vault is the client; heyarr's `vault` holds only
-// the legacy purge.
-func runHeyarr(t *testing.T, ctx context.Context, args ...string) (string, error) {
-	t.Helper()
-	var out, errb bytes.Buffer
-	cmd := newHeyarrTree(Options{Stdout: &out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
-	cmd.SetArgs(args)
-	err := cmd.ExecuteContext(ctx)
-	return out.String(), err
-}
-
 // hasBlob is whether the store still holds a file for hash, walking the store
 // the way blobFile does rather than assuming its layout.
 func (f *integrityFixture) hasBlob(hash string) bool {
@@ -139,7 +126,7 @@ func TestVaultPurgeReleasesLegacyVaultForGC(t *testing.T) {
 	vault := f.pinVault("legacy vault ciphertext")
 	ctx := context.Background()
 
-	out, err := runHeyarr(t, ctx, "--config", f.configPath, "vault", "purge")
+	out, _, err := run(t, ctx, "--config", f.configPath, "vault", "purge")
 	if err != nil {
 		t.Fatalf("vault purge: %v\n%s", err, out)
 	}
@@ -150,7 +137,7 @@ func TestVaultPurgeReleasesLegacyVaultForGC(t *testing.T) {
 		t.Fatalf("the dry run changed the pins: %d left, want 1", n)
 	}
 
-	out, err = runHeyarr(t, ctx, "--config", f.configPath, "vault", "purge", "--yes")
+	out, _, err = run(t, ctx, "--config", f.configPath, "vault", "purge", "--yes")
 	if err != nil {
 		t.Fatalf("vault purge --yes: %v\n%s", err, out)
 	}
@@ -162,7 +149,7 @@ func TestVaultPurgeReleasesLegacyVaultForGC(t *testing.T) {
 	}
 
 	// A second run is a no-op.
-	out, err = runHeyarr(t, ctx, "--config", f.configPath, "vault", "purge", "--yes")
+	out, _, err = run(t, ctx, "--config", f.configPath, "vault", "purge", "--yes")
 	if err != nil || !strings.Contains(out, "nothing to purge") {
 		t.Fatalf("a second purge was not a no-op (%v):\n%s", err, out)
 	}
@@ -196,7 +183,7 @@ func TestVaultPurgeAdoptsPreRowBytesSoGCWaitsOutTheWindow(t *testing.T) {
 	vault := f.pinUntracked("pre-659 vault ciphertext")
 	ctx := context.Background()
 
-	out, err := runHeyarr(t, ctx, "--config", f.configPath, "vault", "purge", "--yes")
+	out, _, err := run(t, ctx, "--config", f.configPath, "vault", "purge", "--yes")
 	if err != nil {
 		t.Fatalf("vault purge --yes: %v\n%s", err, out)
 	}
@@ -232,13 +219,13 @@ func TestVaultPurgeJSON(t *testing.T) {
 	f.pinUntracked("pre-659 vault ciphertext")
 	ctx := context.Background()
 
-	out, err := runHeyarr(t, ctx, "--config", f.configPath, "vault", "purge", "--json")
+	out, _, err := run(t, ctx, "--config", f.configPath, "vault", "purge", "--json")
 	if err != nil {
 		t.Fatalf("vault purge --json: %v\n%s", err, out)
 	}
 	testutil.Golden(t, "testdata/vault_purge.json", []byte(out))
 
-	out, err = runHeyarr(t, ctx, "--config", f.configPath, "vault", "purge", "--yes", "--json")
+	out, _, err = run(t, ctx, "--config", f.configPath, "vault", "purge", "--yes", "--json")
 	if err != nil {
 		t.Fatalf("vault purge --yes --json: %v\n%s", err, out)
 	}
@@ -256,7 +243,7 @@ func TestVaultPurgeRefusesThePersonalProfile(t *testing.T) {
 	}
 	f.pinVault("a device's live vault blob")
 
-	_, err = runHeyarr(t, context.Background(), "--config", f.configPath, "vault", "purge", "--yes")
+	_, _, err = run(t, context.Background(), "--config", f.configPath, "vault", "purge", "--yes")
 	if err == nil || !strings.Contains(err.Error(), "personal profile") {
 		t.Fatalf("vault purge on the personal profile = %v, want a refusal", err)
 	}

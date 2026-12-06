@@ -45,6 +45,8 @@ media internal/indexers
 media internal/downloads
 media internal/webfeedparse
 media internal/scanner
+# The scanner's store: scan runs and the fingerprint cache (#959).
+media internal/persistence/scanstore
 
 # Catalog convergence between heyarr sites (ADR-0073, ADR-0119).
 media internal/peer/catalogsync
@@ -66,14 +68,15 @@ media internal/device/personalmcp
 allow-mnemosyne internal/renderer
 allow-mnemosyne internal/domain/playback
 
-# persistence/catalog is one store for both services: it imports the scanner
-# and the provider registry (and both media and the content domain). Library
-# reconcile and quality-profile seeding are heyarr's alone now (#961), so the
-# catalog is the only path left that links them into Mnemosyne.
-# TODO(#959): split the media tables out of persistence/catalog.
-allow-mnemosyne internal/scanner
+# persistence/catalog is one store for both services, and it still holds the
+# provider-health and acquisition rows, which name the provider registry's
+# types: that is the one path left that links the registry into Mnemosyne.
+# internal/config no longer does — it carries the providers block's neutral
+# shape (internal/providerconfig), and heyarr's loader validates it (#959).
+# The scan store (scan runs and the fingerprint cache) left the catalog for
+# internal/persistence/scanstore, so the scanner is heyarr's alone (#959).
+# TODO(#959): split the remaining media tables out of persistence/catalog.
 allow-mnemosyne internal/providers
-# internal/api/http and internal/config import the provider registry too.
 
 # ---------------------------------------------------------------------------
 # Mnemosyne's personal-media service
@@ -86,7 +89,8 @@ personal internal/app/mnemosyne/...
 personal internal/api/vaultblob
 personal internal/api/vaultplacement
 
-# The vault codec and object reads (`mnemosyne vault`, ADR-0107 #754).
+# The vault codec and object reads (`mnemosyne vault`, ADR-0107 #754). Only
+# internal/app/mnemosyne/vaultcmd imports them (#957).
 personal internal/personalstate/vaultframe
 personal internal/personalstate/vaultread
 personal internal/personalstate/vaultref
@@ -102,19 +106,8 @@ personal internal/persistence/placementstore
 
 # --- personal packages heyarr still links ----------------------------------
 
-# personalstate/client, which heyarr's `space` commands use for its own media
-# state, imports vaultframe and vaultread; the vault CLI files that use
-# vaultref (internal/cli/vault_cmd.go, vault_ref_cmd.go) sit in the shared
-# CLI package.
-# TODO(#757 follow-up): split the vault reader out of personalstate/client
-# and move the vault commands into internal/app/mnemosyne.
-allow-heyarr internal/personalstate/vaultframe
-allow-heyarr internal/personalstate/vaultread
-allow-heyarr internal/personalstate/vaultref
-# ...and the same vault commands (internal/cli/vault_cmd.go) fold the drive,
-# so vaultcrdt comes along with them.
-# TODO(#957): goes with the vault commands' move.
-allow-heyarr internal/personalstate/vaultcrdt
+# None: the vault commands left the shared CLI in #957, and the placement
+# store left persistence/catalog in #958.
 
 # Not listed, and why:
 # - internal/api/enrol: device self-enrolment is the core's, mounted by both
@@ -131,5 +124,6 @@ allow-heyarr internal/personalstate/vaultcrdt
 #   placement exchange's wire contract, decoded by the peer surface both
 #   binaries mount and asked in by placementsync (#958).
 # - internal/api/unwrapwake: the cruciform-offload wake's wire contract,
-#   served by web login (heyarr's) and called by the shared space and vault
-#   custody path in internal/cli (#956).
+#   served by web login (heyarr's) and called by the custody path in
+#   internal/cli that the shared space commands and Mnemosyne's vault
+#   commands both select through (#956, #957).
