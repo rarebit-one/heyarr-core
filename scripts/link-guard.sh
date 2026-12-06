@@ -47,7 +47,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
 	# A media package Mnemosyne links, no longer allowlisted: a leak.
 	expect_refused leak-into-mnemosyne '/^allow-mnemosyne internal\/renderer$/d'
 	# A personal package heyarr links, no longer allowlisted: a leak.
-	expect_refused leak-into-heyarr '/^allow-heyarr internal\/peer\/placementsync$/d'
+	expect_refused leak-into-heyarr '/^allow-heyarr internal\/personalstate\/vaultframe$/d'
 	# An allow entry for a package the binary does not link: stale.
 	expect_refused stale-allow '$a\
 allow-mnemosyne internal/api/mcp'

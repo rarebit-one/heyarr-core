@@ -1,31 +1,101 @@
-package catalog
+// Package placementstore is two-site placement's view of the control-plane
+// database (ADR-0114): what this node offers an asking sibling, what it took
+// from each sibling (peer_placements, migration 00065), the single writer that
+// replaces that per range, and the placement status and drift reads.
+//
+// It is Mnemosyne's alone. Only the personal profile places vault blobs at two
+// sites, so the store left the catalog both binaries share (#958, #757), and
+// with it the import of the placement planner (internal/peer/placementsync).
+// The tables did not move: peer_placements and placement_pins stay in the same
+// SQLite database as the rest of the catalog (ADR-0003), because the planner
+// unions taken placements in as self-pins (catalog convergence.go) and GC counts
+// them as references (catalog integrity.go). What a taken or withdrawn placement
+// does to a blob, its row, release intent and grace window (#779), stays the
+// catalog's, behind Catalog, and runs inside this store's transaction.
+//
+// A taken placement is never offered on: see OfferPlacements.
+package placementstore
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
-// Two-site placement (ADR-0114). A device pins a vault blob at the site it
-// talks to; the other site learns which blobs to keep by ASKING, and keeps what
-// it took in peer_placements (migration 00065). This file is both halves:
-//
-//   - the source's: OfferPlacements, what this node offers an asking sibling;
-//   - the destination's: TakenPlacements and ReplacePlacements, what this node
-//     took from a source and the single writer that replaces it per range.
-//
-// The planner unions peer_placements in as self-pins (convergence.go), and GC
-// counts them as references (integrity.go), so a taken placement is retained
-// and pulled exactly like a self-pin. It is never offered on: see
-// OfferPlacements.
+var (
+	_ placementsync.LocalStore = (*Store)(nil)
+	_ Catalog                  = (*catalog.Catalog)(nil)
+)
 
-var _ placementsync.LocalStore = (*Catalog)(nil)
+// timestampFormat is the catalog's (persistence/catalog), kept identical so the
+// rows this store writes are byte-for-byte what they were before it left the
+// catalog: RFC3339Nano, trailing zeros trimmed.
+const timestampFormat = time.RFC3339Nano
+
+// Catalog is the shared catalog's part of a placement write. Each Tx method
+// runs inside the store's transaction and returns the events it emitted for
+// the store to publish after the commit. *catalog.Catalog satisfies it.
+type Catalog interface {
+	SelfPeer(ctx context.Context) (string, error)
+	RequirePeerTx(ctx context.Context, tx *sql.Tx, peerID string) error
+	TakePlacementTx(ctx context.Context, tx *sql.Tx, source, blobHash string, size int64, now string) ([]events.Event, error)
+	WithdrawPlacementTx(ctx context.Context, tx *sql.Tx, source, blobHash, now string) ([]events.Event, error)
+}
+
+// Clock is injected so recorded timestamps are testable (ADR-0017).
+type Clock interface{ Now() time.Time }
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now().UTC() }
+
+// Options configures a Store. DB, Events and Catalog are required.
+type Options struct {
+	DB      *sqlite.DB
+	Events  *events.Log
+	Catalog Catalog
+	Clock   Clock
+
+	// Fault runs at the end of ReplacePlacements' transaction, before the
+	// commit, and returning an error from it aborts that transaction. It
+	// exists so "a failed replace leaves no taken row, no adopted blob, no
+	// release intent and no event" is asserted rather than reasoned about.
+	// Nothing in production sets it.
+	Fault func(stage string) error
+}
+
+// Store is two-site placement over the control-plane database. Stateless over
+// the database's pools, like every other handle on it.
+type Store struct {
+	db     *sqlite.DB
+	events *events.Log
+	cat    Catalog
+	clock  Clock
+	fault  func(stage string) error
+}
+
+// New returns a Store. It refuses a missing database, event log or catalog
+// rather than failing on the first exchange.
+func New(o Options) (*Store, error) {
+	if o.DB == nil || o.Events == nil || o.Catalog == nil {
+		return nil, errors.New("placementstore: DB, Events and Catalog are required")
+	}
+	clock := o.Clock
+	if clock == nil {
+		clock = systemClock{}
+	}
+	return &Store{db: o.DB, events: o.Events, cat: o.Catalog, clock: clock, fault: o.Fault}, nil
+}
 
 // OfferPlacements is what this node offers the asking peer inside a range: the
 // blobs pinned to the asker by a device, or, when the asker is a configured
@@ -40,15 +110,15 @@ var _ placementsync.LocalStore = (*Catalog)(nil)
 // pin is what the placement follows, and the asker's copy may be the only good
 // one left. Only a blob with no `blobs` row is left out, since there is no size
 // to offer; its pin heals once the row is back (#658).
-func (c *Catalog) OfferPlacements(
+func (s *Store) OfferPlacements(
 	ctx context.Context, asker string, sibling bool, r placementwire.Range,
 ) ([]placementwire.Entry, error) {
-	self, err := c.SelfPeer(ctx)
+	self, err := s.cat.SelfPeer(ctx)
 	if err != nil {
 		return nil, err
 	}
 	lo, hi := r.Bounds()
-	rows, err := c.db.Reader().QueryContext(ctx, `
+	rows, err := s.db.Reader().QueryContext(ctx, `
 		SELECT b.hash, b.size,
 		       EXISTS (SELECT 1 FROM replicas mine
 		                WHERE mine.blob_hash = b.hash AND mine.peer_id = ? AND mine.state = 'present')
@@ -75,11 +145,11 @@ func (c *Catalog) OfferPlacements(
 
 // TakenPlacements is what this node took from source inside a range, in hash
 // order, as the source last offered it.
-func (c *Catalog) TakenPlacements(
+func (s *Store) TakenPlacements(
 	ctx context.Context, source string, r placementwire.Range,
 ) ([]placementwire.Entry, error) {
 	lo, hi := r.Bounds()
-	return c.entries(ctx, `
+	return s.entries(ctx, `
 		SELECT blob_hash, size, source_held FROM peer_placements
 		 WHERE source_peer_id = ? AND blob_hash >= ? AND (? = '' OR blob_hash < ?)
 		 ORDER BY blob_hash`, source, lo, hi, hi)
@@ -90,13 +160,13 @@ func (c *Catalog) TakenPlacements(
 // this node's replicas the claim omits as missing. The whole disk, not only what
 // is pinned: a blob unpinned here is still held until GC takes it, and a claim
 // that dropped it at unpin would tell the sibling this node had lost it.
-func (c *Catalog) HeldClaim(ctx context.Context, r placementwire.Range) ([]placementwire.Entry, error) {
-	self, err := c.SelfPeer(ctx)
+func (s *Store) HeldClaim(ctx context.Context, r placementwire.Range) ([]placementwire.Entry, error) {
+	self, err := s.cat.SelfPeer(ctx)
 	if err != nil {
 		return nil, err
 	}
 	lo, hi := r.Bounds()
-	return c.entries(ctx, `
+	return s.entries(ctx, `
 		SELECT b.hash, b.size, 1 FROM blobs b
 		  JOIN replicas mine ON mine.blob_hash = b.hash AND mine.peer_id = ? AND mine.state = 'present'
 		 WHERE b.hash >= ? AND (? = '' OR b.hash < ?)
@@ -105,10 +175,10 @@ func (c *Catalog) HeldClaim(ctx context.Context, r placementwire.Range) ([]place
 
 // PresentReplicasIn is every blob inside a range peer is recorded as holding
 // `present`: what a sibling's complete claim is reconciled against.
-func (c *Catalog) PresentReplicasIn(ctx context.Context, peer string, r placementwire.Range) ([]string, error) {
+func (s *Store) PresentReplicasIn(ctx context.Context, peer string, r placementwire.Range) ([]string, error) {
 	lo, hi := r.Bounds()
 	var out []string
-	err := c.collect(ctx, &out, `
+	err := s.collect(ctx, &out, `
 		SELECT blob_hash FROM replicas
 		 WHERE peer_id = ? AND state = 'present' AND blob_hash >= ? AND (? = '' OR blob_hash < ?)
 		 ORDER BY blob_hash`, peer, lo, hi, hi)
@@ -118,8 +188,8 @@ func (c *Catalog) PresentReplicasIn(ctx context.Context, peer string, r placemen
 // DropPlacementsFromOthers withdraws everything this node took from any peer
 // not in keep: a sibling the operator stopped listing no longer decides what is
 // kept here, and the bytes go only by GC's grace window (ADR-0018).
-func (c *Catalog) DropPlacementsFromOthers(ctx context.Context, keep []string) (int, error) {
-	self, err := c.SelfPeer(ctx)
+func (s *Store) DropPlacementsFromOthers(ctx context.Context, keep []string) (int, error) {
+	self, err := s.cat.SelfPeer(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -131,7 +201,7 @@ func (c *Catalog) DropPlacementsFromOthers(ctx context.Context, keep []string) (
 		dropped int
 		pending []events.Event
 	)
-	err = c.db.InTx(ctx, func(tx *sql.Tx) error {
+	err = s.db.InTx(ctx, func(tx *sql.Tx) error {
 		dropped, pending = 0, nil
 		res, err := tx.ExecContext(ctx, `
 			DELETE FROM peer_placements
@@ -144,7 +214,7 @@ func (c *Catalog) DropPlacementsFromOthers(ctx context.Context, keep []string) (
 			return err
 		}
 		dropped = int(n)
-		ev, err := c.events.EmitTx(ctx, tx, events.TypeSyncPlacementsExchanged, "peer", self, map[string]any{
+		ev, err := s.events.EmitTx(ctx, tx, events.TypeSyncPlacementsExchanged, "peer", self, map[string]any{
 			"range": "all", "added": 0, "removed": n, "reason": "source no longer a configured sibling",
 		})
 		if err != nil {
@@ -157,13 +227,13 @@ func (c *Catalog) DropPlacementsFromOthers(ctx context.Context, keep []string) (
 		return 0, err
 	}
 	if len(pending) > 0 {
-		c.events.Publish(pending...)
+		s.events.Publish(pending...)
 	}
 	return dropped, nil
 }
 
-func (c *Catalog) entries(ctx context.Context, query string, args ...any) ([]placementwire.Entry, error) {
-	rows, err := c.db.Reader().QueryContext(ctx, query, args...)
+func (s *Store) entries(ctx context.Context, query string, args ...any) ([]placementwire.Entry, error) {
+	rows, err := s.db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: reading placements: %w", err)
 	}
@@ -192,7 +262,7 @@ func (c *Catalog) entries(ctx context.Context, query string, args ...any) ([]pla
 //
 // Emits sync.placements_exchanged when anything changed, plus blob.created for
 // an adopted row and replica.present for a replica that moved (invariant 7).
-func (c *Catalog) ReplacePlacements(
+func (s *Store) ReplacePlacements(
 	ctx context.Context, source string, r placementwire.Range, entries []placementwire.Entry,
 ) (added, removed int, err error) {
 	if source == "" {
@@ -204,12 +274,12 @@ func (c *Catalog) ReplacePlacements(
 		}
 	}
 	lo, hi := r.Bounds()
-	now := c.clock.Now().UTC().Format(timestampFormat)
+	now := s.clock.Now().UTC().Format(timestampFormat)
 	var pending []events.Event
 	restated := 0
-	err = c.db.InTx(ctx, func(tx *sql.Tx) error {
+	err = s.db.InTx(ctx, func(tx *sql.Tx) error {
 		added, removed, restated, pending = 0, 0, 0, nil
-		if err := peerExists(ctx, tx, source); err != nil {
+		if err := s.cat.RequirePeerTx(ctx, tx, source); err != nil {
 			return err
 		}
 
@@ -237,26 +307,20 @@ func (c *Catalog) ReplacePlacements(
 				if was.Held == e.Held {
 					continue
 				}
-				evs, err := c.recordSourceHold(ctx, tx, source, e, now)
+				evs, err := s.recordSourceHold(ctx, tx, source, e, now)
 				if err != nil {
 					return err
 				}
 				pending = append(pending, evs...)
 				continue
 			}
-			adopted, err := adoptBlob(ctx, tx, e.BlobHash, e.Size, now)
+			// The blob row adopted from the size hint, and the blob wanted
+			// again: the catalog's rules, in this transaction.
+			takenEvs, err := s.cat.TakePlacementTx(ctx, tx, source, e.BlobHash, e.Size, now)
 			if err != nil {
 				return err
 			}
-			if adopted {
-				ev, err := c.events.EmitTx(ctx, tx, events.TypeBlobCreated, "blob", e.BlobHash, map[string]any{
-					"size": e.Size, "vault": true, "placed_by": source,
-				})
-				if err != nil {
-					return err
-				}
-				pending = append(pending, ev)
-			}
+			pending = append(pending, takenEvs...)
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO peer_placements (source_peer_id, blob_hash, size, source_held, received_at)
 				VALUES (?, ?, ?, ?, ?)
@@ -264,12 +328,7 @@ func (c *Catalog) ReplacePlacements(
 				source, e.BlobHash, e.Size, e.Held, now); err != nil {
 				return fmt.Errorf("catalog: recording a placement taken from %s: %w", source, err)
 			}
-			wantedEvs, err := c.markWanted(ctx, tx, e.BlobHash, wantedByPlacement)
-			if err != nil {
-				return err
-			}
-			pending = append(pending, wantedEvs...)
-			evs, err := c.recordSourceHold(ctx, tx, source, e, now)
+			evs, err := s.recordSourceHold(ctx, tx, source, e, now)
 			if err != nil {
 				return err
 			}
@@ -287,7 +346,7 @@ func (c *Catalog) ReplacePlacements(
 			// The source withdrawing its placement is its owner letting the
 			// blob go there; if nothing else here wants it, that is release
 			// intent (#779, ADR-0114).
-			releaseEvs, err := c.recordReleaseIfUnwanted(ctx, tx, h, releaseWithdrawn, source, now)
+			releaseEvs, err := s.cat.WithdrawPlacementTx(ctx, tx, source, h, now)
 			if err != nil {
 				return err
 			}
@@ -296,7 +355,7 @@ func (c *Catalog) ReplacePlacements(
 		}
 
 		if added > 0 || removed > 0 || restated > 0 {
-			ev, err := c.events.EmitTx(ctx, tx, events.TypeSyncPlacementsExchanged, "peer", source, map[string]any{
+			ev, err := s.events.EmitTx(ctx, tx, events.TypeSyncPlacementsExchanged, "peer", source, map[string]any{
 				"range": r.String(), "added": added, "removed": removed, "restated": restated,
 			})
 			if err != nil {
@@ -304,13 +363,18 @@ func (c *Catalog) ReplacePlacements(
 			}
 			pending = append(pending, ev)
 		}
+		if s.fault != nil {
+			if err := s.fault("commit"); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return 0, 0, err
 	}
 	if len(pending) > 0 {
-		c.events.Publish(pending...)
+		s.events.Publish(pending...)
 	}
 	return added, removed, nil
 }
@@ -341,7 +405,7 @@ func takenInTx(ctx context.Context, tx *sql.Tx, source, lo, hi string) (map[stri
 // blob to its replica row: present (stamped as just confirmed, which is what
 // GC's last-copy rule reads, ADR-0018) or, when it says it no longer holds it,
 // moved from present to missing. A claim about the claimant only (ADR-0033).
-func (c *Catalog) recordSourceHold(
+func (s *Store) recordSourceHold(
 	ctx context.Context, tx *sql.Tx, source string, e placementwire.Entry, now string,
 ) ([]events.Event, error) {
 	if e.Held {
@@ -359,7 +423,7 @@ func (c *Catalog) recordSourceHold(
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
 			return nil, err
 		}
-		ev, err := c.events.EmitTx(ctx, tx, events.TypeReplicaPresent, "blob", e.BlobHash, map[string]any{
+		ev, err := s.events.EmitTx(ctx, tx, events.TypeReplicaPresent, "blob", e.BlobHash, map[string]any{
 			"peer_id": source, "bytes_present": e.Size,
 		})
 		if err != nil {
@@ -377,7 +441,7 @@ func (c *Catalog) recordSourceHold(
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return nil, err
 	}
-	ev, err := c.events.EmitTx(ctx, tx, events.TypeReplicaMissing, "blob", e.BlobHash, map[string]any{
+	ev, err := s.events.EmitTx(ctx, tx, events.TypeReplicaMissing, "blob", e.BlobHash, map[string]any{
 		"peer_id": source,
 	})
 	if err != nil {
@@ -394,11 +458,11 @@ func (c *Catalog) recordSourceHold(
 // missing meanwhile (a failed read, a full inventory) that the source still
 // says it holds is moved back to present, with its event: the source is usable
 // again, and the destination may plan another pull from it.
-func (c *Catalog) ConfirmOffered(ctx context.Context, source string, r placementwire.Range) error {
+func (s *Store) ConfirmOffered(ctx context.Context, source string, r placementwire.Range) error {
 	lo, hi := r.Bounds()
-	now := c.clock.Now().UTC().Format(timestampFormat)
+	now := s.clock.Now().UTC().Format(timestampFormat)
 	var pending []events.Event
-	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
+	err := s.db.InTx(ctx, func(tx *sql.Tx) error {
 		pending = nil
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE replicas SET reported_at = ?
@@ -414,7 +478,7 @@ func (c *Catalog) ConfirmOffered(ctx context.Context, source string, r placement
 			return err
 		}
 		for _, e := range lost {
-			evs, err := c.recordSourceHold(ctx, tx, source, e, now)
+			evs, err := s.recordSourceHold(ctx, tx, source, e, now)
 			if err != nil {
 				return err
 			}
@@ -426,7 +490,7 @@ func (c *Catalog) ConfirmOffered(ctx context.Context, source string, r placement
 		return err
 	}
 	if len(pending) > 0 {
-		c.events.Publish(pending...)
+		s.events.Publish(pending...)
 	}
 	return nil
 }
@@ -477,15 +541,15 @@ type PlacementStatus struct {
 
 // PlacementStatusOf reads a blob's placement status. siblings is this node's
 // placement.siblings, which a self-pinned blob is offered to.
-func (c *Catalog) PlacementStatusOf(ctx context.Context, blobHash string, siblings []string) (PlacementStatus, error) {
-	self, err := c.SelfPeer(ctx)
+func (s *Store) PlacementStatusOf(ctx context.Context, blobHash string, siblings []string) (PlacementStatus, error) {
+	self, err := s.cat.SelfPeer(ctx)
 	if err != nil {
 		return PlacementStatus{}, err
 	}
 	var st PlacementStatus
 	pinned := map[string]struct{}{}
 	selfPinned := false
-	if err := c.collect(ctx, &st.PinnedTo, `SELECT peer_id FROM placement_pins WHERE blob_hash = ? ORDER BY peer_id`, blobHash); err != nil {
+	if err := s.collect(ctx, &st.PinnedTo, `SELECT peer_id FROM placement_pins WHERE blob_hash = ? ORDER BY peer_id`, blobHash); err != nil {
 		return PlacementStatus{}, err
 	}
 	for _, p := range st.PinnedTo {
@@ -494,7 +558,7 @@ func (c *Catalog) PlacementStatusOf(ctx context.Context, blobHash string, siblin
 			selfPinned = true
 		}
 	}
-	if err := c.collect(ctx, &st.TakenFrom,
+	if err := s.collect(ctx, &st.TakenFrom,
 		`SELECT source_peer_id FROM peer_placements WHERE blob_hash = ? ORDER BY source_peer_id`, blobHash); err != nil {
 		return PlacementStatus{}, err
 	}
@@ -514,8 +578,8 @@ func (c *Catalog) PlacementStatusOf(ctx context.Context, blobHash string, siblin
 			}
 		}
 	}
-	fresh := c.clock.Now().UTC().Add(-integrity.DefaultFreshness).Format(timestampFormat)
-	rows, err := c.db.Reader().QueryContext(ctx, `
+	fresh := s.clock.Now().UTC().Add(-integrity.DefaultFreshness).Format(timestampFormat)
+	rows, err := s.db.Reader().QueryContext(ctx, `
 		SELECT r.peer_id, coalesce(nullif(p.site, ''), r.peer_id) FROM replicas r
 		  JOIN peers p ON p.id = r.peer_id AND p.mode = 'full'
 		 WHERE r.blob_hash = ? AND r.state = 'present'
@@ -550,18 +614,18 @@ func (c *Catalog) PlacementStatusOf(ctx context.Context, blobHash string, siblin
 	return st, nil
 }
 
-func (c *Catalog) collect(ctx context.Context, into *[]string, query string, args ...any) error {
-	rows, err := c.db.Reader().QueryContext(ctx, query, args...)
+func (s *Store) collect(ctx context.Context, into *[]string, query string, args ...any) error {
+	rows, err := s.db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("catalog: reading placement status: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
+		var v string
+		if err := rows.Scan(&v); err != nil {
 			return err
 		}
-		*into = append(*into, s)
+		*into = append(*into, v)
 	}
 	return rows.Err()
 }
@@ -588,8 +652,8 @@ type PlacementCounts struct {
 // PlacementDrift counts the placements not yet at both sites. siblings is this
 // node's placement.siblings; another site's copy counts only while its claim is
 // fresh (integrity.DefaultFreshness), the rule PlacementStatusOf uses.
-func (c *Catalog) PlacementDrift(ctx context.Context, siblings []string) (PlacementCounts, error) {
-	self, err := c.SelfPeer(ctx)
+func (s *Store) PlacementDrift(ctx context.Context, siblings []string) (PlacementCounts, error) {
+	self, err := s.cat.SelfPeer(ctx)
 	if err != nil {
 		return PlacementCounts{}, err
 	}
@@ -597,9 +661,9 @@ func (c *Catalog) PlacementDrift(ctx context.Context, siblings []string) (Placem
 	if err != nil {
 		return PlacementCounts{}, err
 	}
-	fresh := c.clock.Now().UTC().Add(-integrity.DefaultFreshness).Format(timestampFormat)
+	fresh := s.clock.Now().UTC().Add(-integrity.DefaultFreshness).Format(timestampFormat)
 	var pc PlacementCounts
-	err = c.db.Reader().QueryRowContext(ctx, `
+	err = s.db.Reader().QueryRowContext(ctx, `
 		WITH uploads AS (
 			SELECT DISTINCT p.blob_hash AS hash FROM placement_pins p WHERE p.peer_id = ?
 		), taken AS (

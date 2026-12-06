@@ -51,7 +51,7 @@ func TestAPlacementTakenFromARemovedPeerPlansNothing(t *testing.T) {
 	self := h.seedRemotePeer(t)
 	blob := hashOf('f')
 	r := placementwire.Range{Lo: "f"}
-	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, r,
+	if _, _, err := h.placements.ReplacePlacements(ctx, remotePeer, r,
 		[]placementwire.Entry{{BlobHash: blob, Size: 1024, Held: true}}); err != nil {
 		t.Fatal(err)
 	}

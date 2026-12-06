@@ -14,6 +14,9 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 )
 
+// all is the whole hash space as one range.
+var all = placementwire.Range{}
+
 // Release intent (#779, ADR-0114): the last pin or taken placement going is the
 // owner letting a vault blob go, and is recorded in the same transaction. A new
 // pin or placement clears it, and library media is never released.
@@ -101,14 +104,14 @@ func TestAWithdrawnPlacementRecordsReleaseOnlyWhenNothingElseWantsIt(t *testing.
 	self := h.seedRemotePeer(t)
 	taken, alsoPinned := hashOf('b'), hashOf('c')
 	entries := []placementwire.Entry{{BlobHash: taken, Size: 1024, Held: true}, {BlobHash: alsoPinned, Size: 1024, Held: true}}
-	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all, entries); err != nil {
+	if _, _, err := h.placements.ReplacePlacements(ctx, remotePeer, all, entries); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.cat.PinPlacement(ctx, alsoPinned, self); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all, nil); err != nil {
+	if _, _, err := h.placements.ReplacePlacements(ctx, remotePeer, all, nil); err != nil {
 		t.Fatal(err)
 	}
 	b := h.releaseOf(t, taken)
@@ -121,7 +124,7 @@ func TestAWithdrawnPlacementRecordsReleaseOnlyWhenNothingElseWantsIt(t *testing.
 	}
 
 	// Offered again: wanted again, so the release goes.
-	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all, entries[:1]); err != nil {
+	if _, _, err := h.placements.ReplacePlacements(ctx, remotePeer, all, entries[:1]); err != nil {
 		t.Fatal(err)
 	}
 	if b := h.releaseOf(t, taken); !b.ReleasedAt.IsZero() {
@@ -136,11 +139,11 @@ func TestDroppingAnUnlistedSiblingRecordsNoRelease(t *testing.T) {
 	ctx := context.Background()
 	h.seedRemotePeer(t)
 	taken := hashOf('d')
-	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all,
+	if _, _, err := h.placements.ReplacePlacements(ctx, remotePeer, all,
 		[]placementwire.Entry{{BlobHash: taken, Size: 1024, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.cat.DropPlacementsFromOthers(ctx, nil); err != nil {
+	if _, err := h.placements.DropPlacementsFromOthers(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b := h.releaseOf(t, taken); !b.ReleasedAt.IsZero() {

@@ -342,7 +342,7 @@ func (c *Controller) newPeerSurface(
 	// Two-site vault placement (ADR-0114): Mnemosyne's service answers a
 	// sibling asking which blobs it wants kept there. heyarr's offers none, and
 	// its route answers 503.
-	placements := c.svc.PeerPlacements(service.PeerDeps{Config: c.cfg, Catalog: peerCatalog})
+	placements := c.svc.PeerPlacements(service.PeerDeps{Config: c.cfg, DB: db, Events: peerEvents, Catalog: peerCatalog})
 
 	srv, err := peerapi.New(peerapi.Options{
 		Addr:       c.cfg.Peer.Listen,

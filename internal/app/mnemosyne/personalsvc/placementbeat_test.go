@@ -42,7 +42,7 @@ func TestPlacementOffersFoldTheClaimAndAnswerUnchanged(t *testing.T) {
 	blob := "blake3:" + "b" + "000000000000000000000000000000000000000000000000000000000000000"
 	gone := "blake3:" + "b" + "111111111111111111111111111111111111111111111111111111111111111"
 	cat := &fakePlacementCatalog{offered: []placementwire.Entry{{BlobHash: blob, Size: 9, Held: true}}, present: []string{blob, gone}}
-	p := newPlacementOffers(cat, []string{"sibling-id"})
+	p := newPlacementOffers(cat, cat, []string{"sibling-id"})
 	r := placementwire.Range{Lo: "b", Hi: "c"}
 
 	offer, err := p.OfferPlacements(ctx, "sibling-id", placementwire.Ask{

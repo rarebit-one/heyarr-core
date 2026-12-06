@@ -119,6 +119,22 @@ linters:
           deny:
             - pkg: github.com/rarebit-one/heyarr-core/internal/app/heyarr
               desc: "Mnemosyne's assembly must not import heyarr's — cmd/mnemosyne would link the media stack (#757, ADR-0107)"
+        # #958: the catalog and the peer surface are linked by both binaries, so
+        # neither imports two-site placement's planner or its store, which are
+        # Mnemosyne's. The peer surface decodes the exchange with
+        # fabric/peer/placementwire; the catalog's part of a placement write is
+        # its Tx seam (placementseam.go). scripts/link-guard.sh holds the
+        # transitive closure.
+        shared-code-imports-no-placement-planner:
+          files:
+            - "**/internal/persistence/catalog/**"
+            - "**/internal/api/peerapi/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/rarebit-one/heyarr-core/internal/peer/placementsync
+              desc: "shared code must not import the placement planner — the wire contract is fabric/peer/placementwire (#958, #757)"
+            - pkg: github.com/rarebit-one/heyarr-core/internal/persistence/placementstore
+              desc: "shared code must not import the placement store — it is Mnemosyne's alone (#958, #757)"
         cmd-heyarr-is-wiring-only:
           list-mode: strict
           files:

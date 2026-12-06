@@ -397,3 +397,19 @@ func (c *Catalog) adoptHeld(
 	}
 	return []events.Event{ev}, true, nil
 }
+
+func (c *Catalog) collect(ctx context.Context, into *[]string, query string, args ...any) error {
+	rows, err := c.db.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("catalog: reading placement status: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return err
+		}
+		*into = append(*into, s)
+	}
+	return rows.Err()
+}
