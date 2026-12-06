@@ -29,7 +29,11 @@ func Main() { cli.Main(NewRootCommand) }
 
 // NewRootCommand builds heyarr's full command tree.
 func NewRootCommand(opts cli.Options) *cobra.Command {
-	return cli.NewRoot(opts, cli.Heyarr, func(opts cli.Options, configPath *string) []*cobra.Command {
+	// Every subcommand loads through heyarr's Load, which validates the
+	// providers block config no longer does (#959).
+	root := cli.Heyarr
+	root.Loader = Load
+	return cli.NewRoot(opts, root, func(opts cli.Options, configPath *string) []*cobra.Command {
 		// heyarr's `device` tree carries `device mcp` and `device gateway`,
 		// which serve its media state; Mnemosyne's does not (#757).
 		cmds := append(cli.CommonCommands(opts, configPath, devicecmd.MCP, devicecmd.Gateway),
@@ -72,7 +76,7 @@ func newRoleCommand(name, short string, opts cli.Options, configPath *string, ro
 // runRoles loads configuration, builds the selected roles and supervises them.
 func runRoles(ctx context.Context, opts cli.Options, configPath string, roles roleSet) error {
 	return cli.RunRoles(ctx, opts, configPath, cli.Start{
-		Load:     config.Load,
+		Load:     Load,
 		Starting: "heyarr",
 		Attrs:    func(config.Config) []any { return []any{"roles", roleNames(roles)} },
 		Roles: func(cfg config.Config, log *slog.Logger) ([]cli.Role, error) {

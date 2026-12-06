@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rarebit-one/heyarr-core/internal/providerconfig"
 )
 
 func writeConfig(t *testing.T, body string) string {
@@ -188,6 +190,41 @@ func TestMnemosyneRefusesALibrariesBlock(t *testing.T) {
 	}
 }
 
+// Mnemosyne refuses a providers block that names a provider (#959; director's
+// decision pending owner review): nothing on the personal service reads one.
+// An explicitly empty block is accepted, because bootstrap tooling writes
+// `providers: []`, and the same non-empty block still loads for heyarr, whose
+// own loader validates it.
+func TestMnemosyneRefusesProviderEntriesButAcceptsAnEmptyBlock(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty list": "peer:\n  name: peer-a\nproviders: []\n",
+		"null block": "peer:\n  name: peer-a\nproviders:\n",
+		"no block":   "peer:\n  name: peer-a\n",
+	} {
+		if _, err := LoadMnemosyne(writeConfig(t, body)); err != nil {
+			t.Errorf("%s: LoadMnemosyne refused it: %v", name, err)
+		}
+	}
+
+	entries := writeConfig(t, "peer:\n  name: peer-a\nproviders:\n  - name: indexer\n    type: prowlarr\n    endpoint: http://localhost:9696\n    api_key: key\n")
+	_, err := LoadMnemosyne(entries)
+	if err == nil {
+		t.Fatal("LoadMnemosyne accepted provider entries; nothing on Mnemosyne reads them")
+	}
+	for _, want := range []string{"providers is for the media profile only", "providers: []"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+	cfg, err := Load(entries)
+	if err != nil {
+		t.Fatalf("heyarr's config.Load refused the same block: %v", err)
+	}
+	if len(cfg.Providers) != 1 {
+		t.Fatalf("heyarr loaded %d providers, want 1", len(cfg.Providers))
+	}
+}
+
 func TestMissingConfigFileNamesThePath(t *testing.T) {
 	_, err := Load("/nonexistent/heyarr.yaml")
 	if err == nil {
@@ -294,6 +331,10 @@ func TestValidateRejectsBadValues(t *testing.T) {
 		{"peer-pull negative cap", func(c *Config) {
 			c.Acquisition.PeerPull.MaxBlobBytes = -1
 		}, "max_blob_bytes must not be negative"},
+		{"providers on the personal profile", func(c *Config) {
+			c.Profile = ProfilePersonal
+			c.Providers = []providerconfig.Entry{{Name: "indexer", Type: "prowlarr", Endpoint: "http://localhost:9696"}}
+		}, "providers is for the media profile only"},
 		{"libraries on the personal profile", func(c *Config) {
 			c.Profile = ProfilePersonal
 			c.Libraries = []Library{{Name: "films", ContentType: "movie", Roots: []string{"/srv/media/films"}}}

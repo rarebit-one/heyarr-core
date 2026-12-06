@@ -1,10 +1,14 @@
-package controller
+package mediasvc
 
 // fanoutanswers.go is the sibling's end of an origin asking what it did with an
 // acquire op the origin published (ADR-0119 #924 amendment): the answer on this
-// node's peer surface. The origin's reader is heyarr's
-// (internal/app/heyarr/mediasvc/fanoutpeek.go). A read for display; nothing is
-// written and nothing decides anything from it.
+// node's peer surface. The origin's reader is heyarr's (fanoutpeek.go). A read
+// for display; nothing is written and nothing decides anything from it.
+//
+// It is heyarr's: an acquire op is media fan-out, and the answer reads the
+// wants it reached. The profile-neutral core asks the service for it
+// (service.Service.PeerFanOut); Mnemosyne has none, and its peer route answers
+// 503 (#959, #757).
 
 import (
 	"context"
