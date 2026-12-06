@@ -229,6 +229,42 @@ func TestAnUnresolvedScopeIsRetriedUntilItResolves(t *testing.T) {
 // TestAPrivateReleaseHasNoSiteSourceYet: a private op (no trackers, resolve
 // through own indexers) is not acted on in this increment, and the reason is
 // recorded rather than a different release being grabbed.
+// A newly seen series episode is created and queued, while old unrelated
+// choices are held before they can create a want or reach the download client.
+func TestSeriesEpisodeFanOutFromSibling(t *testing.T) {
+	for _, tc := range []struct {
+		name, title string
+		outcome     catalog.FanOutOutcome
+		grabs       int
+	}{
+		{"matching episode", "Clockmaker.S01E01.1080p", catalog.FanOutApplied, 1},
+		{"different series", "Clockmaker.and.Daughter.S01E01.1080p", catalog.FanOutScopeUnresolved, 0},
+		{"different episode", "Clockmaker.S01E02.1080p", catalog.FanOutScopeUnresolved, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newApplyHarness(t)
+			a := siblingAcquire()
+			a.Scope, a.WorkTitle, a.Title, a.Year = catalogop.ScopeItemPrefix+"S01E01", "Clockmaker", tc.title, 2010
+			hash := h.receive(t, h.sibling, "series", "series:clockmaker:2010", a)
+			if err := h.apply(t); err != nil {
+				t.Fatal(err)
+			}
+			if app := h.application(t, hash); app.Outcome != tc.outcome {
+				t.Fatalf("application = %+v, want %s", app, tc.outcome)
+			}
+			if got := h.pendingGrabs(t); got != tc.grabs {
+				t.Fatalf("queued grabs = %d, want %d", got, tc.grabs)
+			}
+			if err := h.apply(t); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.pendingGrabs(t); got != tc.grabs {
+				t.Fatalf("after retry queued grabs = %d, want %d", got, tc.grabs)
+			}
+		})
+	}
+}
+
 func TestAPrivateReleaseHasNoSiteSourceYet(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t)

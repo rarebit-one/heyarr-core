@@ -37,6 +37,15 @@ func New() Service { return Service{} }
 // heyarr client browsing `_heyarr._tcp` never finds it.
 func (Service) Discovery() discovery.Service { return discovery.ServicePersonal }
 
+// PrepareSchema converges nothing: Mnemosyne owns no configuration-owned rows.
+// Library reconcile and quality-profile seeding are heyarr's media control
+// plane (owner decision, #961) — a library here would queue scans no Mnemosyne
+// worker runs, and the profiles would never be read — so config.Validate
+// refuses a `libraries:` block on this profile. Rows an earlier release seeded
+// into a Mnemosyne database are left where they are, inert: nothing reads
+// them, and deleting them is not worth a migration that can only lose data.
+func (Service) PrepareSchema(context.Context, service.SchemaDeps) error { return nil }
+
 // PeerPlacements answers a sibling asking which blobs it wants kept there:
 // two-site vault placement (ADR-0114).
 func (Service) PeerPlacements(d service.PeerDeps) peerapi.PlacementSource {

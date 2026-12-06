@@ -6,11 +6,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/scanner"
@@ -153,68 +151,78 @@ func count(t *testing.T, db *sqlite.DB, query string, args ...any) int {
 	return n
 }
 
-// The startup guard, at the level an operator meets it.
-//
-// The correct layout must be SILENT — a warning that fires on a healthy host
-// is one everybody learns to ignore, and then the real one is ignored too.
-func TestTheIngestGuardIsSilentWhenTheStoreAndTheLibraryCanLink(t *testing.T) {
-	base := t.TempDir()
-	library := filepath.Join(base, "media")
-	casRoot := filepath.Join(base, "media", "heyarr", "cas")
-	for _, d := range []string{library, filepath.Join(casRoot, "tmp")} {
-		if err := os.MkdirAll(d, 0o750); err != nil {
-			t.Fatalf("creating %s: %v", d, err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(library, "film.mkv"), []byte("bytes"), 0o600); err != nil {
-		t.Fatalf("writing a library file: %v", err)
+// Library reconcile and quality-profile seeding are heyarr's (owner decision,
+// #961): a Mnemosyne start seeds no profile, creates no library and queues no
+// scan. Rows an earlier release DID put into a Mnemosyne database — when the
+// core ran both on every profile — are left exactly as they were: inert, not
+// cleaned up, and not re-scanned.
+func TestMnemosyneNeitherReconcilesLibrariesNorSeedsProfiles(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	personal := func(cfg config.Config) config.Config {
+		cfg.Profile = config.ProfilePersonal
+		cfg.Vault.Enabled = true
+		cfg.Libraries = nil
+		return cfg
 	}
 
-	var buf bytes.Buffer
-	warnIfIngestWillCopy(casRoot, library, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-
-	if strings.Contains(buf.String(), "COPY every file") {
-		t.Errorf("warned about a library the store can hardlink from:\n%s", buf.String())
+	// A fresh Mnemosyne database.
+	fresh := personal(testConfig(t))
+	if err := New(fresh, discard(), testService(fresh)).Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
 	}
-}
-
-// And when it cannot link, the warning must fire and say what it is evidence
-// OF. #222's guard was silent on the one host where the problem was real, so
-// "it warns" is not enough on its own: an operator needs to know whether they
-// are reading a measurement or a prediction.
-func TestTheIngestGuardWarnsAndSaysWhichInstrumentSawIt(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("no second filesystem that is reliably present off Linux")
-	}
-	casRoot := t.TempDir()
-	library, err := os.MkdirTemp("/dev/shm", "heyarr-library-*")
-	if err != nil {
-		t.Skipf("cannot create a library on a second filesystem (/dev/shm): %v", err)
-	}
-	defer func() { _ = os.RemoveAll(library) }()
-	if same, known, err := cas.SameFilesystem(casRoot, library); err != nil || !known || same {
-		t.Skipf("the temp dir and /dev/shm are one filesystem here (same=%v known=%v err=%v)", same, known, err)
-	}
-	if err := os.WriteFile(filepath.Join(library, "film.mkv"), []byte("bytes"), 0o600); err != nil {
-		t.Fatalf("writing a library file: %v", err)
-	}
-
-	var buf bytes.Buffer
-	warnIfIngestWillCopy(casRoot, library, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-
-	got := buf.String()
-	for _, want := range []string{
-		"level=WARN",
-		"COPY every file",
-		cas.InstrumentProbe,
-		// The kernel's own words, carried through to the operator.
-		"cross-device",
-		// And the consequence, because "different mounts" means nothing to
-		// somebody who has not read ADR-0014.
-		"second full copy",
+	db := openDB(t, fresh)
+	for _, q := range []string{
+		`SELECT count(*) FROM quality_profiles`,
+		`SELECT count(*) FROM libraries`,
+		`SELECT count(*) FROM library_roots`,
 	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the warning does not contain %q:\n%s", want, got)
+		if got := count(t, db, q); got != 0 {
+			t.Errorf("%s = %d on a fresh Mnemosyne database, want 0", q, got)
 		}
+	}
+	if got := count(t, db, `SELECT count(*) FROM jobs WHERE type = ?`, scanner.JobType); got != 0 {
+		t.Errorf("%d scan jobs on a fresh Mnemosyne database, want 0 — no Mnemosyne worker runs them", got)
+	}
+	_ = db.Close()
+
+	// A database an earlier release left behind: the core seeded profiles and
+	// reconciled a library on whatever profile it ran. Make one the same way —
+	// a media start on the same file — then start it as Mnemosyne.
+	legacy := testConfig(t)
+	films := filepath.Join(t.TempDir(), "films")
+	if err := os.MkdirAll(films, 0o750); err != nil {
+		t.Fatalf("creating %s: %v", films, err)
+	}
+	legacy.Libraries = []config.Library{{Name: "films", ContentType: "movie", Roots: []string{films}}}
+	if err := New(legacy, discard(), testService(legacy)).Run(ctx); err != nil {
+		t.Fatalf("Run (media): %v", err)
+	}
+	db = openDB(t, legacy)
+	profiles := count(t, db, `SELECT count(*) FROM quality_profiles`)
+	scans := count(t, db, `SELECT count(*) FROM jobs WHERE type = ?`, scanner.JobType)
+	if profiles == 0 || scans != 1 {
+		t.Fatalf("the legacy fixture has %d profiles and %d scans, want some and 1", profiles, scans)
+	}
+	_ = db.Close()
+
+	upgraded := personal(legacy)
+	if err := New(upgraded, discard(), testService(upgraded)).Run(ctx); err != nil {
+		t.Fatalf("Run (personal, over a legacy database): %v", err)
+	}
+	db = openDB(t, upgraded)
+	defer func() { _ = db.Close() }()
+	if got := count(t, db, `SELECT count(*) FROM quality_profiles`); got != profiles {
+		t.Errorf("%d quality profiles after a Mnemosyne start, want the %d left behind, untouched", got, profiles)
+	}
+	if got := count(t, db, `SELECT count(*) FROM libraries WHERE name = 'films'`); got != 1 {
+		t.Errorf("%d 'films' libraries after a Mnemosyne start, want the 1 left behind", got)
+	}
+	if got := count(t, db, `SELECT count(*) FROM library_roots WHERE path = ?`, films); got != 1 {
+		t.Errorf("%d library roots after a Mnemosyne start, want the 1 left behind", got)
+	}
+	if got := count(t, db, `SELECT count(*) FROM jobs WHERE type = ?`, scanner.JobType); got != scans {
+		t.Errorf("%d scan jobs after a Mnemosyne start, want the %d left behind and no new one", got, scans)
 	}
 }

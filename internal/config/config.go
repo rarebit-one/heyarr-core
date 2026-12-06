@@ -1449,6 +1449,14 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: vault.enabled is for the personal profile only: the vault moved to " +
 			"Mnemosyne (ADR-0107, heyarr-core#754). Remove vault.enabled from this heyarr config")
 	}
+	// The libraries block is heyarr's media control plane: on Mnemosyne it would
+	// become library rows and scan jobs that no Mnemosyne worker runs (owner
+	// decision, #961). Refused rather than ignored, so an operator who copied a
+	// heyarr config learns it at startup instead of wondering why nothing scans.
+	if len(c.Libraries) > 0 && c.Profile == ProfilePersonal {
+		return fmt.Errorf("config: libraries is for the media profile only: Mnemosyne scans no library " +
+			"(heyarr-core#961). Remove the libraries block from this Mnemosyne config")
+	}
 	if err := c.Notify.validate(); err != nil {
 		return err
 	}
