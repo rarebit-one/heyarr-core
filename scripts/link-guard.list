@@ -45,6 +45,8 @@ media internal/indexers
 media internal/downloads
 media internal/webfeedparse
 media internal/scanner
+# The scanner's store: scan runs and the fingerprint cache (#959).
+media internal/persistence/scanstore
 
 # Catalog convergence between heyarr sites (ADR-0073, ADR-0119).
 media internal/peer/catalogsync
@@ -66,14 +68,13 @@ media internal/device/personalmcp
 allow-mnemosyne internal/renderer
 allow-mnemosyne internal/domain/playback
 
-# persistence/catalog is one store for both services: it imports the scanner
-# and the provider registry (and both media and the content domain). Library
-# reconcile and quality-profile seeding are heyarr's alone now (#961), so the
-# catalog is the only path left that links them into Mnemosyne.
-# TODO(#959): split the media tables out of persistence/catalog.
-allow-mnemosyne internal/scanner
+# persistence/catalog is one store for both services, and it still holds the
+# provider-health and acquisition rows, which name the provider registry's
+# types; internal/config imports the registry for the providers block too.
+# The scan store (scan runs and the fingerprint cache) left the catalog for
+# internal/persistence/scanstore, so the scanner is heyarr's alone (#959).
+# TODO(#959): split the remaining media tables out of persistence/catalog.
 allow-mnemosyne internal/providers
-# internal/api/http and internal/config import the provider registry too.
 
 # ---------------------------------------------------------------------------
 # Mnemosyne's personal-media service
