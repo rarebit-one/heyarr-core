@@ -193,3 +193,81 @@ func TestAReleasedRowWhoseBytesAreGoneIsALeftoverNotDamage(t *testing.T) {
 		}
 	}
 }
+
+// A reclaim killed between its committed row delete and its unlink leaves
+// untracked bytes. If the owner wants the blob again before the recovery sweep,
+// through the placement store, the sweep must keep the bytes: a bare pin is a
+// reference GuardUnlink checks under the write lock, and a re-upload adopts
+// the row back with its pin in one transaction (#779, #910, #958).
+func TestAReclaimKilledThenPinnedAgainKeepsTheBytes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		again func(t *testing.T, n *sceneNode, h hashing.Hash, size int64)
+		row   bool // whether the blob is tracked again
+	}{
+		{"pinned", func(t *testing.T, n *sceneNode, h hashing.Hash, _ int64) {
+			if err := n.placements.PinPlacement(context.Background(), h.String(), n.self); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"uploaded again", func(t *testing.T, n *sceneNode, h hashing.Hash, size int64) {
+			if err := n.placements.RecordVaultBlob(context.Background(), h.String(), size, n.self, nil); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			clock := &sceneClock{now: time.Now().UTC()}
+			n := newSceneNode(t, clock)
+			const contents = "ciphertext the owner let go, then wanted back"
+			vault := releasedVaultBlob(t, n, contents)
+
+			store := &dyingStore{FS: n.store}
+			gc, err := integrity.NewCollector(integrity.Options{
+				Store: store, Catalog: n.cat, Clock: clock,
+				Durability: reachableController{t: t}, HonourReleases: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := n.sweep(t); len(out.Marked) != 1 {
+				t.Fatalf("marking pass marked %+v, want the released blob", out.Marked)
+			}
+			clock.advance(integrity.DefaultGrace + time.Hour)
+			store.die = true
+			if _, err := gc.Collect(ctx, integrity.CollectOptions{Apply: true}); !errors.Is(err, errDied) {
+				t.Fatalf("sweep = %v, want it to die at the unlink", err)
+			}
+
+			tc.again(t, n, vault, int64(len(contents)))
+			if n.has(t, vault) != tc.row {
+				t.Fatalf("tracked = %v after wanting it again, want %v", n.has(t, vault), tc.row)
+			}
+
+			out, err := gc.Collect(ctx, integrity.CollectOptions{Apply: true})
+			if err != nil && !errors.Is(err, integrity.ErrWantedAgain) {
+				t.Fatal(err)
+			}
+			for _, u := range out.Untracked {
+				if u.Hash == vault.String() {
+					t.Fatalf("the recovery sweep reclaimed bytes pinned again: %+v", out.Untracked)
+				}
+			}
+			if _, err := n.store.Stat(ctx, vault); err != nil {
+				t.Fatalf("the bytes went although the blob was pinned again: %v", err)
+			}
+			if tc.row {
+				b, err := n.cat.Blob(ctx, vault)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !b.ReleasedAt.IsZero() {
+					t.Fatalf("the release still stands after the re-upload: %+v", b)
+				}
+			}
+		})
+	}
+}
