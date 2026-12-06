@@ -34,7 +34,7 @@ import (
 	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	psclient "github.com/rarebit-one/heyarr-core/internal/personalstate/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/custody"
@@ -179,18 +179,18 @@ type Pins struct {
 }
 
 // RecordVaultUpload records nothing.
-func (*Pins) RecordVaultUpload(context.Context, string, int64, string, catalog.UploadPin, func(context.Context) error) error {
+func (*Pins) RecordVaultUpload(context.Context, string, int64, string, placementstore.UploadPin, func(context.Context) error) error {
 	return nil
 }
 
 // ConfirmUploadPins answers every blob as confirmed.
-func (p *Pins) ConfirmUploadPins(_ context.Context, _ string, blobs []string, _ string, _ bool) ([]catalog.ConfirmResult, error) {
+func (p *Pins) ConfirmUploadPins(_ context.Context, _ string, blobs []string, _ string, _ bool) ([]placementstore.ConfirmResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := make([]catalog.ConfirmResult, len(blobs))
+	out := make([]placementstore.ConfirmResult, len(blobs))
 	for i, b := range blobs {
 		p.confirmed = append(p.confirmed, b)
-		out[i] = catalog.ConfirmResult{BlobHash: b, Status: catalog.ConfirmConfirmed}
+		out[i] = placementstore.ConfirmResult{BlobHash: b, Status: placementstore.ConfirmConfirmed}
 	}
 	return out, nil
 }

@@ -1,17 +1,22 @@
-// Package placementstore is two-site placement's view of the control-plane
-// database (ADR-0114): what this node offers an asking sibling, what it took
-// from each sibling (peer_placements, migration 00065), the single writer that
-// replaces that per range, and the placement status and drift reads.
+// Package placementstore is Mnemosyne's view of where vault blobs are wanted
+// (ADR-0096, ADR-0114): the placement pins a device or a vault upload records,
+// their confirmation and expiry (#714); what this node offers an asking
+// sibling; what it took from each sibling (peer_placements, migration 00065),
+// the single writer that replaces that per range; and the placement status and
+// drift reads.
 //
-// It is Mnemosyne's alone. Only the personal profile places vault blobs at two
-// sites, so the store left the catalog both binaries share (#958, #757), and
+// It is Mnemosyne's alone. Only the personal profile pins and places vault
+// blobs, so the store left the catalog both binaries share (#958, #757), and
 // with it the import of the placement planner (internal/peer/placementsync).
-// The tables did not move: peer_placements and placement_pins stay in the same
+// The tables did not move: placement_pins and peer_placements stay in the same
 // SQLite database as the rest of the catalog (ADR-0003), because the planner
-// unions taken placements in as self-pins (catalog convergence.go) and GC counts
-// them as references (catalog integrity.go). What a taken or withdrawn placement
-// does to a blob, its row, release intent and grace window (#779), stays the
-// catalog's, behind Catalog, and runs inside this store's transaction.
+// unions pins and taken placements in as replication targets (catalog
+// convergence.go), GC counts them as references (catalog integrity.go,
+// releases.go), and release intent is decided by reading them, the media
+// references and the blob in one transaction. What a pin or a placement does
+// to a blob, its row, release intent and grace window (#779), stays the
+// catalog's, behind Catalog, and runs inside this store's transaction: every
+// write here is one transaction, published only after it commits.
 //
 // A taken placement is never offered on: see OfferPlacements.
 package placementstore
@@ -42,14 +47,17 @@ var (
 // catalog: RFC3339Nano, trailing zeros trimmed.
 const timestampFormat = time.RFC3339Nano
 
-// Catalog is the shared catalog's part of a placement write. Each Tx method
-// runs inside the store's transaction and returns the events it emitted for
-// the store to publish after the commit. *catalog.Catalog satisfies it.
+// Catalog is the shared catalog's part of a pin or placement write. Each Tx
+// method runs inside the store's transaction and returns the events it emitted
+// for the store to publish after the commit. *catalog.Catalog satisfies it.
 type Catalog interface {
 	SelfPeer(ctx context.Context) (string, error)
 	RequirePeerTx(ctx context.Context, tx *sql.Tx, peerID string) error
 	TakePlacementTx(ctx context.Context, tx *sql.Tx, source, blobHash string, size int64, now string) ([]events.Event, error)
 	WithdrawPlacementTx(ctx context.Context, tx *sql.Tx, source, blobHash, now string) ([]events.Event, error)
+	HoldVaultBlobTx(ctx context.Context, tx *sql.Tx, blobHash string, size int64, peerID, now string) ([]events.Event, error)
+	PinTx(ctx context.Context, tx *sql.Tx, blobHash string) ([]events.Event, error)
+	UnpinTx(ctx context.Context, tx *sql.Tx, blobHash, now string) ([]events.Event, error)
 }
 
 // Clock is injected so recorded timestamps are testable (ADR-0017).
@@ -66,11 +74,12 @@ type Options struct {
 	Catalog Catalog
 	Clock   Clock
 
-	// Fault runs at the end of ReplacePlacements' transaction, before the
-	// commit, and returning an error from it aborts that transaction. It
-	// exists so "a failed replace leaves no taken row, no adopted blob, no
-	// release intent and no event" is asserted rather than reasoned about.
-	// Nothing in production sets it.
+	// Fault runs at the end of each write's transaction, before the commit,
+	// with the write's stage ("commit" for ReplacePlacements; "pin", "unpin",
+	// "upload", "confirm" or "expire" for the pin writes), and returning an
+	// error from it aborts that transaction. It exists so "a failed write
+	// leaves no row, no adopted blob, no release intent and no event" is
+	// asserted rather than reasoned about. Nothing in production sets it.
 	Fault func(stage string) error
 }
 
@@ -95,6 +104,14 @@ func New(o Options) (*Store, error) {
 		clock = systemClock{}
 	}
 	return &Store{db: o.DB, events: o.Events, cat: o.Catalog, clock: clock, fault: o.Fault}, nil
+}
+
+// faultAt runs the test fault hook, if any, for stage.
+func (s *Store) faultAt(stage string) error {
+	if s.fault == nil {
+		return nil
+	}
+	return s.fault(stage)
 }
 
 // OfferPlacements is what this node offers the asking peer inside a range: the
@@ -363,12 +380,7 @@ func (s *Store) ReplacePlacements(
 			}
 			pending = append(pending, ev)
 		}
-		if s.fault != nil {
-			if err := s.fault("commit"); err != nil {
-				return err
-			}
-		}
-		return nil
+		return s.faultAt("commit")
 	})
 	if err != nil {
 		return 0, 0, err

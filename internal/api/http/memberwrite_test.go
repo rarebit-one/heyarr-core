@@ -39,7 +39,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/deviceauth"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/protocol"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
@@ -53,13 +53,13 @@ type confirmLog struct {
 	ownOnly []bool
 }
 
-func (c *confirmLog) ConfirmUploadPins(_ context.Context, _ string, blobs []string, _ string, ownOnly bool) ([]catalog.ConfirmResult, error) {
+func (c *confirmLog) ConfirmUploadPins(_ context.Context, _ string, blobs []string, _ string, ownOnly bool) ([]placementstore.ConfirmResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ownOnly = append(c.ownOnly, ownOnly)
-	out := make([]catalog.ConfirmResult, 0, len(blobs))
+	out := make([]placementstore.ConfirmResult, 0, len(blobs))
 	for _, b := range blobs {
-		out = append(out, catalog.ConfirmResult{BlobHash: b, Status: "confirmed"})
+		out = append(out, placementstore.ConfirmResult{BlobHash: b, Status: "confirmed"})
 	}
 	return out, nil
 }

@@ -31,7 +31,7 @@ import (
 )
 
 // Pinner records and removes opaque placement pins (ADR-0096).
-// *catalog.Catalog satisfies it.
+// *placementstore.Store satisfies it.
 type Pinner interface {
 	PinPlacement(ctx context.Context, blobHash, peerID string) error
 	UnpinPlacement(ctx context.Context, blobHash, peerID string) error

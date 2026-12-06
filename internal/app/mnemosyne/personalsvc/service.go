@@ -119,13 +119,20 @@ func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
 		return nil, fmt.Errorf("controller: %w", err)
 	}
 
+	// The placement pins (ADR-0096), in the same database as the catalog: the
+	// store both vault routes below write them through (#958).
+	placements, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Catalog: d.Catalog})
+	if err != nil {
+		return nil, fmt.Errorf("controller: opening the placement store: %w", err)
+	}
+
 	// The vault content ingest path (ADR-0021, ADR-0096): a client uploads a
 	// pre-encrypted ciphertext blob, and the peer stores it and pins it to itself
 	// so GC retains it (a vault blob has no assets row). Reads ride the shared
 	// blobs GET route; only the write is vault-specific.
 	vaultBlobHandler, err := vaultblob.New(vaultblob.Options{
 		Store:    d.BlobStore,
-		Pinner:   d.Catalog,
+		Pinner:   placements,
 		SelfPeer: d.SelfPeerID,
 		Logger:   d.Log,
 		Grants:   grants,
@@ -141,14 +148,10 @@ func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
 	// should live on a peer OTHER than the one it uploaded to — the pin the
 	// convergence union turns into a replication target — and takes it back when
 	// its retention policy lets the blob go. It writes only opaque (blob, peer)
-	// pairs to the same catalog, so it is the placement counterpart to
+	// pairs to the same database, so it is the placement counterpart to
 	// vaultBlobHandler above, which pins an upload to THIS node.
-	placements, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Catalog: d.Catalog})
-	if err != nil {
-		return nil, fmt.Errorf("controller: opening the placement store: %w", err)
-	}
 	vaultPlacementHandler, err := vaultplacement.New(vaultplacement.Options{
-		Pinner:  d.Catalog,
+		Pinner:  placements,
 		Logger:  d.Log,
 		Grants:  grants,
 		Members: memberWrites,

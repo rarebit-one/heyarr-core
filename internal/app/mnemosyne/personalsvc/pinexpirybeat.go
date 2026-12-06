@@ -8,6 +8,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -40,12 +41,17 @@ func startPinExpiry(ctx context.Context, db *sqlite.DB, eventLog *events.Log, en
 		log.Error("pin expiry: opening the catalog failed; the beat will not run", "error", err)
 		return
 	}
+	pins, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Catalog: cat})
+	if err != nil {
+		log.Error("pin expiry: opening the placement store failed; the beat will not run", "error", err)
+		return
+	}
 	beat.Start(ctx, log, newTicker, beat.Beat{
 		Name: "upload pin expiry", Interval: pinExpiryInterval,
 		// A node that was down past some pins' expiry catches up at once.
 		Startup: true, StartupInBackground: true,
 		Pass: func(string) {
-			n, err := cat.ExpireProvisionalPins(ctx, time.Now())
+			n, err := pins.ExpireProvisionalPins(ctx, time.Now())
 			if err != nil {
 				log.Warn("expiring unconfirmed upload pins failed; the next tick will try again", "error", err)
 				return

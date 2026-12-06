@@ -26,7 +26,7 @@ func TestAPinForABlobWithNoRowIsPlannedOnlyForThisNode(t *testing.T) {
 	known := hashOf('e')   // pinned, with a row: the control
 	h.seedBlobs(t, known)
 	for _, pin := range [][2]string{{unknown, remotePeer}, {unknown, self}, {known, remotePeer}} {
-		if err := h.cat.PinPlacement(ctx, pin[0], pin[1]); err != nil {
+		if err := h.placements.PinPlacement(ctx, pin[0], pin[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -112,7 +112,7 @@ func TestRecordVaultBlobMakesTheUploadAReplica(t *testing.T) {
 	blob := hashOf('c')
 
 	before := h.eventCount(t)
-	if err := h.cat.RecordVaultBlob(ctx, blob, 4096, self, nil); err != nil {
+	if err := h.placements.RecordVaultBlob(ctx, blob, 4096, self, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.eventCount(t) - before; got != 2 {
@@ -143,7 +143,7 @@ func TestRecordVaultBlobMakesTheUploadAReplica(t *testing.T) {
 	}
 
 	mid := h.eventCount(t)
-	if err := h.cat.RecordVaultBlob(ctx, blob, 4096, self, nil); err != nil {
+	if err := h.placements.RecordVaultBlob(ctx, blob, 4096, self, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.eventCount(t) - mid; got != 0 {

@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	"github.com/rarebit-one/heyarr-core/internal/events"
 )
@@ -61,4 +62,73 @@ func (c *Catalog) WithdrawPlacementTx(
 	ctx context.Context, tx *sql.Tx, source, blobHash, now string,
 ) ([]events.Event, error) {
 	return c.recordReleaseIfUnwanted(ctx, tx, blobHash, releaseWithdrawn, source, now)
+}
+
+// The catalog's half of a placement pin write (ADR-0096, #714). The pins
+// themselves are the placement store's, like the taken placements above, and
+// these run inside its transaction for the same reason: a pin, the blob facts
+// it retains and the release it records or clears commit together.
+
+// HoldVaultBlobTx records a vault blob this node has stored and verified: its
+// `blobs` row (with blob.created when it is new) and peerID's `present`
+// replica (with replica.present when that changed). It writes nothing that is
+// already so, so a re-upload emits nothing (invariant 9).
+func (c *Catalog) HoldVaultBlobTx(
+	ctx context.Context, tx *sql.Tx, blobHash string, size int64, peerID, now string,
+) ([]events.Event, error) {
+	var pending []events.Event
+	adopted, err := adoptBlob(ctx, tx, blobHash, size, now)
+	if err != nil {
+		return nil, err
+	}
+	if adopted {
+		ev, err := c.events.EmitTx(ctx, tx, events.TypeBlobCreated, "blob", blobHash, map[string]any{
+			"size": size, "vault": true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		pending = append(pending, ev)
+	}
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO replicas (blob_hash, peer_id, state, bytes_present, verified_at, updated_at)
+		VALUES (?, ?, 'present', ?, ?, ?)
+		ON CONFLICT (blob_hash, peer_id) DO UPDATE SET
+			state = 'present', bytes_present = excluded.bytes_present,
+			verified_at = excluded.verified_at, updated_at = excluded.updated_at
+		WHERE replicas.state <> 'present' OR replicas.bytes_present <> excluded.bytes_present`,
+		blobHash, peerID, size, now, now)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: recording the vault replica of %s on peer %s: %w", blobHash, peerID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("catalog: recording the vault replica of %s on peer %s: %w", blobHash, peerID, err)
+	}
+	if n == 1 {
+		ev, err := c.events.EmitTx(ctx, tx, events.TypeReplicaPresent, "blob", blobHash, map[string]any{
+			"peer_id": peerID, "bytes_present": size,
+		})
+		if err != nil {
+			return nil, err
+		}
+		pending = append(pending, ev)
+	}
+	return pending, nil
+}
+
+// PinTx is a blob pinned (again): whatever release it carried no longer
+// stands, and its grace window starts afresh the next time it goes
+// unreferenced (#779).
+func (c *Catalog) PinTx(ctx context.Context, tx *sql.Tx, blobHash string) ([]events.Event, error) {
+	return c.markWanted(ctx, tx, blobHash, wantedByPin)
+}
+
+// UnpinTx is a pin removed, called after the caller deleted its row in the
+// same transaction so the check sees the removal. If nothing else here wants
+// the blob (no other pin, no taken placement, no asset, no scanned library
+// file), that is release intent (#779); the bytes go only by GC and its grace
+// window (invariant 8).
+func (c *Catalog) UnpinTx(ctx context.Context, tx *sql.Tx, blobHash, now string) ([]events.Event, error) {
+	return c.recordReleaseIfUnwanted(ctx, tx, blobHash, releaseUnpinned, "", now)
 }

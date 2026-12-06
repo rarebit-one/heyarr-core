@@ -53,7 +53,7 @@ func TestConvergenceUnionsPlacementPins(t *testing.T) {
 
 	// Pinned to the remote peer: still no gap here. The remote peer's own
 	// queue is the only one that can run that pull.
-	if err := h.cat.PinPlacement(ctx, blob, remotePeer); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, remotePeer); err != nil {
 		t.Fatalf("PinPlacement: %v", err)
 	}
 	plan, err = h.cat.PlanPeerConvergence(ctx, "")
@@ -67,7 +67,7 @@ func TestConvergenceUnionsPlacementPins(t *testing.T) {
 	// Pinned here: exactly one gap, for this node, and NOT fanned to the remote
 	// peer: a pin to one peer must not spread the blob to every Full Peer, the
 	// thing ADR-0096 forbids and unioning into the flat canonical set would do.
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatalf("PinPlacement: %v", err)
 	}
 	plan, err = h.cat.PlanPeerConvergence(ctx, "")
@@ -92,7 +92,7 @@ func TestAPinNamingAnotherPeerIsOfferedNotPlanned(t *testing.T) {
 	h.seedBlobs(t, blob)
 	h.exec(t, `INSERT INTO replicas (blob_hash, peer_id, state, bytes_present, updated_at)
 		VALUES (?, ?, 'present', 1024, ?)`, blob, self, stamp)
-	if err := h.cat.PinPlacement(ctx, blob, remotePeer); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, remotePeer); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := h.cat.PlanPeerConvergence(ctx, "")
@@ -124,7 +124,7 @@ func TestConvergencePinToNonFullPeerIsIgnored(t *testing.T) {
 
 	blob := hashOf('b')
 	h.seedBlobs(t, blob)
-	if err := h.cat.PinPlacement(ctx, blob, "cache-peer"); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, "cache-peer"); err != nil {
 		t.Fatalf("PinPlacement: %v", err)
 	}
 
@@ -148,7 +148,7 @@ func TestConvergencePinSatisfiedByPresentReplica(t *testing.T) {
 
 	blob := hashOf('c')
 	h.seedBlobs(t, blob)
-	if err := h.cat.PinPlacement(ctx, blob, remotePeer); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, remotePeer); err != nil {
 		t.Fatalf("PinPlacement: %v", err)
 	}
 	// The remote peer already holds the pinned bytes.
@@ -175,7 +175,7 @@ func TestConvergencePinRespectsScope(t *testing.T) {
 
 	blob := hashOf('d')
 	h.seedBlobs(t, blob)
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatalf("PinPlacement: %v", err)
 	}
 
@@ -259,7 +259,7 @@ func TestASelfPinForAnUnknownUnheldBlobIsSkipped(t *testing.T) {
 	unheld1 := hashOf('0')
 	unheld2 := hashOf('1')
 	for _, hash := range []string{unheld1, unheld2} {
-		if err := h.cat.PinPlacement(ctx, hash, self); err != nil {
+		if err := h.placements.PinPlacement(ctx, hash, self); err != nil {
 			t.Fatalf("PinPlacement(%s): %v", hash, err)
 		}
 	}
@@ -317,7 +317,7 @@ func TestASelfPinForAnUnknownButHeldBlobIsStillPlanned(t *testing.T) {
 	}
 	held := desc.Hash.String()
 
-	if err := h.cat.PinPlacement(ctx, held, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, held, self); err != nil {
 		t.Fatalf("PinPlacement: %v", err)
 	}
 

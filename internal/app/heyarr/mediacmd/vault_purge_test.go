@@ -2,6 +2,7 @@ package mediacmd
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,19 +25,36 @@ func newPurgeFixture(t *testing.T) *purgeFixture {
 	return &purgeFixture{storefixture.New(t)}
 }
 
-// pinVault stores bytes as a legacy vault blob: its blobs row and this node's
-// placement pin, with no asset, the way a media node held vault data before the
-// split (#823).
+// The legacy vault rows are written by SQL, as a media node's database already
+// holds them: nothing on the media profile writes a pin any more (#823), and
+// the vault's writers are Mnemosyne's placement store (#958), which heyarr
+// does not link.
+
+// pinVault stores bytes as a legacy vault blob: its blobs row, this node's
+// present replica and its placement pin, with no asset, the way a media node
+// held vault data before the split (#823).
 func (f *purgeFixture) pinVault(contents string) string {
 	f.T.Helper()
 	desc, err := f.Store.Put(f.T.Context(), strings.NewReader(contents))
 	if err != nil {
 		f.T.Fatal(err)
 	}
-	f.withCatalog(func(cat *catalog.Catalog, self string) error {
-		return cat.RecordVaultBlob(f.T.Context(), desc.Hash.String(), desc.Size, self, nil)
+	hash := desc.Hash.String()
+	f.withLegacyRows(func(tx *sql.Tx, self, now string) error {
+		if _, err := tx.Exec(`INSERT INTO blobs (hash, size, first_seen_at) VALUES (?, ?, ?)`,
+			hash, desc.Size, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO replicas (blob_hash, peer_id, state, bytes_present, verified_at, updated_at)
+			VALUES (?, ?, 'present', ?, ?, ?)`, hash, self, desc.Size, now, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO placement_pins (blob_hash, peer_id, created_at) VALUES (?, ?, ?)`,
+			hash, self, now)
+		return err
 	})
-	return desc.Hash.String()
+	return hash
 }
 
 // pinUntracked stores bytes the way a pre-#659 vault upload left them: the
@@ -49,8 +67,10 @@ func (f *purgeFixture) pinUntracked(contents string) string {
 		f.T.Fatal(err)
 	}
 	hash := desc.Hash.String()
-	f.withCatalog(func(cat *catalog.Catalog, self string) error {
-		return cat.PinPlacement(f.T.Context(), hash, self)
+	f.withLegacyRows(func(tx *sql.Tx, self, now string) error {
+		_, err := tx.Exec(`INSERT INTO placement_pins (blob_hash, peer_id, created_at) VALUES (?, ?, ?)`,
+			hash, self, now)
+		return err
 	})
 	old := time.Now().Add(-30 * 24 * time.Hour)
 	if err := os.Chtimes(f.BlobFile(hash), old, old); err != nil {
@@ -59,10 +79,46 @@ func (f *purgeFixture) pinUntracked(contents string) string {
 	return hash
 }
 
-// withCatalog opens the fixture's database and runs fn against it with this
-// node's peer id. seed writes a fresh template every time; this keeps whatever
-// is there, so seed the library media first and pin the vault blobs after.
-func (f *purgeFixture) withCatalog(fn func(cat *catalog.Catalog, self string) error) {
+// takeFromSibling stores bytes as a placement a sibling handed this node before
+// the split (ADR-0114): the sibling's peer row, the blob's row, this node's
+// present replica and the taken placement, with no pin and no asset.
+func (f *purgeFixture) takeFromSibling(contents string) string {
+	f.T.Helper()
+	desc, err := f.Store.Put(f.T.Context(), strings.NewReader(contents))
+	if err != nil {
+		f.T.Fatal(err)
+	}
+	hash := desc.Hash.String()
+	f.withLegacyRows(func(tx *sql.Tx, self, now string) error {
+		if _, err := tx.Exec(`INSERT INTO peers (id, name, site, mode, is_self, created_at, enrolled_at)
+			VALUES (?, 'sibling', 'site-b', 'full', 0, ?, ?) ON CONFLICT (id) DO NOTHING`,
+			legacySibling, now, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO blobs (hash, size, first_seen_at) VALUES (?, ?, ?)`,
+			hash, desc.Size, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO replicas (blob_hash, peer_id, state, bytes_present, verified_at, updated_at)
+			VALUES (?, ?, 'present', ?, ?, ?)`, hash, self, desc.Size, now, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO peer_placements (source_peer_id, blob_hash, size, received_at)
+			VALUES (?, ?, ?, ?)`, legacySibling, hash, desc.Size, now)
+		return err
+	})
+	return hash
+}
+
+// legacySibling is the peer a legacy taken placement came from.
+const legacySibling = "01990000-0000-7000-8000-00000sibling"
+
+// withLegacyRows opens the fixture's database and runs fn in one transaction
+// with this node's peer id. seed writes a fresh template every time; this
+// keeps whatever is there, so seed the library media first and pin the vault
+// blobs after.
+func (f *purgeFixture) withLegacyRows(fn func(tx *sql.Tx, self, now string) error) {
 	f.T.Helper()
 	dbPath := filepath.Join(f.Dir, "heyarr.db")
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
@@ -85,7 +141,8 @@ func (f *purgeFixture) withCatalog(fn func(cat *catalog.Catalog, self string) er
 	if err != nil {
 		f.T.Fatal(err)
 	}
-	if err := fn(cat, self); err != nil {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := db.InTx(f.T.Context(), func(tx *sql.Tx) error { return fn(tx, self, now) }); err != nil {
 		f.T.Fatal(err)
 	}
 }
@@ -109,6 +166,22 @@ func (f *purgeFixture) hasBlob(hash string) bool {
 		f.T.Fatal(err)
 	}
 	return found
+}
+
+// legacyRows counts the rows a purge retires and the releases it records, by
+// cause.
+func (f *purgeFixture) legacyRows(query string, args ...any) int {
+	f.T.Helper()
+	db, err := sqlite.Open(f.T.Context(), sqlite.Options{Path: filepath.Join(f.Dir, "heyarr.db")})
+	if err != nil {
+		f.T.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var n int
+	if err := db.Reader().QueryRowContext(f.T.Context(), query, args...).Scan(&n); err != nil {
+		f.T.Fatal(err)
+	}
+	return n
 }
 
 func (f *purgeFixture) pinCount() int {
@@ -239,6 +312,42 @@ func TestVaultPurgeJSON(t *testing.T) {
 		t.Fatalf("vault purge --yes --json: %v\n%s", err, out)
 	}
 	testutil.Golden(t, "testdata/vault_purge_applied.json", []byte(out))
+}
+
+// A media node that took placements from a sibling before the split still
+// purges them (#823, #958): heyarr's purge retires every taken placement and
+// releases each blob nothing else wants, cause withdrawn, in the transaction
+// that removed it, while a pin and library media are handled as before. The
+// placement store that writes these rows on the personal profile is not in
+// heyarr's link graph; this path is the catalog's and stays heyarr's.
+func TestVaultPurgeRetiresLegacyTakenPlacements(t *testing.T) {
+	f := newPurgeFixture(t)
+	media := f.Seed("library media", true)
+	taken := f.takeFromSibling("ciphertext a sibling placed here")
+	pinned := f.pinVault("legacy vault ciphertext")
+	ctx := context.Background()
+
+	out, _, err := run(t, ctx, "--config", f.ConfigPath, "vault", "purge", "--yes")
+	if err != nil {
+		t.Fatalf("vault purge --yes: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "placements retired  1") || !strings.Contains(out, "released            2") {
+		t.Fatalf("the purge did not retire the taken placement and release both blobs:\n%s", out)
+	}
+	if n := f.legacyRows(`SELECT count(*) FROM peer_placements`); n != 0 {
+		t.Fatalf("%d taken placements left after the purge", n)
+	}
+	for blob, cause := range map[string]string{taken: "withdrawn", pinned: "unpinned"} {
+		if n := f.legacyRows(`SELECT count(*) FROM blob_releases WHERE blob_hash = ? AND cause = ?`, blob, cause); n != 1 {
+			t.Errorf("%s: %d releases with cause %s, want 1", blob, n, cause)
+		}
+	}
+	if n := f.legacyRows(`SELECT count(*) FROM blob_releases WHERE blob_hash = ?`, media); n != 0 {
+		t.Error("library media was released")
+	}
+	if n := f.legacyRows(`SELECT count(*) FROM events WHERE type = 'sync.placements_exchanged' AND subject_id = ?`, legacySibling); n != 1 {
+		t.Errorf("%d sync.placements_exchanged events for the sibling, want 1", n)
+	}
 }
 
 func TestVaultPurgeRefusesThePersonalProfile(t *testing.T) {

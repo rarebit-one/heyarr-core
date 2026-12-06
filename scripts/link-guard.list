@@ -94,7 +94,8 @@ personal internal/personalstate/vaultcrdt
 
 # Two-site placement between Mnemosyne siblings (ADR-0114).
 personal internal/peer/placementsync
-# ...and its store: offered and taken placements, status and drift (#958).
+# ...and its store: placement pins (pin, unpin, upload, confirm, expiry),
+# offered and taken placements, status and drift (#958).
 personal internal/persistence/placementstore
 
 # --- personal packages heyarr still links ----------------------------------
