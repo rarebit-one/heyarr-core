@@ -92,10 +92,10 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 	// Startup uses a sibling context (not the shutdown context) for the same
 	// reason the full Worker's startup does: a SIGTERM mid-startup should produce
 	// a clean stop, not a startup error the next start has to redo.
-	startupCtx, cancelStartup := context.WithTimeout(context.WithoutCancel(ctx), schemaWait+time.Minute)
+	startupCtx, cancelStartup := context.WithTimeout(context.WithoutCancel(ctx), SchemaWait+time.Minute)
 	defer cancelStartup()
 
-	db, err := sqlite.Open(startupCtx, databaseOptions(pw.cfg.Database.Path, pw.log))
+	db, err := sqlite.Open(startupCtx, DatabaseOptions(pw.cfg.Database.Path, pw.log))
 	if err != nil {
 		return fmt.Errorf("worker: opening database: %w", err)
 	}
@@ -109,7 +109,7 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 	// ADR-0003). A personal worker started before any controller has ever run
 	// waits here, which is an ordinary startup state when the roles start
 	// concurrently (ADR-0002).
-	if err := waitForSchema(ctx, db, pw.log, schemaWait); err != nil {
+	if err := WaitForSchema(ctx, db, pw.log, SchemaWait); err != nil {
 		if ctx.Err() != nil {
 			pw.log.Info("mnemosyne worker stopped while waiting for the schema")
 			return nil
@@ -163,7 +163,7 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 		// essential: without it GC would reclaim bytes that a pin promises are
 		// here (#723). lazyDurability resolves the peer key on first use, so the
 		// worker and controller can start concurrently (ADR-0002, ADR-0010).
-		Durability: newLazyDurability(pw.cfg.DataDir, peerID, db.Writer(), pw.log),
+		Durability: NewLazyDurability(pw.cfg.DataDir, peerID, db.Writer(), pw.log),
 		// Release intent (#779, ADR-0114): on this profile a vault blob is
 		// wanted only by pins and taken placements, so once the last one goes
 		// its last copy may be reclaimed after the grace window. Without it a
@@ -193,10 +193,10 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 		}
 		return roster, nil
 	}
-	// lazyPuller defers private-key resolution until the first transfer, for the
-	// same reason newLazyDurability does: the controller writes the key and the
+	// LazyPuller defers private-key resolution until the first transfer, for the
+	// same reason NewLazyDurability does: the controller writes the key and the
 	// roles start concurrently (ADR-0002, ADR-0010).
-	puller := lazyPuller(pw.cfg.DataDir, peerID, store, cat, members, pw.log)
+	puller := LazyPuller(pw.cfg.DataDir, peerID, store, cat, members, pw.log)
 
 	registry := NewRegistry()
 
@@ -290,7 +290,7 @@ func startPersonalBeat(ctx context.Context, log *slog.Logger, name string, inter
 }
 
 // personalOwner identifies this worker instance in job leases. It follows the
-// same uniqueness contract as owner() in worker.go.
+// same uniqueness contract as Owner() in schema.go.
 func personalOwner() string {
 	host, err := os.Hostname()
 	if err != nil || host == "" {

@@ -27,8 +27,8 @@ func TestWaitForSchemaAcceptsAFullyMigratedDatabase(t *testing.T) {
 	if err := sqlite.Migrate(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitForSchema(t.Context(), db, slog.New(slog.DiscardHandler), time.Second); err != nil {
-		t.Fatalf("waitForSchema on a migrated database: %v", err)
+	if err := WaitForSchema(t.Context(), db, slog.New(slog.DiscardHandler), time.Second); err != nil {
+		t.Fatalf("WaitForSchema on a migrated database: %v", err)
 	}
 }
 
@@ -50,7 +50,7 @@ func TestWaitForSchemaRefusesADatabaseMissingTheNewestMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = waitForSchema(ctx, db, slog.New(slog.DiscardHandler), 300*time.Millisecond)
+	err = WaitForSchema(ctx, db, slog.New(slog.DiscardHandler), 300*time.Millisecond)
 	if err == nil {
 		t.Fatal("a database one migration behind this binary was accepted")
 	}
@@ -70,7 +70,7 @@ func TestWaitForSchemaRefusesADatabaseMissingAGapFiller(t *testing.T) {
 	if _, err := db.Writer().ExecContext(ctx, `DELETE FROM goose_db_version WHERE version_id = 22`); err != nil {
 		t.Fatal(err)
 	}
-	err := waitForSchema(ctx, db, slog.New(slog.DiscardHandler), 300*time.Millisecond)
+	err := WaitForSchema(ctx, db, slog.New(slog.DiscardHandler), 300*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "00022") {
 		t.Fatalf("err = %v, want a refusal naming 00022", err)
 	}
@@ -84,13 +84,13 @@ func TestWaitForSchemaWaitsForTheControllerToMigrate(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- waitForSchema(ctx, db, slog.New(slog.DiscardHandler), 30*time.Second) }()
+	go func() { done <- WaitForSchema(ctx, db, slog.New(slog.DiscardHandler), 30*time.Second) }()
 
 	if err := sqlite.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
-		t.Fatalf("waitForSchema after the controller migrated: %v", err)
+		t.Fatalf("WaitForSchema after the controller migrated: %v", err)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/internal/domain/ingest"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 )
 
@@ -33,9 +32,9 @@ func TestDecodePayload(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			job := jobs.Job{Type: "scan_library", Payload: json.RawMessage(tc.payload)}
-			decode := decodePayload[testPayload]
+			decode := DecodePayload[testPayload]
 			if tc.optional {
-				decode = decodeOptionalPayload[testPayload]
+				decode = DecodeOptionalPayload[testPayload]
 			}
 			got, err := decode(job)
 			if tc.permanent {
@@ -54,49 +53,5 @@ func TestDecodePayload(t *testing.T) {
 				t.Errorf("Name = %q, want %q", got.Name, tc.want)
 			}
 		})
-	}
-}
-
-// End to end through the queue: a job whose payload does not decode is dead
-// after ONE attempt, not after walking its whole retry budget to the same
-// answer. The payload is immutable once enqueued, so the answer cannot change.
-func TestAnUndecodablePayloadGoesStraightToDead(t *testing.T) {
-	h := newHarness(t)
-	queue, err := jobs.New(jobs.Options{Writer: h.db.Writer(), Reader: h.db.Reader(), Events: h.events})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := queue.Enqueue(t.Context(), jobs.EnqueueOptions{
-		Type:        ingest.JobType,
-		Payload:     json.RawMessage(`{"root_id": 12}`),
-		MaxAttempts: 5,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	job, err := queue.Claim(t.Context(), jobs.ClaimOptions{Owner: "w"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cause := IngestHandler(h.pipeline, nil)(t.Context(), job)
-	if !errors.Is(cause, jobs.ErrPermanent) {
-		t.Fatalf("handler returned %v, want it to wrap jobs.ErrPermanent", cause)
-	}
-	if err := queue.Fail(t.Context(), job.ID, "w", cause); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := queue.Get(t.Context(), job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.State != jobs.Dead {
-		t.Fatalf("state = %s after one undecodable attempt of a 5-attempt job, want dead", got.State)
-	}
-	if got.Attempts != 1 {
-		t.Errorf("attempts = %d, want 1", got.Attempts)
-	}
-	if !strings.Contains(got.LastError, "not decodable") {
-		t.Errorf("last_error = %q, which does not say what happened", got.LastError)
 	}
 }

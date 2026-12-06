@@ -171,7 +171,7 @@ func ChunkBlobHandler(deps ChunkDeps) HandlerFunc {
 	}
 
 	return func(ctx context.Context, job jobs.Job) error {
-		payload, err := decodePayload[manifests.ChunkBlobPayload](job)
+		payload, err := DecodePayload[manifests.ChunkBlobPayload](job)
 		if err != nil {
 			return err
 		}
