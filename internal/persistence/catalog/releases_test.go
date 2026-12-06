@@ -8,9 +8,9 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 )
 
@@ -100,7 +100,7 @@ func TestAWithdrawnPlacementRecordsReleaseOnlyWhenNothingElseWantsIt(t *testing.
 	ctx := context.Background()
 	self := h.seedRemotePeer(t)
 	taken, alsoPinned := hashOf('b'), hashOf('c')
-	entries := []placementsync.Entry{{BlobHash: taken, Size: 1024, Held: true}, {BlobHash: alsoPinned, Size: 1024, Held: true}}
+	entries := []placementwire.Entry{{BlobHash: taken, Size: 1024, Held: true}, {BlobHash: alsoPinned, Size: 1024, Held: true}}
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all, entries); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestDroppingAnUnlistedSiblingRecordsNoRelease(t *testing.T) {
 	h.seedRemotePeer(t)
 	taken := hashOf('d')
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all,
-		[]placementsync.Entry{{BlobHash: taken, Size: 1024, Held: true}}); err != nil {
+		[]placementwire.Entry{{BlobHash: taken, Size: 1024, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.cat.DropPlacementsFromOthers(ctx, nil); err != nil {

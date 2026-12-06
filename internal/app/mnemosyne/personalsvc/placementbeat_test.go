@@ -6,14 +6,14 @@ import (
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
-	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 )
 
 type fakePlacementCatalog struct {
 	reports []inventory.Report
 	askers  []string
 	sibling []bool
-	offered []placementsync.Entry
+	offered []placementwire.Entry
 	present []string
 }
 
@@ -23,11 +23,11 @@ func (f *fakePlacementCatalog) ReconcileInventory(_ context.Context, peerID stri
 	return inventory.Outcome{PeerID: peerID}, nil
 }
 
-func (f *fakePlacementCatalog) PresentReplicasIn(context.Context, string, placementsync.Range) ([]string, error) {
+func (f *fakePlacementCatalog) PresentReplicasIn(context.Context, string, placementwire.Range) ([]string, error) {
 	return f.present, nil
 }
 
-func (f *fakePlacementCatalog) OfferPlacements(_ context.Context, asker string, sibling bool, _ placementsync.Range) ([]placementsync.Entry, error) {
+func (f *fakePlacementCatalog) OfferPlacements(_ context.Context, asker string, sibling bool, _ placementwire.Range) ([]placementwire.Entry, error) {
 	f.sibling = append(f.sibling, sibling)
 	return f.offered, nil
 }
@@ -41,12 +41,12 @@ func TestPlacementOffersFoldTheClaimAndAnswerUnchanged(t *testing.T) {
 	ctx := context.Background()
 	blob := "blake3:" + "b" + "000000000000000000000000000000000000000000000000000000000000000"
 	gone := "blake3:" + "b" + "111111111111111111111111111111111111111111111111111111111111111"
-	cat := &fakePlacementCatalog{offered: []placementsync.Entry{{BlobHash: blob, Size: 9, Held: true}}, present: []string{blob, gone}}
+	cat := &fakePlacementCatalog{offered: []placementwire.Entry{{BlobHash: blob, Size: 9, Held: true}}, present: []string{blob, gone}}
 	p := newPlacementOffers(cat, []string{"sibling-id"})
-	r := placementsync.Range{Lo: "b", Hi: "c"}
+	r := placementwire.Range{Lo: "b", Hi: "c"}
 
-	offer, err := p.OfferPlacements(ctx, "sibling-id", placementsync.Ask{
-		Range: r, Digest: placementsync.Digest(nil), ObservedAt: time.Unix(1_700_000_000, 0), Claim: true,
+	offer, err := p.OfferPlacements(ctx, "sibling-id", placementwire.Ask{
+		Range: r, Digest: placementwire.Digest(nil), ObservedAt: time.Unix(1_700_000_000, 0), Claim: true,
 		Held: []inventory.Entry{{BlobHash: blob, State: inventory.StatePresent, BytesPresent: 9}},
 	})
 	if err != nil {
@@ -67,7 +67,7 @@ func TestPlacementOffersFoldTheClaimAndAnswerUnchanged(t *testing.T) {
 		t.Fatal("a configured sibling was not offered the node-policy set")
 	}
 
-	offer, err = p.OfferPlacements(ctx, "stranger-id", placementsync.Ask{Range: r, Digest: offer.Digest})
+	offer, err = p.OfferPlacements(ctx, "stranger-id", placementwire.Ask{Range: r, Digest: offer.Digest})
 	if err != nil {
 		t.Fatal(err)
 	}

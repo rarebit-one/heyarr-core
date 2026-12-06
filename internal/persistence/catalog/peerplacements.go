@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
@@ -40,8 +41,8 @@ var _ placementsync.LocalStore = (*Catalog)(nil)
 // one left. Only a blob with no `blobs` row is left out, since there is no size
 // to offer; its pin heals once the row is back (#658).
 func (c *Catalog) OfferPlacements(
-	ctx context.Context, asker string, sibling bool, r placementsync.Range,
-) ([]placementsync.Entry, error) {
+	ctx context.Context, asker string, sibling bool, r placementwire.Range,
+) ([]placementwire.Entry, error) {
 	self, err := c.SelfPeer(ctx)
 	if err != nil {
 		return nil, err
@@ -61,9 +62,9 @@ func (c *Catalog) OfferPlacements(
 		return nil, fmt.Errorf("catalog: reading the placements offered to %s: %w", asker, err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := []placementsync.Entry{}
+	out := []placementwire.Entry{}
 	for rows.Next() {
-		var e placementsync.Entry
+		var e placementwire.Entry
 		if err := rows.Scan(&e.BlobHash, &e.Size, &e.Held); err != nil {
 			return nil, err
 		}
@@ -75,8 +76,8 @@ func (c *Catalog) OfferPlacements(
 // TakenPlacements is what this node took from source inside a range, in hash
 // order, as the source last offered it.
 func (c *Catalog) TakenPlacements(
-	ctx context.Context, source string, r placementsync.Range,
-) ([]placementsync.Entry, error) {
+	ctx context.Context, source string, r placementwire.Range,
+) ([]placementwire.Entry, error) {
 	lo, hi := r.Bounds()
 	return c.entries(ctx, `
 		SELECT blob_hash, size, source_held FROM peer_placements
@@ -89,7 +90,7 @@ func (c *Catalog) TakenPlacements(
 // this node's replicas the claim omits as missing. The whole disk, not only what
 // is pinned: a blob unpinned here is still held until GC takes it, and a claim
 // that dropped it at unpin would tell the sibling this node had lost it.
-func (c *Catalog) HeldClaim(ctx context.Context, r placementsync.Range) ([]placementsync.Entry, error) {
+func (c *Catalog) HeldClaim(ctx context.Context, r placementwire.Range) ([]placementwire.Entry, error) {
 	self, err := c.SelfPeer(ctx)
 	if err != nil {
 		return nil, err
@@ -104,7 +105,7 @@ func (c *Catalog) HeldClaim(ctx context.Context, r placementsync.Range) ([]place
 
 // PresentReplicasIn is every blob inside a range peer is recorded as holding
 // `present`: what a sibling's complete claim is reconciled against.
-func (c *Catalog) PresentReplicasIn(ctx context.Context, peer string, r placementsync.Range) ([]string, error) {
+func (c *Catalog) PresentReplicasIn(ctx context.Context, peer string, r placementwire.Range) ([]string, error) {
 	lo, hi := r.Bounds()
 	var out []string
 	err := c.collect(ctx, &out, `
@@ -161,15 +162,15 @@ func (c *Catalog) DropPlacementsFromOthers(ctx context.Context, keep []string) (
 	return dropped, nil
 }
 
-func (c *Catalog) entries(ctx context.Context, query string, args ...any) ([]placementsync.Entry, error) {
+func (c *Catalog) entries(ctx context.Context, query string, args ...any) ([]placementwire.Entry, error) {
 	rows, err := c.db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: reading placements: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := []placementsync.Entry{}
+	out := []placementwire.Entry{}
 	for rows.Next() {
-		var e placementsync.Entry
+		var e placementwire.Entry
 		if err := rows.Scan(&e.BlobHash, &e.Size, &e.Held); err != nil {
 			return nil, err
 		}
@@ -192,7 +193,7 @@ func (c *Catalog) entries(ctx context.Context, query string, args ...any) ([]pla
 // Emits sync.placements_exchanged when anything changed, plus blob.created for
 // an adopted row and replica.present for a replica that moved (invariant 7).
 func (c *Catalog) ReplacePlacements(
-	ctx context.Context, source string, r placementsync.Range, entries []placementsync.Entry,
+	ctx context.Context, source string, r placementwire.Range, entries []placementwire.Entry,
 ) (added, removed int, err error) {
 	if source == "" {
 		return 0, 0, fmt.Errorf("catalog: a taken placement needs its source peer")
@@ -316,7 +317,7 @@ func (c *Catalog) ReplacePlacements(
 
 // takenInTx is what was taken from source inside [lo, hi), with the source's
 // recorded hold on each, read inside the replacing transaction.
-func takenInTx(ctx context.Context, tx *sql.Tx, source, lo, hi string) (map[string]placementsync.Entry, error) {
+func takenInTx(ctx context.Context, tx *sql.Tx, source, lo, hi string) (map[string]placementwire.Entry, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT blob_hash, size, source_held FROM peer_placements
 		 WHERE source_peer_id = ? AND blob_hash >= ? AND (? = '' OR blob_hash < ?)`,
@@ -325,9 +326,9 @@ func takenInTx(ctx context.Context, tx *sql.Tx, source, lo, hi string) (map[stri
 		return nil, fmt.Errorf("catalog: reading the placements taken from %s: %w", source, err)
 	}
 	defer func() { _ = rows.Close() }()
-	current := map[string]placementsync.Entry{}
+	current := map[string]placementwire.Entry{}
 	for rows.Next() {
-		var e placementsync.Entry
+		var e placementwire.Entry
 		if err := rows.Scan(&e.BlobHash, &e.Size, &e.Held); err != nil {
 			return nil, err
 		}
@@ -341,7 +342,7 @@ func takenInTx(ctx context.Context, tx *sql.Tx, source, lo, hi string) (map[stri
 // GC's last-copy rule reads, ADR-0018) or, when it says it no longer holds it,
 // moved from present to missing. A claim about the claimant only (ADR-0033).
 func (c *Catalog) recordSourceHold(
-	ctx context.Context, tx *sql.Tx, source string, e placementsync.Entry, now string,
+	ctx context.Context, tx *sql.Tx, source string, e placementwire.Entry, now string,
 ) ([]events.Event, error) {
 	if e.Held {
 		res, err := tx.ExecContext(ctx, `
@@ -393,7 +394,7 @@ func (c *Catalog) recordSourceHold(
 // missing meanwhile (a failed read, a full inventory) that the source still
 // says it holds is moved back to present, with its event: the source is usable
 // again, and the destination may plan another pull from it.
-func (c *Catalog) ConfirmOffered(ctx context.Context, source string, r placementsync.Range) error {
+func (c *Catalog) ConfirmOffered(ctx context.Context, source string, r placementwire.Range) error {
 	lo, hi := r.Bounds()
 	now := c.clock.Now().UTC().Format(timestampFormat)
 	var pending []events.Event
@@ -432,7 +433,7 @@ func (c *Catalog) ConfirmOffered(ctx context.Context, source string, r placement
 
 // reassertable is what source offers as held inside [lo, hi) whose replica this
 // node does not record as present.
-func reassertable(ctx context.Context, tx *sql.Tx, source, lo, hi string) ([]placementsync.Entry, error) {
+func reassertable(ctx context.Context, tx *sql.Tx, source, lo, hi string) ([]placementwire.Entry, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT pp.blob_hash, pp.size FROM peer_placements pp
 		 WHERE pp.source_peer_id = ? AND pp.source_held = 1
@@ -444,9 +445,9 @@ func reassertable(ctx context.Context, tx *sql.Tx, source, lo, hi string) ([]pla
 		return nil, fmt.Errorf("catalog: reading %s's offered replicas: %w", source, err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out []placementsync.Entry
+	var out []placementwire.Entry
 	for rows.Next() {
-		e := placementsync.Entry{Held: true}
+		e := placementwire.Entry{Held: true}
 		if err := rows.Scan(&e.BlobHash, &e.Size); err != nil {
 			return nil, err
 		}

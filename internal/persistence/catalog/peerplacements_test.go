@@ -6,13 +6,13 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 )
 
 // all is the whole hash space as one range.
-var all = placementsync.Range{}
+var all = placementwire.Range{}
 
 // holdHere records a present replica of blob on peer.
 func (h *harness) holdOn(t *testing.T, blob, peer string) {
@@ -21,7 +21,7 @@ func (h *harness) holdOn(t *testing.T, blob, peer string) {
 		VALUES (?, ?, 'present', 1024, ?)`, blob, peer, stamp)
 }
 
-func hashesOf(es []placementsync.Entry) []string {
+func hashesOf(es []placementwire.Entry) []string {
 	out := make([]string, len(es))
 	for i, e := range es {
 		out[i] = e.BlobHash
@@ -55,7 +55,7 @@ func TestOfferPlacements(t *testing.T) {
 	// back, or the two sites would keep each other's pins alive forever.
 	taken := hashOf('d')
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all,
-		[]placementsync.Entry{{BlobHash: taken, Size: 1024, Held: true}}); err != nil {
+		[]placementwire.Entry{{BlobHash: taken, Size: 1024, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
 	h.holdOn(t, taken, self)
@@ -81,7 +81,7 @@ func TestOfferPlacements(t *testing.T) {
 		}
 	}
 
-	got, err = h.cat.OfferPlacements(ctx, remotePeer, true, placementsync.Range{Lo: "b", Hi: "c"})
+	got, err = h.cat.OfferPlacements(ctx, remotePeer, true, placementwire.Range{Lo: "b", Hi: "c"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,13 +102,13 @@ func TestReplacePlacementsTakesAndWithdraws(t *testing.T) {
 	self := h.seedRemotePeer(t)
 
 	a, f := hashOf('a'), hashOf('f')
-	rA := placementsync.Range{Lo: "a", Hi: "b"}
-	rF := placementsync.Range{Lo: "f"}
-	added, removed, err := h.cat.ReplacePlacements(ctx, remotePeer, rA, []placementsync.Entry{{BlobHash: a, Size: 77, Held: true}})
+	rA := placementwire.Range{Lo: "a", Hi: "b"}
+	rF := placementwire.Range{Lo: "f"}
+	added, removed, err := h.cat.ReplacePlacements(ctx, remotePeer, rA, []placementwire.Entry{{BlobHash: a, Size: 77, Held: true}})
 	if err != nil || added != 1 || removed != 0 {
 		t.Fatalf("take: added=%d removed=%d err=%v, want 1, 0", added, removed, err)
 	}
-	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, rF, []placementsync.Entry{{BlobHash: f, Size: 5, Held: true}}); err != nil {
+	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, rF, []placementwire.Entry{{BlobHash: f, Size: 5, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -131,7 +131,7 @@ func TestReplacePlacementsTakesAndWithdraws(t *testing.T) {
 	}
 
 	// The same answer again changes nothing and emits nothing.
-	added, removed, err = h.cat.ReplacePlacements(ctx, remotePeer, rA, []placementsync.Entry{{BlobHash: a, Size: 77, Held: true}})
+	added, removed, err = h.cat.ReplacePlacements(ctx, remotePeer, rA, []placementwire.Entry{{BlobHash: a, Size: 77, Held: true}})
 	if err != nil || added != 0 || removed != 0 {
 		t.Fatalf("repeat: added=%d removed=%d err=%v, want 0, 0", added, removed, err)
 	}
@@ -154,7 +154,7 @@ func TestReplacePlacementsTakesAndWithdraws(t *testing.T) {
 
 	// An entry outside the range it claims to answer is refused.
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, rA,
-		[]placementsync.Entry{{BlobHash: f, Size: 5, Held: true}}); err == nil {
+		[]placementwire.Entry{{BlobHash: f, Size: 5, Held: true}}); err == nil {
 		t.Fatal("an entry outside the range was accepted")
 	}
 }
@@ -171,7 +171,7 @@ func TestATakenPlacementRetainsItsBytes(t *testing.T) {
 	h.seedRemotePeer(t)
 	blob := hashOf('e')
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all,
-		[]placementsync.Entry{{BlobHash: blob, Size: 1024, Held: true}}); err != nil {
+		[]placementwire.Entry{{BlobHash: blob, Size: 1024, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if n := refCount(t, h, blob); n != 1 {
@@ -257,9 +257,9 @@ func TestAnOfferReconfirmsAReplicaMarkedMissing(t *testing.T) {
 	ctx := context.Background()
 	h.seedRemotePeer(t)
 	blob := hashOf('4')
-	r := placementsync.Range{Lo: "4", Hi: "5"}
+	r := placementwire.Range{Lo: "4", Hi: "5"}
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, r,
-		[]placementsync.Entry{{BlobHash: blob, Size: 8, Held: true}}); err != nil {
+		[]placementwire.Entry{{BlobHash: blob, Size: 8, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
 	h.exec(t, `UPDATE replicas SET state = 'missing' WHERE peer_id = ?`, remotePeer)
@@ -286,7 +286,7 @@ func TestAVerifiedTransferCorrectsAnOfferedSize(t *testing.T) {
 	self := h.seedRemotePeer(t)
 	blob := hashOf('3')
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all,
-		[]placementsync.Entry{{BlobHash: blob, Size: 999, Held: true}}); err != nil {
+		[]placementwire.Entry{{BlobHash: blob, Size: 999, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.cat.RecordBlobTransferred(ctx, catalog.BlobTransfer{
@@ -313,13 +313,13 @@ func TestASourceThatLosesItsCopyKeepsThePlacement(t *testing.T) {
 	ctx := context.Background()
 	self := h.seedRemotePeer(t)
 	blob := hashOf('5')
-	r := placementsync.Range{Lo: "5", Hi: "6"}
+	r := placementwire.Range{Lo: "5", Hi: "6"}
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, r,
-		[]placementsync.Entry{{BlobHash: blob, Size: 8, Held: true}}); err != nil {
+		[]placementwire.Entry{{BlobHash: blob, Size: 8, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
 	added, removed, err := h.cat.ReplacePlacements(ctx, remotePeer, r,
-		[]placementsync.Entry{{BlobHash: blob, Size: 8, Held: false}})
+		[]placementwire.Entry{{BlobHash: blob, Size: 8, Held: false}})
 	if err != nil || added != 0 || removed != 0 {
 		t.Fatalf("a hold change: added=%d removed=%d err=%v, want 0, 0", added, removed, err)
 	}
@@ -361,7 +361,7 @@ func TestUnlistingASiblingDropsWhatItOffered(t *testing.T) {
 	h.seedRemotePeer(t)
 	blob := hashOf('6')
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all,
-		[]placementsync.Entry{{BlobHash: blob, Size: 8, Held: true}}); err != nil {
+		[]placementwire.Entry{{BlobHash: blob, Size: 8, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
 	n, err := h.cat.DropPlacementsFromOthers(ctx, []string{remotePeer})
@@ -386,10 +386,10 @@ func TestARestatedSizeIsKeptAsOffered(t *testing.T) {
 	ctx := context.Background()
 	h.seedRemotePeer(t)
 	blob := hashOf('2')
-	r := placementsync.Range{Lo: "2", Hi: "3"}
+	r := placementwire.Range{Lo: "2", Hi: "3"}
 	for _, size := range []int64{999, 1024} {
 		if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, r,
-			[]placementsync.Entry{{BlobHash: blob, Size: size, Held: true}}); err != nil {
+			[]placementwire.Entry{{BlobHash: blob, Size: size, Held: true}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -397,8 +397,8 @@ func TestARestatedSizeIsKeptAsOffered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	offered := []placementsync.Entry{{BlobHash: blob, Size: 1024, Held: true}}
-	if placementsync.Digest(taken) != placementsync.Digest(offered) {
+	offered := []placementwire.Entry{{BlobHash: blob, Size: 1024, Held: true}}
+	if placementwire.Digest(taken) != placementwire.Digest(offered) {
 		t.Fatalf("taken = %+v, want it restated as %+v", taken, offered)
 	}
 }
@@ -420,7 +420,7 @@ func TestPlacementDriftCountsWhatIsNotYetAtBothSites(t *testing.T) {
 	if err := h.cat.PinPlacement(ctx, up, self); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all, []placementsync.Entry{
+	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, all, []placementwire.Entry{
 		{BlobHash: hashOf('8'), Size: 8, Held: true}, {BlobHash: hashOf('9'), Size: 8, Held: false},
 	}); err != nil {
 		t.Fatal(err)

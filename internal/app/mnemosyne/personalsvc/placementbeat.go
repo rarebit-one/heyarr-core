@@ -17,6 +17,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
 	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 	"github.com/rarebit-one/heyarr-core/internal/api/vaultplacement"
 	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
 	"github.com/rarebit-one/heyarr-core/internal/events"
@@ -30,8 +31,8 @@ import (
 // *catalog.Catalog satisfies it.
 type placementCatalog interface {
 	ReconcileInventory(ctx context.Context, peerID string, report inventory.Report) (inventory.Outcome, error)
-	OfferPlacements(ctx context.Context, asker string, sibling bool, r placementsync.Range) ([]placementsync.Entry, error)
-	PresentReplicasIn(ctx context.Context, peer string, r placementsync.Range) ([]string, error)
+	OfferPlacements(ctx context.Context, asker string, sibling bool, r placementwire.Range) ([]placementwire.Entry, error)
+	PresentReplicasIn(ctx context.Context, peer string, r placementwire.Range) ([]string, error)
 }
 
 // placementOffers answers a sibling's question (peerapi.PlacementSource).
@@ -53,8 +54,8 @@ func newPlacementOffers(cat placementCatalog, siblings []string) placementOffers
 }
 
 func (p placementOffers) OfferPlacements(
-	ctx context.Context, asker string, ask placementsync.Ask,
-) (placementsync.Offer, error) {
+	ctx context.Context, asker string, ask placementwire.Ask,
+) (placementwire.Offer, error) {
 	if ask.Claim {
 		// A complete claim for the range: what it lists is present, and any of
 		// the asker's present replicas here it does not list is now missing,
@@ -66,7 +67,7 @@ func (p placementOffers) OfferPlacements(
 		}
 		present, err := p.cat.PresentReplicasIn(ctx, asker, ask.Range)
 		if err != nil {
-			return placementsync.Offer{}, err
+			return placementwire.Offer{}, err
 		}
 		for _, h := range present {
 			if _, ok := claimed[h]; !ok {
@@ -77,18 +78,18 @@ func (p placementOffers) OfferPlacements(
 			if _, err := p.cat.ReconcileInventory(ctx, asker, inventory.Report{
 				PeerID: asker, Mode: inventory.ModeIncremental, ObservedAt: ask.ObservedAt, Entries: entries,
 			}); err != nil {
-				return placementsync.Offer{}, err
+				return placementwire.Offer{}, err
 			}
 		}
 	}
 	entries, err := p.cat.OfferPlacements(ctx, asker, p.siblings[asker], ask.Range)
 	if err != nil {
-		return placementsync.Offer{}, err
+		return placementwire.Offer{}, err
 	}
-	offer := placementsync.Offer{Range: ask.Range, Digest: placementsync.Digest(entries)}
+	offer := placementwire.Offer{Range: ask.Range, Digest: placementwire.Digest(entries)}
 	if offer.Digest == ask.Digest {
 		offer.Unchanged = true
-		offer.Entries = []placementsync.Entry{}
+		offer.Entries = []placementwire.Entry{}
 		return offer, nil
 	}
 	offer.Entries = entries

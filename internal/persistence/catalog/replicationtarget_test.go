@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 )
 
 // The catalogue's half of #658: a replica can only be recorded for a blob and a
@@ -50,9 +50,9 @@ func TestAPlacementTakenFromARemovedPeerPlansNothing(t *testing.T) {
 	ctx := context.Background()
 	self := h.seedRemotePeer(t)
 	blob := hashOf('f')
-	r := placementsync.Range{Lo: "f"}
+	r := placementwire.Range{Lo: "f"}
 	if _, _, err := h.cat.ReplacePlacements(ctx, remotePeer, r,
-		[]placementsync.Entry{{BlobHash: blob, Size: 1024, Held: true}}); err != nil {
+		[]placementwire.Entry{{BlobHash: blob, Size: 1024, Held: true}}); err != nil {
 		t.Fatal(err)
 	}
 
