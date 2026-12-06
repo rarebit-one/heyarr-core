@@ -8,6 +8,7 @@ import (
 
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/config"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/apiharness"
 )
 
 // The client half of #170.
@@ -57,14 +58,14 @@ func shortDataDir(t *testing.T) string {
 
 // TestTheCLIFallsBackToTCPWhenTheServerDeclinedTheSocket is the reported bug.
 func TestTheCLIFallsBackToTCPWhenTheServerDeclinedTheSocket(t *testing.T) {
-	h := newAPIHarness(t, withDataDir(longDataDir(t)), withRealListeners).seed()
+	h := newAPIHarness(t, apiharness.WithDataDir(longDataDir(t)), apiharness.WithRealListeners).seed()
 
 	// The precondition is half the test: without it this passes on any machine
 	// whose temp directory happens to be short.
-	if got := h.httpServer.SocketPath(); got != "" {
+	if got := h.HTTPServer.SocketPath(); got != "" {
 		t.Fatalf("the server bound %q, so the failure this test exists for is not being reproduced", got)
 	}
-	if h.httpServer.Addr() == "" {
+	if h.HTTPServer.Addr() == "" {
 		t.Fatal("the server bound no TCP listener either, so there is nothing to fall back to")
 	}
 
@@ -82,10 +83,10 @@ func TestTheCLIFallsBackToTCPWhenTheServerDeclinedTheSocket(t *testing.T) {
 // and refusing connections everywhere. The command can only succeed over the
 // socket.
 func TestTheCLIStillUsesTheSocketOnAShortPath(t *testing.T) {
-	h := newAPIHarness(t, withDataDir(shortDataDir(t)), withRealListeners,
-		withConfiguredAddr("127.0.0.1:9")).seed()
+	h := newAPIHarness(t, apiharness.WithDataDir(shortDataDir(t)), apiharness.WithRealListeners,
+		apiharness.WithConfiguredAddr("127.0.0.1:9")).seed()
 
-	if h.httpServer.SocketPath() == "" {
+	if h.HTTPServer.SocketPath() == "" {
 		t.Fatal("the server declined the socket on a short path, so this test cannot assert it is used")
 	}
 

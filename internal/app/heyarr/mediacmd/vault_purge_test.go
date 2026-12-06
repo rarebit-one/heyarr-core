@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -12,20 +12,29 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/testutil"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/storefixture"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
+
+// purgeFixture is the store fixture (internal/testutil/storefixture) with the
+// legacy vault pins `vault purge` retires.
+type purgeFixture struct{ *storefixture.Fixture }
+
+func newPurgeFixture(t *testing.T) *purgeFixture {
+	return &purgeFixture{storefixture.New(t)}
+}
 
 // pinVault stores bytes as a legacy vault blob: its blobs row and this node's
 // placement pin, with no asset, the way a media node held vault data before the
 // split (#823).
-func (f *integrityFixture) pinVault(contents string) string {
-	f.t.Helper()
-	desc, err := f.store.Put(f.t.Context(), strings.NewReader(contents))
+func (f *purgeFixture) pinVault(contents string) string {
+	f.T.Helper()
+	desc, err := f.Store.Put(f.T.Context(), strings.NewReader(contents))
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	f.withCatalog(func(cat *catalog.Catalog, self string) error {
-		return cat.RecordVaultBlob(f.t.Context(), desc.Hash.String(), desc.Size, self, nil)
+		return cat.RecordVaultBlob(f.T.Context(), desc.Hash.String(), desc.Size, self, nil)
 	})
 	return desc.Hash.String()
 }
@@ -33,19 +42,19 @@ func (f *integrityFixture) pinVault(contents string) string {
 // pinUntracked stores bytes the way a pre-#659 vault upload left them: the
 // bytes and this node's placement pin with no blobs row, aged past the grace
 // window, so that only the pin keeps the untracked sweep off them.
-func (f *integrityFixture) pinUntracked(contents string) string {
-	f.t.Helper()
-	desc, err := f.store.Put(f.t.Context(), strings.NewReader(contents))
+func (f *purgeFixture) pinUntracked(contents string) string {
+	f.T.Helper()
+	desc, err := f.Store.Put(f.T.Context(), strings.NewReader(contents))
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	hash := desc.Hash.String()
 	f.withCatalog(func(cat *catalog.Catalog, self string) error {
-		return cat.PinPlacement(f.t.Context(), hash, self)
+		return cat.PinPlacement(f.T.Context(), hash, self)
 	})
 	old := time.Now().Add(-30 * 24 * time.Hour)
-	if err := os.Chtimes(f.blobFile(hash), old, old); err != nil {
-		f.t.Fatal(err)
+	if err := os.Chtimes(f.BlobFile(hash), old, old); err != nil {
+		f.T.Fatal(err)
 	}
 	return hash
 }
@@ -53,41 +62,41 @@ func (f *integrityFixture) pinUntracked(contents string) string {
 // withCatalog opens the fixture's database and runs fn against it with this
 // node's peer id. seed writes a fresh template every time; this keeps whatever
 // is there, so seed the library media first and pin the vault blobs after.
-func (f *integrityFixture) withCatalog(fn func(cat *catalog.Catalog, self string) error) {
-	f.t.Helper()
-	dbPath := filepath.Join(f.dir, "heyarr.db")
+func (f *purgeFixture) withCatalog(fn func(cat *catalog.Catalog, self string) error) {
+	f.T.Helper()
+	dbPath := filepath.Join(f.Dir, "heyarr.db")
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-		testdb.WriteMigrated(f.t, dbPath)
+		testdb.WriteMigrated(f.T, dbPath)
 	}
-	db, err := sqlite.Open(f.t.Context(), sqlite.Options{Path: dbPath})
+	db, err := sqlite.Open(f.T.Context(), sqlite.Options{Path: dbPath})
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
 	eventLog, err := events.New(events.Options{Writer: db.Writer(), Reader: db.Reader()})
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	cat, err := catalog.New(catalog.Options{DB: db, Events: eventLog, PeerName: "test", PeerSite: "test-site"})
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
-	self, err := cat.SelfPeer(f.t.Context())
+	self, err := cat.SelfPeer(f.T.Context())
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	if err := fn(cat, self); err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 }
 
 // hasBlob is whether the store still holds a file for hash, walking the store
 // the way blobFile does rather than assuming its layout.
-func (f *integrityFixture) hasBlob(hash string) bool {
-	f.t.Helper()
+func (f *purgeFixture) hasBlob(hash string) bool {
+	f.T.Helper()
 	hex := hash[len("blake3:"):]
 	found := false
-	err := filepath.WalkDir(f.store.Root(), func(path string, d os.DirEntry, err error) error {
+	err := filepath.WalkDir(f.Store.Root(), func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -97,21 +106,21 @@ func (f *integrityFixture) hasBlob(hash string) bool {
 		return nil
 	})
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	return found
 }
 
-func (f *integrityFixture) pinCount() int {
-	f.t.Helper()
-	db, err := sqlite.Open(f.t.Context(), sqlite.Options{Path: filepath.Join(f.dir, "heyarr.db")})
+func (f *purgeFixture) pinCount() int {
+	f.T.Helper()
+	db, err := sqlite.Open(f.T.Context(), sqlite.Options{Path: filepath.Join(f.Dir, "heyarr.db")})
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
 	var n int
-	if err := db.Reader().QueryRowContext(f.t.Context(), "SELECT count(*) FROM placement_pins").Scan(&n); err != nil {
-		f.t.Fatal(err)
+	if err := db.Reader().QueryRowContext(f.T.Context(), "SELECT count(*) FROM placement_pins").Scan(&n); err != nil {
+		f.T.Fatal(err)
 	}
 	return n
 }
@@ -121,12 +130,12 @@ func (f *integrityFixture) pinCount() int {
 // --honour-releases then reclaims it after the window, while library media in
 // the same store stays.
 func TestVaultPurgeReleasesLegacyVaultForGC(t *testing.T) {
-	f := newIntegrityFixture(t)
-	media := f.seed("library media", true)
+	f := newPurgeFixture(t)
+	media := f.Seed("library media", true)
 	vault := f.pinVault("legacy vault ciphertext")
 	ctx := context.Background()
 
-	out, _, err := run(t, ctx, "--config", f.configPath, "vault", "purge")
+	out, _, err := run(t, ctx, "--config", f.ConfigPath, "vault", "purge")
 	if err != nil {
 		t.Fatalf("vault purge: %v\n%s", err, out)
 	}
@@ -137,7 +146,7 @@ func TestVaultPurgeReleasesLegacyVaultForGC(t *testing.T) {
 		t.Fatalf("the dry run changed the pins: %d left, want 1", n)
 	}
 
-	out, _, err = run(t, ctx, "--config", f.configPath, "vault", "purge", "--yes")
+	out, _, err = run(t, ctx, "--config", f.ConfigPath, "vault", "purge", "--yes")
 	if err != nil {
 		t.Fatalf("vault purge --yes: %v\n%s", err, out)
 	}
@@ -149,16 +158,16 @@ func TestVaultPurgeReleasesLegacyVaultForGC(t *testing.T) {
 	}
 
 	// A second run is a no-op.
-	out, _, err = run(t, ctx, "--config", f.configPath, "vault", "purge", "--yes")
+	out, _, err = run(t, ctx, "--config", f.ConfigPath, "vault", "purge", "--yes")
 	if err != nil || !strings.Contains(out, "nothing to purge") {
 		t.Fatalf("a second purge was not a no-op (%v):\n%s", err, out)
 	}
 
 	// gc: the first applying sweep starts the window, the next reclaims.
-	if _, _, err := run(t, ctx, "--config", f.configPath, "gc", "--honour-releases", "--apply"); err != nil {
+	if _, _, err := run(t, ctx, "--config", f.ConfigPath, "gc", "--honour-releases", "--apply"); err != nil {
 		t.Fatal(err)
 	}
-	out, _, err = run(t, ctx, "--config", f.configPath, "gc", "--honour-releases", "--apply", "--grace", "1ns")
+	out, _, err = run(t, ctx, "--config", f.ConfigPath, "gc", "--honour-releases", "--apply", "--grace", "1ns")
 	if err != nil {
 		t.Fatalf("gc: %v\n%s", err, out)
 	}
@@ -178,12 +187,12 @@ func TestVaultPurgeReleasesLegacyVaultForGC(t *testing.T) {
 // starts the grace window; without the adoption that sweep would judge the bytes
 // as untracked by their age and unlink them at once.
 func TestVaultPurgeAdoptsPreRowBytesSoGCWaitsOutTheWindow(t *testing.T) {
-	f := newIntegrityFixture(t)
-	media := f.seed("library media", true)
+	f := newPurgeFixture(t)
+	media := f.Seed("library media", true)
 	vault := f.pinUntracked("pre-659 vault ciphertext")
 	ctx := context.Background()
 
-	out, _, err := run(t, ctx, "--config", f.configPath, "vault", "purge", "--yes")
+	out, _, err := run(t, ctx, "--config", f.ConfigPath, "vault", "purge", "--yes")
 	if err != nil {
 		t.Fatalf("vault purge --yes: %v\n%s", err, out)
 	}
@@ -191,7 +200,7 @@ func TestVaultPurgeAdoptsPreRowBytesSoGCWaitsOutTheWindow(t *testing.T) {
 		t.Fatalf("the purge did not adopt and release the untracked bytes:\n%s", out)
 	}
 
-	out, _, err = run(t, ctx, "--config", f.configPath, "gc", "--honour-releases", "--apply")
+	out, _, err = run(t, ctx, "--config", f.ConfigPath, "gc", "--honour-releases", "--apply")
 	if err != nil {
 		t.Fatalf("gc: %v\n%s", err, out)
 	}
@@ -199,7 +208,7 @@ func TestVaultPurgeAdoptsPreRowBytesSoGCWaitsOutTheWindow(t *testing.T) {
 		t.Fatalf("the first gc after the purge unlinked the adopted bytes before the window:\n%s", out)
 	}
 
-	out, _, err = run(t, ctx, "--config", f.configPath, "gc", "--honour-releases", "--apply", "--grace", "1ns")
+	out, _, err = run(t, ctx, "--config", f.ConfigPath, "gc", "--honour-releases", "--apply", "--grace", "1ns")
 	if err != nil {
 		t.Fatalf("gc: %v\n%s", err, out)
 	}
@@ -213,19 +222,19 @@ func TestVaultPurgeAdoptsPreRowBytesSoGCWaitsOutTheWindow(t *testing.T) {
 
 // The --json shapes of a dry run and a real run are a contract (#823).
 func TestVaultPurgeJSON(t *testing.T) {
-	f := newIntegrityFixture(t)
-	f.seed("library media", true)
+	f := newPurgeFixture(t)
+	f.Seed("library media", true)
 	f.pinVault("legacy vault ciphertext")
 	f.pinUntracked("pre-659 vault ciphertext")
 	ctx := context.Background()
 
-	out, _, err := run(t, ctx, "--config", f.configPath, "vault", "purge", "--json")
+	out, _, err := run(t, ctx, "--config", f.ConfigPath, "vault", "purge", "--json")
 	if err != nil {
 		t.Fatalf("vault purge --json: %v\n%s", err, out)
 	}
 	testutil.Golden(t, "testdata/vault_purge.json", []byte(out))
 
-	out, _, err = run(t, ctx, "--config", f.configPath, "vault", "purge", "--yes", "--json")
+	out, _, err = run(t, ctx, "--config", f.ConfigPath, "vault", "purge", "--yes", "--json")
 	if err != nil {
 		t.Fatalf("vault purge --yes --json: %v\n%s", err, out)
 	}
@@ -233,17 +242,17 @@ func TestVaultPurgeJSON(t *testing.T) {
 }
 
 func TestVaultPurgeRefusesThePersonalProfile(t *testing.T) {
-	f := newIntegrityFixture(t)
-	body, err := os.ReadFile(f.configPath)
+	f := newPurgeFixture(t)
+	body, err := os.ReadFile(f.ConfigPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(f.configPath, append(body, []byte("profile: personal\n")...), 0o600); err != nil {
+	if err := os.WriteFile(f.ConfigPath, append(body, []byte("profile: personal\n")...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.pinVault("a device's live vault blob")
 
-	_, _, err = run(t, context.Background(), "--config", f.configPath, "vault", "purge", "--yes")
+	_, _, err = run(t, context.Background(), "--config", f.ConfigPath, "vault", "purge", "--yes")
 	if err == nil || !strings.Contains(err.Error(), "personal profile") {
 		t.Fatalf("vault purge on the personal profile = %v, want a refusal", err)
 	}

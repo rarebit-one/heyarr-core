@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 )
@@ -19,7 +20,7 @@ import (
 // administration for the vault data a media node kept from before the vault
 // moved to the personal profile (ADR-0107, #754). The vault client itself is
 // Mnemosyne's (`mnemosyne vault`).
-func newVaultAdminCommand(opts Options, configPath *string) *cobra.Command {
+func newVaultAdminCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "vault",
 		Short: "Retire the legacy vault data a media node still holds (#823)",
@@ -35,7 +36,7 @@ vault moved to the personal profile (ADR-0107). The vault client is Mnemosyne's
 	return cmd
 }
 
-func newVaultPurgeCommand(_ Options, configPath *string) *cobra.Command {
+func newVaultPurgeCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
 		yes    bool
 		asJSON bool
@@ -81,7 +82,7 @@ decisions.`,
 					"pins are devices' live retention decisions; it retires a media node's legacy " +
 					"vault pins (#823)")
 			}
-			return withIntegrity(cmd.Context(), *configPath, func(
+			return cli.WithIntegrity(cmd.Context(), *configPath, func(
 				ctx context.Context, _ integrity.Options, store *cas.FS, cat *catalog.Catalog, _ string,
 			) error {
 				var (
@@ -126,7 +127,7 @@ func heldIn(store *cas.FS) catalog.HeldSize {
 
 func printPinPurge(w io.Writer, p catalog.PinPurge, dryRun, asJSON bool) error {
 	if asJSON {
-		return emitJSON(w, struct {
+		return cli.EmitJSON(w, struct {
 			DryRun bool `json:"dry_run"`
 			catalog.PinPurge
 		}{dryRun, p})

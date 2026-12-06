@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -6,10 +6,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 )
 
-func newSubtitlesCommand(opts Options, configPath *string) *cobra.Command {
+func newSubtitlesCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "subtitles",
 		Short: "Subtitle operations",
@@ -22,9 +23,9 @@ whichever exists.`,
 	return cmd
 }
 
-func newSubtitlesRequestCommand(_ Options, configPath *string) *cobra.Command {
+func newSubtitlesRequestCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags    clientFlags
+		flags    cli.ClientFlags
 		library  string
 		work     string
 		all      bool
@@ -52,7 +53,7 @@ left alone — so a re-run is cheap and safe.`,
 			if library == "" && work == "" && !all {
 				return fmt.Errorf("choose a scope: --work, --library, or --all")
 			}
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				body := map[string]any{"language": language}
 				if library != "" {
 					body["library_id"] = library
@@ -70,8 +71,8 @@ left alone — so a re-run is cheap and safe.`,
 				if err := c.Post(ctx, "/subtitles/want", body, &res); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), res)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), res)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(),
 					"created %d subtitle want(s) across %d video(s) missing %s subtitles\n",
@@ -80,7 +81,7 @@ left alone — so a re-run is cheap and safe.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&library, "library", "", "only videos in this library id")
 	cmd.Flags().StringVar(&work, "work", "", "only videos in this work id")
 	cmd.Flags().BoolVar(&all, "all", false, "every video on this node missing the subtitle")
@@ -88,9 +89,9 @@ left alone — so a re-run is cheap and safe.`,
 	return cmd
 }
 
-func newSubtitlesBackfillCommand(_ Options, configPath *string) *cobra.Command {
+func newSubtitlesBackfillCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags   clientFlags
+		flags   cli.ClientFlags
 		library string
 		work    string
 		all     bool
@@ -121,7 +122,7 @@ video with no embedded TEXT tracks — so a re-run is cheap and safe.`,
 			if library == "" && work == "" && !all {
 				return fmt.Errorf("choose a scope: --work, --library, or --all")
 			}
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				body := map[string]any{}
 				if library != "" {
 					body["library_id"] = library
@@ -139,8 +140,8 @@ video with no embedded TEXT tracks — so a re-run is cheap and safe.`,
 				if err := c.Post(ctx, "/subtitles/backfill", body, &res); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), res)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), res)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(),
 					"queued %d extraction job(s) across %d video(s) missing subtitles\n",
@@ -149,7 +150,7 @@ video with no embedded TEXT tracks — so a re-run is cheap and safe.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&library, "library", "", "only videos in this library id")
 	cmd.Flags().StringVar(&work, "work", "", "only videos in this work id")
 	cmd.Flags().BoolVar(&all, "all", false, "every video on this node missing subtitles")

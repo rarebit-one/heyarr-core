@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -12,11 +12,12 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
 )
 
-func newLibraryCommand(opts Options, configPath *string) *cobra.Command {
+func newLibraryCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "library",
 		Short: "Manage libraries and their roots",
@@ -37,8 +38,8 @@ through the API, so they work against a controller on another host.`,
 	return cmd
 }
 
-func newLibraryRenameCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newLibraryRenameCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "rename <library> <new-name>",
 		Short: "Rename a library, keeping its id, roots and content",
@@ -53,7 +54,7 @@ start, so rename it there too — otherwise the next start creates a new, empty
 library under the old name.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				lib, err := resolveLibrary(ctx, c, args[0])
 				if err != nil {
 					return err
@@ -64,8 +65,8 @@ library under the old name.`,
 					client.UpdateLibraryRequest{Name: &name}, &updated); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), updated)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), updated)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "renamed library %s to %s (%s)\n",
 					lib.Name, updated.Name, updated.ID)
@@ -73,12 +74,12 @@ library under the old name.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }
 
-func newLibraryRetypeCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newLibraryRetypeCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "retype <library> <content-type>",
 		Short: "Correct a library type Heyarr does not understand, keeping its content",
@@ -103,7 +104,7 @@ restore it.`,
 		Example: "  heyarr library retype tv series",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				lib, err := resolveLibrary(ctx, c, args[0])
 				if err != nil {
 					return err
@@ -120,8 +121,8 @@ restore it.`,
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), updated)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), updated)
 				}
 				if updated.ContentType == lib.ContentType {
 					fmt.Fprintf(cmd.OutOrStdout(), "library %s (%s) is already %s; nothing to do\n",
@@ -134,12 +135,12 @@ restore it.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }
 
-func newLibraryRmCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newLibraryRmCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:     "rm <library>",
 		Aliases: []string{"remove"},
@@ -151,7 +152,7 @@ The library must hold no content: remove its works first
 Logical in ADR-0018's sense: catalog rows go, the bytes stay for the GC sweep.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				lib, err := resolveLibrary(ctx, c, args[0])
 				if err != nil {
 					return err
@@ -159,8 +160,8 @@ Logical in ADR-0018's sense: catalog rows go, the bytes stay for the GC sweep.`,
 				if err := c.Delete(ctx, "/libraries/"+lib.ID); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), map[string]string{
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), map[string]string{
 						"id": lib.ID, "name": lib.Name, "status": "removed",
 					})
 				}
@@ -169,11 +170,11 @@ Logical in ADR-0018's sense: catalog rows go, the bytes stay for the GC sweep.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }
 
-func newLibraryRootCommand(opts Options, configPath *string) *cobra.Command {
+func newLibraryRootCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "root",
 		Short: "Add or remove a library's roots",
@@ -189,8 +190,8 @@ content already ingested through it (#228).`,
 	return cmd
 }
 
-func newLibraryRootSetIngestModeCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newLibraryRootSetIngestModeCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "set-ingest-mode <library> <root> <mode>",
 		Short: "Change how an existing root materialises ingested bytes",
@@ -207,7 +208,7 @@ cloning off is the case #222 pins. Switching such a root to hardlink stops the
 copy for everything ingested from then on.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				lib, err := resolveLibrary(ctx, c, args[0])
 				if err != nil {
 					return err
@@ -222,8 +223,8 @@ copy for everything ingested from then on.`,
 					client.UpdateRootRequest{IngestMode: &mode}, &updated); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), updated)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), updated)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "root %s of %s now ingests as %s: %s\n",
 					updated.ID, lib.Name, updated.IngestMode, updated.Path)
@@ -231,13 +232,13 @@ copy for everything ingested from then on.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }
 
-func newLibraryRootAddCommand(_ Options, configPath *string) *cobra.Command {
+func newLibraryRootAddCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags      clientFlags
+		flags      cli.ClientFlags
 		ingestMode string
 		disabled   bool
 	)
@@ -252,7 +253,7 @@ are a different statement about the content than one library with two roots
 (#228).`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				lib, err := resolveLibrary(ctx, c, args[0])
 				if err != nil {
 					return err
@@ -266,8 +267,8 @@ are a different statement about the content than one library with two roots
 				}, &created); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), created)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), created)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "added root to %s: %s  %s\n",
 					lib.Name, created.IngestMode, created.Path)
@@ -275,15 +276,15 @@ are a different statement about the content than one library with two roots
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&ingestMode, "ingest-mode", "reflink",
 		"how bytes are materialised for this root: reflink, hardlink, copy or link (ADR-0014, ADR-0020)")
 	cmd.Flags().BoolVar(&disabled, "disabled", false, "add the root but do not scan it yet")
 	return cmd
 }
 
-func newLibraryRootRmCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newLibraryRootRmCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:     "rm <library> <root>",
 		Aliases: []string{"remove"},
@@ -295,7 +296,7 @@ its library, not to a root — so this stops future scans of the directory
 without removing content (#228).`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				lib, err := resolveLibrary(ctx, c, args[0])
 				if err != nil {
 					return err
@@ -307,8 +308,8 @@ without removing content (#228).`,
 				if err := c.Delete(ctx, "/libraries/"+lib.ID+"/roots/"+rootID); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), map[string]string{
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), map[string]string{
 						"library_id": lib.ID, "root_id": rootID, "status": "removed",
 					})
 				}
@@ -317,7 +318,7 @@ without removing content (#228).`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }
 
@@ -332,9 +333,9 @@ func resolveRoot(lib client.Library, ref string) (string, error) {
 	return "", fmt.Errorf("no root %q in library %s — `heyarr library list` shows its roots", ref, lib.Name)
 }
 
-func newLibraryAddCommand(_ Options, configPath *string) *cobra.Command {
+func newLibraryAddCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags       clientFlags
+		flags       cli.ClientFlags
 		contentType string
 		roots       []string
 		ingestMode  string
@@ -350,7 +351,7 @@ leaves a library with fewer roots rather than nothing — re-running with the
 same name reports the conflict rather than silently making a second library.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				enabled := !disabled
 				var lib client.Library
 				err := c.Post(ctx, "/libraries", client.CreateLibraryRequest{
@@ -372,8 +373,8 @@ same name reports the conflict rather than silently making a second library.`,
 					}
 					lib.Roots = append(lib.Roots, created)
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), lib)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), lib)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "created library %s (%s, %s) with %d root(s)\n",
 					lib.Name, lib.ID, lib.ContentType, len(lib.Roots))
@@ -384,7 +385,7 @@ same name reports the conflict rather than silently making a second library.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&contentType, "content-type", "",
 		"what the library holds: "+contentTypeList()+" (required)")
 	cmd.Flags().StringArrayVar(&roots, "root", nil, "a directory to scan; repeat for several")
@@ -395,10 +396,10 @@ same name reports the conflict rather than silently making a second library.`,
 	return cmd
 }
 
-func newLibraryListCommand(_ Options, configPath *string) *cobra.Command {
+func newLibraryListCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags       clientFlags
-		list        listFlags
+		flags       cli.ClientFlags
+		list        cli.ListFlags
 		contentType string
 		search      string
 	)
@@ -407,7 +408,7 @@ func newLibraryListCommand(_ Options, configPath *string) *cobra.Command {
 		Short: "List libraries and their roots",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				q := url.Values{}
 				if contentType != "" {
 					q.Set("content_type", contentType)
@@ -415,16 +416,16 @@ func newLibraryListCommand(_ Options, configPath *string) *cobra.Command {
 				if search != "" {
 					q.Set("q", search)
 				}
-				opts := list.options()
+				opts := list.Options()
 				opts.Query = q
 				libs, err := client.List[client.Library](ctx, c, "/libraries", opts)
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), libs)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), libs)
 				}
-				t := newTable("ID", "NAME", "TYPE", "ENABLED", "ROOTS")
+				t := cli.NewTable("ID", "NAME", "TYPE", "ENABLED", "ROOTS")
 				var unknown []client.Library
 				for _, l := range libs {
 					ct := l.ContentType
@@ -432,9 +433,9 @@ func newLibraryListCommand(_ Options, configPath *string) *cobra.Command {
 						ct += " (unknown)"
 						unknown = append(unknown, l)
 					}
-					t.add(l.ID, l.Name, ct, strconv.FormatBool(l.Enabled), rootSummary(l))
+					t.Add(l.ID, l.Name, ct, strconv.FormatBool(l.Enabled), rootSummary(l))
 				}
-				if err := t.render(cmd.OutOrStdout(), "no libraries — create one with `heyarr library add <name> --content-type movie`"); err != nil {
+				if err := t.Render(cmd.OutOrStdout(), "no libraries — create one with `heyarr library add <name> --content-type movie`"); err != nil {
 					return err
 				}
 				warnUnknownContentTypes(cmd.ErrOrStderr(), unknown)
@@ -442,8 +443,8 @@ func newLibraryListCommand(_ Options, configPath *string) *cobra.Command {
 			})
 		},
 	}
-	flags.register(cmd)
-	list.register(cmd)
+	flags.Register(cmd)
+	list.Register(cmd)
 	cmd.Flags().StringVar(&contentType, "content-type", "", "only libraries of this content type")
 	cmd.Flags().StringVar(&search, "q", "", "only libraries whose name contains this")
 	return cmd
@@ -488,9 +489,9 @@ type scanOutput struct {
 	Gaps      []*client.Gap `json:"gaps,omitempty"`
 }
 
-func newScanCommand(_ Options, configPath *string) *cobra.Command {
+func newScanCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags   clientFlags
+		flags   cli.ClientFlags
 		wait    bool
 		timeout time.Duration
 		poll    time.Duration
@@ -516,7 +517,7 @@ waited on forever. A job that is already finished when the wait starts returns
 immediately.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				lib, err := resolveLibrary(ctx, c, args[0])
 				if err != nil {
 					return err
@@ -532,7 +533,7 @@ immediately.`,
 					Outcome:   "queued",
 				}
 				if !wait {
-					return finishScan(cmd, flags.asJSON, out, false)
+					return finishScan(cmd, flags.JSON(), out, false)
 				}
 
 				ids := make([]string, 0, len(queued.Jobs))
@@ -549,7 +550,7 @@ immediately.`,
 
 				result, err := c.WaitForJobs(waitCtx, ids, client.WaitOptions{
 					PollInterval: poll,
-					Progress:     scanProgressPrinter(cmd, flags.asJSON, &out),
+					Progress:     scanProgressPrinter(cmd, flags.JSON(), &out),
 				})
 				out.Jobs = result.Jobs
 				out.Waited = true
@@ -564,14 +565,14 @@ immediately.`,
 					// jobs may still be running, so say what is known rather
 					// than claiming an outcome.
 					out.Outcome = "unknown"
-					_ = finishScan(cmd, flags.asJSON, out, true)
+					_ = finishScan(cmd, flags.JSON(), out, true)
 					return err
 				}
-				return finishScan(cmd, flags.asJSON, out, true)
+				return finishScan(cmd, flags.JSON(), out, true)
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for every enqueued scan job to finish")
 	cmd.Flags().DurationVar(&timeout, "wait-timeout", 0,
 		"give up waiting after this long (default: wait indefinitely)")
@@ -588,7 +589,7 @@ var ErrScanFailed = errors.New("scan: a scan job died")
 func finishScan(cmd *cobra.Command, asJSON bool, out scanOutput, waited bool) error {
 	w := cmd.OutOrStdout()
 	if asJSON {
-		if err := emitJSON(w, out); err != nil {
+		if err := cli.EmitJSON(w, out); err != nil {
 			return err
 		}
 	} else {

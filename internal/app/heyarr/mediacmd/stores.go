@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
@@ -19,7 +20,7 @@ import (
 
 // newStoresCommand is `heyarr stores`: the games an operator owns on a store,
 // turned into wants (ADR-0120).
-func newStoresCommand(_ Options, configPath *string) *cobra.Command {
+func newStoresCommand(_ cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "stores",
 		Short: "Back up the games you own on a store",
@@ -65,7 +66,7 @@ func listOwnedGOG(ctx context.Context) ([]byte, error) {
 
 func newStoresSyncCommand(configPath *string) *cobra.Command {
 	var (
-		flags    clientFlags
+		flags    cli.ClientFlags
 		fromFile string
 		profile  string
 		dryRun   bool
@@ -189,11 +190,11 @@ a large library is slow (lgogdownloader asks GOG for every game's details); pass
 				}
 				return nil
 			}
-			if err := flags.withClient(cmd, configPath, want); err != nil {
+			if err := flags.WithClient(cmd, configPath, want); err != nil {
 				return err
 			}
-			if flags.asJSON {
-				if err := emitJSON(cmd.OutOrStdout(), res); err != nil {
+			if flags.JSON() {
+				if err := cli.EmitJSON(cmd.OutOrStdout(), res); err != nil {
 					return err
 				}
 				if len(res.Failed) > 0 {
@@ -216,7 +217,7 @@ a large library is slow (lgogdownloader asks GOG for every game's details); pass
 			return nil
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&fromFile, "from-file", "",
 		"read a saved 'lgogdownloader --list json' instead of running it")
 	cmd.Flags().StringVar(&profile, "quality-profile", "",

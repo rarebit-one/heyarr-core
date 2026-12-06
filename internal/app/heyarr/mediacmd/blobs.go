@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -10,10 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 )
 
-func newBlobsCommand(opts Options, configPath *string) *cobra.Command {
+func newBlobsCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "blobs",
 		Short: "Inspect and read stored bytes",
@@ -32,37 +33,37 @@ and the CLI keeps them apart.`,
 	return cmd
 }
 
-func newBlobsStatCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newBlobsStatCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "stat <hash>",
 		Short: "Show what the catalog knows about a blob",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				blob, err := c.StatBlob(ctx, args[0])
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), blob)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), blob)
 				}
 				out := cmd.OutOrStdout()
 				fmt.Fprintf(out, "  hash        %s\n", blob.Hash)
 				fmt.Fprintf(out, "  size        %d\n", blob.Size)
-				fmt.Fprintf(out, "  mime        %s\n", dash(blob.MIME))
+				fmt.Fprintf(out, "  mime        %s\n", cli.Dash(blob.MIME))
 				// The three-way answer, not the boolean. `chunked false`
 				// meant both "these bytes never need a manifest" and "nobody
 				// has looked", and an operator deciding whether to chunk
 				// something needs to know which (§16, ADR-0034).
 				fmt.Fprintf(out, "  manifest    %s\n", blob.ChunkManifest)
-				fmt.Fprintf(out, "  first seen  %s\n", stamp(blob.FirstSeenAt))
+				fmt.Fprintf(out, "  first seen  %s\n", cli.Stamp(blob.FirstSeenAt))
 				return nil
 			})
 		},
 	}
-	flags.register(cmd)
-	flags.registerPeer(cmd)
+	flags.Register(cmd)
+	flags.RegisterPeer(cmd)
 	return cmd
 }
 
@@ -80,9 +81,9 @@ type catOutput struct {
 	StartedFrom int64 `json:"started_from"`
 }
 
-func newBlobsCatCommand(_ Options, configPath *string) *cobra.Command {
+func newBlobsCatCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags  clientFlags
+		flags  cli.ClientFlags
 		output string
 		resume bool
 	)
@@ -103,20 +104,20 @@ right length for nothing.
 stream would produce neither.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if flags.asJSON && output == "" {
+			if flags.JSON() && output == "" {
 				return errors.New("blobs cat: --json needs --output, or the summary and the bytes " +
 					"would be interleaved on stdout")
 			}
 			if resume && output == "" {
 				return errors.New("blobs cat: --resume needs --output — there is nothing to resume on stdout")
 			}
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				summary, err := catBlob(ctx, c, cmd.OutOrStdout(), args[0], output, resume)
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), summary)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), summary)
 				}
 				if output != "" {
 					fmt.Fprintf(cmd.ErrOrStderr(), "wrote %d bytes to %s%s\n",
@@ -126,8 +127,8 @@ stream would produce neither.`,
 			})
 		},
 	}
-	flags.register(cmd)
-	flags.registerPeer(cmd)
+	flags.Register(cmd)
+	flags.RegisterPeer(cmd)
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write to this file instead of stdout")
 	cmd.Flags().BoolVar(&resume, "resume", false, "continue an interrupted transfer into --output")
 	return cmd
@@ -192,8 +193,8 @@ func catBlob(ctx context.Context, c *client.Client, stdout io.Writer,
 	return summary, copyErr
 }
 
-func newBlobsVerifyCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newBlobsVerifyCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "verify <hash>",
 		Short: "Read a blob back and check that it hashes to its own name",
@@ -207,13 +208,13 @@ that its catalog agrees with itself.
 It exits non-zero when the bytes do not match, so it can be a cron job.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				result, err := c.VerifyBlob(ctx, args[0])
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					if err := emitJSON(cmd.OutOrStdout(), result); err != nil {
+				if flags.JSON() {
+					if err := cli.EmitJSON(cmd.OutOrStdout(), result); err != nil {
 						return err
 					}
 				} else {
@@ -234,7 +235,7 @@ It exits non-zero when the bytes do not match, so it can be a cron job.`,
 			})
 		},
 	}
-	flags.register(cmd)
-	flags.registerPeer(cmd)
+	flags.Register(cmd)
+	flags.RegisterPeer(cmd)
 	return cmd
 }

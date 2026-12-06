@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -6,10 +6,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 )
 
-func newProbeCommand(opts Options, configPath *string) *cobra.Command {
+func newProbeCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "probe",
 		Short: "Media probe operations",
@@ -21,9 +22,9 @@ and read by playback planning and copy selection.`,
 	return cmd
 }
 
-func newProbeBackfillCommand(_ Options, configPath *string) *cobra.Command {
+func newProbeBackfillCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags   clientFlags
+		flags   cli.ClientFlags
 		library string
 		work    string
 		all     bool
@@ -54,7 +55,7 @@ whose container declares no colour at all is re-probed each run.`,
 			if library == "" && work == "" && !all {
 				return fmt.Errorf("choose a scope: --work, --library, or --all")
 			}
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				body := map[string]any{}
 				if library != "" {
 					body["library_id"] = library
@@ -72,8 +73,8 @@ whose container declares no colour at all is re-probed each run.`,
 				if err := c.Post(ctx, "/probes/backfill", body, &res); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), res)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), res)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(),
 					"queued %d probe job(s) across %d blob(s) whose probe does not record colour\n",
@@ -82,7 +83,7 @@ whose container declares no colour at all is re-probed each run.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&library, "library", "", "only videos in this library id")
 	cmd.Flags().StringVar(&work, "work", "", "only videos in this work id")
 	cmd.Flags().BoolVar(&all, "all", false, "every video on this node whose probe does not record colour")

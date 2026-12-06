@@ -193,31 +193,6 @@ func CommonCommands(opts Options, configPath *string, deviceExtras ...DeviceComm
 	}
 }
 
-// MediaCommands are heyarr's own commands: the library, acquisition and
-// enrichment clients, and `vault purge`. Renderer discovery and `play` are in
-// internal/app/heyarr/mediacmd (#955).
-func MediaCommands(opts Options, configPath *string) []*cobra.Command {
-	return []*cobra.Command{
-		// `vault purge` is host administration like gc: it retires the legacy
-		// vault pins a media node kept from before the split (#823). There is
-		// no vault CLIENT here: that is Mnemosyne's (`mnemosyne vault`,
-		// ADR-0107, #754).
-		newVaultAdminCommand(opts, configPath),
-		newLibraryCommand(opts, configPath),
-		newDesiredCommand(opts, configPath),
-		newStoresCommand(opts, configPath),
-		newQualityProfileCommand(opts, configPath),
-		newScanCommand(opts, configPath),
-		newWorksCommand(opts, configPath),
-		newAssetsCommand(opts, configPath),
-		newBlobsCommand(opts, configPath),
-		newJobsCommand(opts, configPath),
-		newSubtitlesCommand(opts, configPath),
-		newProbeCommand(opts, configPath),
-		newEnrichCommand(opts, configPath),
-	}
-}
-
 func newVersionCommand(name string) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{

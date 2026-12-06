@@ -86,12 +86,12 @@ func TestPeersJSONNeverCarriesPrivateKeyMaterial(t *testing.T) {
 	// This node's own identity, on disk exactly as identity.Ensure writes it,
 	// and recorded in the database exactly as M4-03 records it.
 	selfPub, selfPriv := fixedKeypair(t, 0x11)
-	keyFile := identity.KeyPath(h.dataDir)
+	keyFile := identity.KeyPath(h.DataDir)
 	seedHex := hex.EncodeToString(selfPriv.Seed())
 	if err := os.WriteFile(keyFile, []byte("ed25519-seed:"+seedHex+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.exec(`UPDATE peers SET public_key = ?, key_algo = 'ed25519' WHERE is_self = 1`, []byte(selfPub))
+	h.Exec(`UPDATE peers SET public_key = ?, key_algo = 'ed25519' WHERE is_self = 1`, []byte(selfPub))
 
 	otherPub, _ := fixedKeypair(t, 0x07)
 	outputs := []string{
@@ -155,7 +155,7 @@ func TestPeersListShowsHealthAndLastSeen(t *testing.T) {
 		"--endpoint", "https://b.example:8385", "--public-key", identity.FormatPublicKey(pub))
 	// One peer that has been heard from and one that has not, so the test
 	// covers both the value and its absence.
-	h.exec(`UPDATE peers SET health = 'unreachable', last_seen_at = ? WHERE name = 'peer-b'`,
+	h.Exec(`UPDATE peers SET health = 'unreachable', last_seen_at = ? WHERE name = 'peer-b'`,
 		"2026-08-01T09:30:00Z")
 
 	out := h.mustRun("peers", "list")

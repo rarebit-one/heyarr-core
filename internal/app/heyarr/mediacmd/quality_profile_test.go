@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"encoding/json"

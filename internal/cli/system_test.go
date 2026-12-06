@@ -175,7 +175,7 @@ func TestSystemDriftCurrentJSONShape(t *testing.T) {
 func TestSystemInfoJSONShape(t *testing.T) {
 	h := newAPIHarness(t)
 	out := h.mustRun("system", "info", "--json")
-	testutil.Golden(t, "testdata/system_info.json", []byte(h.normalisePaths(normalise(out))))
+	testutil.Golden(t, "testdata/system_info.json", []byte(h.NormalisePaths(normalise(out))))
 }
 
 func TestSystemInfoHumanOutput(t *testing.T) {

@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"strings"
@@ -10,7 +10,7 @@ func TestComicIssueCLIUsesExplicitIdentity(t *testing.T) {
 	seedOwned(h)
 	h.mustRun("desired", "add", "Alien #1", "--content-type", "book", "--comic-series", "Alien", "--comic-issue", "1", "--year", "2021", "--quality-profile", "owned")
 	var key, attrs string
-	if err := h.db.Reader().QueryRow(`SELECT work_key,attributes FROM works WHERE title='Alien #1'`).Scan(&key, &attrs); err != nil {
+	if err := h.DB.Reader().QueryRow(`SELECT work_key,attributes FROM works WHERE title='Alien #1'`).Scan(&key, &attrs); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(key, "comic-issue:") || !strings.Contains(attrs, `"year":2021`) {

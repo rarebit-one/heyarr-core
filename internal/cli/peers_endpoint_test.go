@@ -9,6 +9,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/client"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/apiharness"
 )
 
 // `peers add` and the endpoint it accepts (#169).
@@ -129,10 +130,10 @@ func plantSelfIdentity(t *testing.T, h *apiHarness) {
 	t.Helper()
 	pub, priv := fixedKeypair(t, 0x11)
 	seedHex := hex.EncodeToString(priv.Seed())
-	if err := os.WriteFile(identity.KeyPath(h.dataDir), []byte("ed25519-seed:"+seedHex+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(identity.KeyPath(h.DataDir), []byte("ed25519-seed:"+seedHex+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.exec(`UPDATE peers SET public_key = ?, key_algo = 'ed25519' WHERE is_self = 1`, []byte(pub))
+	h.Exec(`UPDATE peers SET public_key = ?, key_algo = 'ed25519' WHERE is_self = 1`, []byte(pub))
 }
 
 // seedLegacyPeer writes a peer row the way a build without the add-time check
@@ -141,10 +142,10 @@ func plantSelfIdentity(t *testing.T, h *apiHarness) {
 func seedLegacyPeer(t *testing.T, h *apiHarness, name, endpoint string, fill byte) {
 	t.Helper()
 	pub, _ := fixedKeypair(t, fill)
-	h.exec(`INSERT INTO peers (id, name, site, mode, endpoint, public_key, key_algo, is_self, enrolled_at, created_at)
+	h.Exec(`INSERT INTO peers (id, name, site, mode, endpoint, public_key, key_algo, is_self, enrolled_at, created_at)
 		VALUES (?, ?, 'site-b', 'full', ?, ?, 'ed25519', 0, ?, ?)`,
 		"01990000-0000-7000-8000-0000000leg"+string(rune('0'+fill%10)),
-		name, endpoint, []byte(pub), seedTime, seedTime)
+		name, endpoint, []byte(pub), apiharness.SeedTime, apiharness.SeedTime)
 }
 
 // dialledBy names the commands that share the pinned dialler (#172). Both are

@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"encoding/json"
@@ -153,7 +153,7 @@ func rootCount(libs []client.Library) int {
 func TestLibraryListMarksAnUnknownContentType(t *testing.T) {
 	h := newAPIHarness(t)
 	h.mustRun("library", "add", "films", "--content-type", "movie", "--root", "/srv/a")
-	h.exec(`INSERT INTO libraries (id, name, content_type, enabled, created_at)
+	h.Exec(`INSERT INTO libraries (id, name, content_type, enabled, created_at)
 		VALUES ('lib-legacy', 'tv', 'show', 1, '2026-08-01T00:00:00Z')`)
 
 	stdout, stderr, err := h.run("library", "list")
@@ -190,7 +190,7 @@ func TestLibraryListMarksAnUnknownContentType(t *testing.T) {
 func TestLibraryRetype(t *testing.T) {
 	h := newAPIHarness(t)
 	h.mustRun("library", "add", "films", "--content-type", "movie", "--root", "/srv/a")
-	h.exec(`INSERT INTO libraries (id, name, content_type, enabled, created_at)
+	h.Exec(`INSERT INTO libraries (id, name, content_type, enabled, created_at)
 		VALUES ('lib-legacy', 'shows', 'show', 1, '2026-08-01T00:00:00Z')`)
 
 	out := h.mustRun("library", "retype", "shows", "series")
