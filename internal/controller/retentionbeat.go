@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/retention"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
@@ -40,7 +41,7 @@ func startRetention(
 	eventLog *events.Log,
 	eventsWindow, succeededWindow, deadWindow time.Duration,
 	log *slog.Logger,
-	newTicker tickerFunc,
+	newTicker beat.Ticker,
 ) {
 	if eventsWindow == 0 && succeededWindow == 0 && deadWindow == 0 {
 		log.Info("retention pruning is disabled (all retention windows are 0 or empty)")
@@ -109,16 +110,16 @@ func startRetention(
 		}
 	}
 
-	startBeat(ctx, log, newTicker, beat{
-		name:     "retention",
-		interval: retentionInterval,
-		startup:  true,
-		attrs: []any{
+	beat.Start(ctx, log, newTicker, beat.Beat{
+		Name:     "retention",
+		Interval: retentionInterval,
+		Startup:  true,
+		Attrs: []any{
 			"events_window", eventsWindow,
 			"jobs_succeeded_window", succeededWindow,
 			"jobs_dead_window", deadWindow,
 		},
-		pass: cycle,
+		Pass: cycle,
 	})
 }
 

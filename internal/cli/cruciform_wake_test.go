@@ -69,7 +69,7 @@ func TestCruciformWakeSurfacesNodeError(t *testing.T) {
 }
 
 // warnWakeFailedOn returns a func(error) that writes the wake-failed warning to
-// the supplied writer, not to os.Stderr, so a caller that builds NewRootCommand
+// the supplied writer, not to os.Stderr, so a caller that builds a root command
 // with Options.Stderr captures it (#740).
 func TestWarnWakeFailedOnWritesToWriter(t *testing.T) {
 	cases := []struct {

@@ -115,7 +115,7 @@ func newProfileSurfaceHarness(t *testing.T, c *Controller, presented httpapi.Pre
 	if err != nil {
 		t.Fatal(err)
 	}
-	mounts, publicMounts, err := c.mounts(t.Context(), mountDeps{
+	routes, err := c.routes(t.Context(), routeDeps{
 		db: db, tokens: tokens, verifier: verifier, blobStore: blobStore, eventLog: eventLog,
 		members: members, identities: identities, selfPeerID: "peer-under-test",
 	})
@@ -137,8 +137,8 @@ func newProfileSurfaceHarness(t *testing.T, c *Controller, presented httpapi.Pre
 		Config: cfg, Logger: slog.New(slog.DiscardHandler), DB: db, Verifier: verifier,
 		Events: eventLog, Build: buildinfo.Info{Version: "test"},
 		SchemaVersion: known, KnownSchemaVersion: known,
-		Mount:            mounts,
-		MountPublic:      publicMounts,
+		Mount:            routes.API,
+		MountPublic:      routes.Public,
 		PeerMembership:   allMembers{},
 		PresentedPeerKey: presented,
 	})

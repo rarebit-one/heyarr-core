@@ -514,7 +514,7 @@ func TestTokenPrecedence(t *testing.T) {
 // No command may take a credential as a positional argument: it would be in
 // the shell history, in `ps`, and in the CI log.
 func TestNoCommandTakesATokenPositionally(t *testing.T) {
-	root := NewRootCommand(Options{})
+	root := newHeyarrTree(Options{})
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {
 		use := cmd.Use
@@ -683,7 +683,7 @@ func TestDesiredBlockedAndUnblockJSONShapes(t *testing.T) {
 // library flag said "movie, show, book, music" while the server refused "show"
 // and accepted series, document and game.
 func TestContentTypeHelpNamesTheValidatorsVocabulary(t *testing.T) {
-	root := NewRootCommand(Options{})
+	root := newHeyarrTree(Options{})
 	want := strings.Join(identification.ContentTypes(), ", ")
 	for _, path := range [][]string{{"library", "add"}, {"desired", "add"}} {
 		cmd, _, err := root.Find(path)

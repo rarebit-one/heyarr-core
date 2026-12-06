@@ -63,7 +63,8 @@ follows from keeping them separate.
 
 | Spec | Package |
 |---|---|
-| §7 controller | `internal/controller` |
+| §4 binaries (ADR-0002, ADR-0107) | `internal/app/heyarr` (`cmd/heyarr`), `internal/app/mnemosyne` (`cmd/mnemosyne`); shared commands in `internal/cli` |
+| §7 controller | `internal/controller` (the profile-neutral core), `internal/app/heyarr/mediasvc` (heyarr's routes and beats), `internal/app/mnemosyne/personalsvc` (Mnemosyne's) |
 | §9 worker | `internal/worker` |
 | §11–12 content model | `internal/domain/content` |
 | §13–16 hashing, chunking | `void-which-binds-go/hashing` (external), `internal/storagefabric/chunking` |

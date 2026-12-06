@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
 	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
@@ -42,7 +43,7 @@ const leaseFetchInterval = 5 * time.Minute
 // whose resource is this site. clock is nil outside a test.
 func startSiblingLeaseFetch(ctx context.Context, db *sqlite.DB, eventLog *events.Log,
 	selfKey ed25519.PublicKey, members *membership.Store, fetcher leasesync.Fetcher,
-	clock leasesync.Clock, log *slog.Logger, newTicker tickerFunc,
+	clock leasesync.Clock, log *slog.Logger, newTicker beat.Ticker,
 ) error {
 	if len(selfKey) != ed25519.PublicKeySize {
 		return fmt.Errorf("controller: the lease fetch beat needs this peer's public key")
@@ -65,14 +66,14 @@ type leaseFetcher interface {
 	SyncAll(ctx context.Context) (leasesync.Result, error)
 }
 
-func runLeaseFetchBeat(ctx context.Context, f leaseFetcher, interval time.Duration, log *slog.Logger, newTicker tickerFunc) {
-	startBeat(ctx, log, newTicker, beat{
-		name: "sibling lease fetch", interval: interval,
+func runLeaseFetchBeat(ctx context.Context, f leaseFetcher, interval time.Duration, log *slog.Logger, newTicker beat.Ticker) {
+	beat.Start(ctx, log, newTicker, beat.Beat{
+		Name: "sibling lease fetch", Interval: interval,
 		// At startup too, so a restarted node does not wait a whole interval
 		// for a cache its siblings may already have changed; in the
 		// background, because it dials them.
-		startup: true, startupInBackground: true,
-		pass: func(reason string) {
+		Startup: true, StartupInBackground: true,
+		Pass: func(reason string) {
 			res, err := f.SyncAll(ctx)
 			if err != nil {
 				log.Warn("sibling lease fetch failed; the next tick will try again", "reason", reason, "error", err)

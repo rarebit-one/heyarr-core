@@ -36,7 +36,7 @@ func startedController(t *testing.T, cfg config.Config) (map[string]any, *syncBu
 	logs := &syncBuffer{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- New(cfg, slog.New(slog.NewJSONHandler(logs, nil))).Run(ctx) }()
+	go func() { done <- New(cfg, slog.New(slog.NewJSONHandler(logs, nil)), testService(cfg)).Run(ctx) }()
 
 	line := waitForLogLine(t, logs, "controller started")
 	stop := func() {
@@ -63,7 +63,7 @@ func runAndExpectRefusal(t *testing.T, cfg config.Config) (*syncBuffer, error) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- New(cfg, slog.New(slog.NewJSONHandler(logs, nil))).Run(ctx) }()
+	go func() { done <- New(cfg, slog.New(slog.NewJSONHandler(logs, nil)), testService(cfg)).Run(ctx) }()
 
 	// Watch for BOTH outcomes rather than only waiting for the error. A node
 	// that starts happily is the failure this asserts against, and waiting for

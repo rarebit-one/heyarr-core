@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -57,7 +56,7 @@ func TestRunCompletesSchemaWorkEvenIfShutdownIsRequestedFirst(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := New(cfg, discard()).Run(ctx); err != nil {
+	if err := New(cfg, discard(), testService(cfg)).Run(ctx); err != nil {
 		t.Fatalf("Run reported an error for what is an ordinary shutdown: %v", err)
 	}
 
@@ -82,7 +81,7 @@ func TestRunReportsAnUnusableDatabase(t *testing.T) {
 	// A directory where the database file should be: openable, unusable.
 	cfg.Database.Path = t.TempDir()
 
-	err := New(cfg, discard()).Run(context.Background())
+	err := New(cfg, discard(), testService(cfg)).Run(context.Background())
 	if err == nil {
 		t.Fatal("Run succeeded against an unusable database path")
 	}
@@ -98,7 +97,7 @@ func TestRunStopsWhenCancelled(t *testing.T) {
 
 	logs := &syncBuffer{}
 	done := make(chan error, 1)
-	go func() { done <- New(cfg, slog.New(slog.NewJSONHandler(logs, nil))).Run(ctx) }()
+	go func() { done <- New(cfg, slog.New(slog.NewJSONHandler(logs, nil)), testService(cfg)).Run(ctx) }()
 
 	// Let it get past startup, then ask it to stop. The start line, not the
 	// database file appearing: a file exists as soon as the startup migration
@@ -116,27 +115,6 @@ func TestRunStopsWhenCancelled(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return within 5s of cancellation")
 	}
-}
-
-func waitForMigratedDatabase(t *testing.T, path string) {
-	t.Helper()
-	// Poll the file rather than opening the database. Opening in a tight loop
-	// makes every attempt queue on busy_timeout, which starves the very
-	// migration this is waiting for — the wait causes the thing it detects.
-	//
-	// 30s, not 10s, for the reason downloadbeat_test.go gives (#744): this is a
-	// liveness bound, not a latency claim, and under -race on a loaded shard
-	// controller startup can take that long (#716). A missing database still
-	// fails.
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
-			time.Sleep(50 * time.Millisecond) // let the migration commit
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("the controller never created its database")
 }
 
 // syncBuffer lets the test read the log while the controller is still writing
@@ -173,7 +151,7 @@ func TestTheAPIIsListeningBeforeTheControllerReportsItStarted(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- New(cfg, log).Run(ctx) }()
+	go func() { done <- New(cfg, log, testService(cfg)).Run(ctx) }()
 
 	line := waitForLogLine(t, logs, "controller started")
 
@@ -250,7 +228,7 @@ func TestTheControllerRefusesAnUnauthenticatedPublicBind(t *testing.T) {
 	cfg.HTTP.Auth.Enabled = false
 	cfg.HTTP.UnixSocket = ""
 
-	err := New(cfg, discard()).Run(context.Background())
+	err := New(cfg, discard(), testService(cfg)).Run(context.Background())
 	if err == nil {
 		t.Fatal("the controller served an unauthenticated public bind")
 	}
@@ -260,32 +238,37 @@ func TestTheControllerRefusesAnUnauthenticatedPublicBind(t *testing.T) {
 }
 
 // A configured notify plane needs its bearer on EVERY node (ADR-0102), not
-// only on one that mounts web login: a loopback-only node (no render base, so
-// no login) with notify.url set and no token must still refuse to start.
+// only on one that mounts web login: the core resolves it whatever its service
+// makes of it, so a node with no web login — Mnemosyne's, or a loopback-only
+// heyarr with no render base — and notify.url set with no token must still
+// refuse to start.
 func TestNotifyPlaneWithoutBearerStopsStartupWithoutWebLogin(t *testing.T) {
-	cfg := testConfig(t)
-	cfg.Notify.URL = "https://notify.example:2587"
-	cfg.Notify.EnqueueTokenFile = ""
-	t.Setenv("HEYARR_NOTIFY_ENQUEUE_TOKEN", "")
-	if base := renderBaseURL(cfg); base != "" {
-		t.Fatalf("precondition: test node should mount no web login, got render base %q", base)
-	}
+	for _, profile := range []config.Profile{config.ProfileMedia, config.ProfilePersonal} {
+		t.Run(string(profile), func(t *testing.T) {
+			cfg := testConfig(t)
+			cfg.Profile = profile
+			cfg.Notify.URL = "https://notify.example:2587"
+			cfg.Notify.EnqueueTokenFile = ""
+			t.Setenv("HEYARR_NOTIFY_ENQUEUE_TOKEN", "")
 
-	// A live context: Run must fail while building the server. Had it started,
-	// it would serve until the deadline and then return nil.
-	//
-	// 30s, not 10s, for the reason downloadbeat_test.go gives (#744): this is a
-	// liveness bound, not a latency claim. Under -race on a loaded runner the
-	// controller reached the deadline before startup failed (2026-10-20, #716);
-	// a refusal still returns at once, so a wider bound costs nothing.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	err := New(cfg, discard()).Run(ctx)
-	if err == nil {
-		t.Fatal("a notify.url with no bearer started anyway")
-	}
-	if !strings.Contains(err.Error(), "notify") {
-		t.Fatalf("startup failed for another reason: %v", err)
+			// A live context: Run must fail while building the server. Had it
+			// started, it would serve until the deadline and then return nil.
+			//
+			// 30s, not 10s, for the reason downloadbeat_test.go gives (#744):
+			// this is a liveness bound, not a latency claim. Under -race on a
+			// loaded runner the controller reached the deadline before startup
+			// failed (2026-10-20, #716); a refusal still returns at once, so a
+			// wider bound costs nothing.
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			err := New(cfg, discard(), testService(cfg)).Run(ctx)
+			if err == nil {
+				t.Fatal("a notify.url with no bearer started anyway")
+			}
+			if !strings.Contains(err.Error(), "notify") {
+				t.Fatalf("startup failed for another reason: %v", err)
+			}
+		})
 	}
 }
 
@@ -294,7 +277,7 @@ func TestNotifyPlaneWithoutBearerStopsStartupWithoutWebLogin(t *testing.T) {
 func TestControllerOpensWithTheServiceWriteWait(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Database.Path = filepath.Join(t.TempDir(), "heyarr.db")
-	opts := New(cfg, slog.New(slog.DiscardHandler)).databaseOptions()
+	opts := New(cfg, slog.New(slog.DiscardHandler), testService(cfg)).databaseOptions()
 	if opts.WriteWait != sqlite.ServiceWriteWait {
 		t.Errorf("WriteWait = %s, want %s", opts.WriteWait, sqlite.ServiceWriteWait)
 	}

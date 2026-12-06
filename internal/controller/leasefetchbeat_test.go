@@ -11,6 +11,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/grant"
 
+	"github.com/rarebit-one/heyarr-core/internal/controller/beat/beattest"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
 	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
@@ -106,12 +107,12 @@ func TestLeaseFetchBeatCachesFromTheControllersSiblings(t *testing.T) {
 
 	fetcher := &scriptedFetcher{}
 	fetcher.answer([]string{lease.Token}, nil)
-	ticker := newFakeTicker()
-	if err := startSiblingLeaseFetch(ctx, db, eventLog, selfPub, members, fetcher, clock, discard(), ticker.newTicker); err != nil {
+	ticker := beattest.New()
+	if err := startSiblingLeaseFetch(ctx, db, eventLog, selfPub, members, fetcher, clock, discard(), ticker.NewTicker); err != nil {
 		t.Fatal(err)
 	}
-	if ticker.made != 1 || ticker.interval != leaseFetchInterval {
-		t.Fatalf("made %d tickers at %v, want one at %v", ticker.made, ticker.interval, leaseFetchInterval)
+	if ticker.Made != 1 || ticker.Interval != leaseFetchInterval {
+		t.Fatalf("made %d tickers at %v, want one at %v", ticker.Made, ticker.Interval, leaseFetchInterval)
 	}
 
 	// A second handle over the same table, to read what the beat cached.
@@ -140,8 +141,8 @@ func TestLeaseFetchBeatCachesFromTheControllersSiblings(t *testing.T) {
 	// second send is taken only once the first one's pass has returned.
 	pass := func() {
 		t.Helper()
-		ticker.fire(t)
-		ticker.fire(t)
+		ticker.Fire(t)
+		ticker.Fire(t)
 	}
 
 	steps := []struct {
@@ -180,5 +181,5 @@ func TestLeaseFetchBeatCachesFromTheControllersSiblings(t *testing.T) {
 	}
 
 	cancel()
-	ticker.awaitStop(t)
+	ticker.AwaitStop(t)
 }

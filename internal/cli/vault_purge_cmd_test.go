@@ -88,7 +88,7 @@ func (f *integrityFixture) withCatalog(fn func(cat *catalog.Catalog, self string
 func runHeyarr(t *testing.T, ctx context.Context, args ...string) (string, error) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	cmd := NewRootCommand(Options{Stdout: &out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
+	cmd := newHeyarrTree(Options{Stdout: &out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
 	cmd.SetArgs(args)
 	err := cmd.ExecuteContext(ctx)
 	return out.String(), err

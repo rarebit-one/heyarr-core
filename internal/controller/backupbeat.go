@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/config"
+	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/backupsync"
 	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
@@ -110,8 +111,8 @@ func startBackup(ctx context.Context, db *sqlite.DB, eventLog *events.Log,
 		return nil
 	}
 
-	startBeat(ctx, log, wallTicker, beat{
-		name: "continuous backup", interval: interval,
-		attrs: []any{"dir", dir}, pass: cadencePass(ctx, cycle, log),
+	beat.Start(ctx, log, beat.Wall, beat.Beat{
+		Name: "continuous backup", Interval: interval,
+		Attrs: []any{"dir", dir}, Pass: beat.CadencePass(ctx, cycle, log),
 	})
 }

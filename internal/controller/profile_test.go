@@ -2,9 +2,10 @@ package controller
 
 // Profile-routing tests (ADR-0107).
 //
-// Each test case builds a real controller (against a migrated test database),
-// walks the chi router with chi.Walk, and asserts that exactly the expected
-// routes are present or absent. Table-driven over the two profiles:
+// Each test case builds a real controller (against a migrated test database)
+// over the service the binary serving that profile assembles (testService,
+// #757), walks the chi router with chi.Walk, and asserts that exactly the
+// expected routes are present or absent. Table-driven over the two profiles:
 //
 //  1. Personal profile — the personal-state plane, vault blob upload, vault
 //     placement pins, blob content serving, the peer-membership routes
@@ -42,7 +43,7 @@ func newProfileHandler(t *testing.T, cfg config.Config) *Controller {
 	cfg.CAS.Root = filepath.Join(dir, "cas")
 	cfg.HTTP.Addr = "127.0.0.1:0"
 	cfg.HTTP.UnixSocket = ""
-	return New(cfg, slog.New(slog.DiscardHandler))
+	return New(cfg, slog.New(slog.DiscardHandler), testService(cfg))
 }
 
 // buildRouteSet migrates the database, opens it, and returns the route set

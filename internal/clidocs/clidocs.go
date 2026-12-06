@@ -39,6 +39,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/rarebit-one/heyarr-core/internal/app/heyarr"
 	"github.com/rarebit-one/heyarr-core/internal/cli"
 )
 
@@ -51,7 +52,7 @@ func Generate(dir string) error {
 		return fmt.Errorf("clidocs: creating %s: %w", dir, err)
 	}
 
-	root := cli.NewRootCommand(cli.Options{})
+	root := heyarr.NewRootCommand(cli.Options{})
 	root.DisableAutoGenTag = true
 
 	written := map[string]bool{IndexFile: true}

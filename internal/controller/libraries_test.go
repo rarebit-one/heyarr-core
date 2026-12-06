@@ -30,7 +30,7 @@ func TestTheControllerReconcilesLibrariesAndSchedulesAScan(t *testing.T) {
 	// complete, exactly like the migration it follows.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := New(cfg, discard()).Run(ctx); err != nil {
+	if err := New(cfg, discard(), testService(cfg)).Run(ctx); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
@@ -48,7 +48,7 @@ func TestTheControllerReconcilesLibrariesAndSchedulesAScan(t *testing.T) {
 
 	// A second start must not duplicate the rows, and the pending scan from the
 	// first start must not become two (ADR-0008).
-	if err := New(cfg, discard()).Run(ctx); err != nil {
+	if err := New(cfg, discard(), testService(cfg)).Run(ctx); err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
 	db = openDB(t, cfg)
@@ -77,12 +77,12 @@ func TestTheControllerRefusesAChangedContentType(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := New(cfg, discard()).Run(ctx); err != nil {
+	if err := New(cfg, discard(), testService(cfg)).Run(ctx); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
 	cfg.Libraries[0].ContentType = "series"
-	err := New(cfg, discard()).Run(ctx)
+	err := New(cfg, discard(), testService(cfg)).Run(ctx)
 	if err == nil {
 		t.Fatal("the controller accepted a library whose content type changed under it")
 	}
@@ -98,7 +98,7 @@ func TestTheControllerWarnsAboutALibraryWithAnUnknownContentType(t *testing.T) {
 	cfg := testConfig(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := New(cfg, discard()).Run(ctx); err != nil {
+	if err := New(cfg, discard(), testService(cfg)).Run(ctx); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
@@ -116,7 +116,7 @@ func TestTheControllerWarnsAboutALibraryWithAnUnknownContentType(t *testing.T) {
 	_ = db.Close()
 
 	var buf bytes.Buffer
-	if err := New(cfg, slog.New(slog.NewTextHandler(&buf, nil))).Run(ctx); err != nil {
+	if err := New(cfg, slog.New(slog.NewTextHandler(&buf, nil)), testService(cfg)).Run(ctx); err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
 	var warned []string

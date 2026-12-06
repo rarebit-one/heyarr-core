@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
@@ -60,7 +61,7 @@ func startStatePlaneReplication(ctx context.Context, db *sqlite.DB, eventLog *ev
 		replication.NewClient(material, log),
 		fullPeerLister{members: members, self: selfPeerID},
 		eventLog, log).AuditEvery(stateAuditInterval, nil)
-	runStateReplicationBeat(ctx, reconciler, interval, log, wallTicker)
+	runStateReplicationBeat(ctx, reconciler, interval, log, beat.Wall)
 }
 
 // stateAuditInterval spaces the beat's audit of each (peer, space). The on-demand
@@ -77,7 +78,7 @@ type stateReconciler interface {
 
 // runStateReplicationBeat drives one reconcile per tick until ctx is done, over
 // the shared non-fatal cadence runner.
-func runStateReplicationBeat(ctx context.Context, reconciler stateReconciler, interval time.Duration, log *slog.Logger, newTicker tickerFunc) {
+func runStateReplicationBeat(ctx context.Context, reconciler stateReconciler, interval time.Duration, log *slog.Logger, newTicker beat.Ticker) {
 	cycle := func(ctx context.Context) error {
 		replicated, deferred, err := reconciler.ReconcileAll(ctx)
 		if err != nil {
@@ -88,7 +89,7 @@ func runStateReplicationBeat(ctx context.Context, reconciler stateReconciler, in
 		}
 		return nil
 	}
-	startBeat(ctx, log, newTicker, beat{
-		name: "personal-state replication", interval: interval, pass: cadencePass(ctx, cycle, log),
+	beat.Start(ctx, log, newTicker, beat.Beat{
+		Name: "personal-state replication", Interval: interval, Pass: beat.CadencePass(ctx, cycle, log),
 	})
 }
