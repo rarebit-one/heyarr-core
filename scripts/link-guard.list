@@ -1,0 +1,146 @@
+# What each binary may link (#757 step 2a, ADR-0107). Read by
+# scripts/link-guard.sh; see that file for the rules.
+#
+#   media <pkg>             heyarr's alone: cmd/mnemosyne must not link it
+#   personal <pkg>          Mnemosyne's alone: cmd/heyarr must not link it
+#   allow-mnemosyne <pkg>   a media package cmd/mnemosyne still links
+#   allow-heyarr <pkg>      a personal package cmd/heyarr still links
+#
+# <pkg> is relative to the module (internal/...); a trailing /... covers the
+# package and everything below it. A package both binaries are meant to share
+# is simply not listed. Every allow entry carries the reason it cannot go yet
+# and the follow-up that removes it; the script fails once an allowed package
+# is no longer linked, so the list only ever shrinks.
+
+# ---------------------------------------------------------------------------
+# heyarr's media stack
+# ---------------------------------------------------------------------------
+
+# The assembly, its controller service and its worker.
+media internal/app/heyarr/...
+# The peer role (`heyarr peer`). Mnemosyne serves the peer fabric from its
+# controller and runs no separate peer role.
+media internal/peer
+
+# Client-facing media surfaces.
+media internal/api/resources
+media internal/api/render
+media internal/api/mcp
+media internal/api/opds
+media internal/api/subsonic
+media internal/api/dlna
+media internal/api/relay
+media internal/api/weblogin
+media internal/media/hls
+media internal/media/thumbnail
+media internal/media/cover
+media internal/renderer
+media internal/domain/playback
+media internal/domain/renderroute
+media internal/domain/routing
+
+# Acquisition: providers, indexers, download clients, feeds, the scanner.
+media internal/providers/...
+media internal/indexers
+media internal/downloads
+media internal/webfeedparse
+media internal/scanner
+
+# Catalog convergence between heyarr sites (ADR-0073, ADR-0119).
+media internal/peer/catalogsync
+media internal/peer/siblingfanout
+
+# heyarr's own personal media state on the device: the Subsonic gateway over
+# playlists, starred and history (ADR-0051) and the Personal MCP (§73).
+media internal/device/gateway
+media internal/device/personalmcp
+
+# --- media packages Mnemosyne still links ----------------------------------
+
+# Mnemosyne's peer-membership routes and device tombstone (#762, #914) are
+# mounted from resources.API (personalsvc.peersAPI), and resources imports
+# the render, playback, routing and HLS/thumbnail machinery below.
+# TODO(#757 follow-up): move MountPeers and MountDeviceRevocation into their
+# own package and build personalsvc on it; the seven entries after this one
+# then go with it.
+allow-mnemosyne internal/api/resources
+allow-mnemosyne internal/api/render
+allow-mnemosyne internal/media/hls
+allow-mnemosyne internal/media/thumbnail
+allow-mnemosyne internal/domain/renderroute
+allow-mnemosyne internal/domain/routing
+# ...and renderer and playback reach Mnemosyne through the shared CLI as well
+# (internal/cli/renderers_cmd.go: `heyarr renderers`).
+# TODO(#757 follow-up): move heyarr's media commands (MediaCommands) out of
+# internal/cli into internal/app/heyarr.
+allow-mnemosyne internal/renderer
+allow-mnemosyne internal/domain/playback
+
+# persistence/catalog is one store for both services: it imports the scanner
+# and the provider registry (and both media and the content domain), and the
+# core reconciles libraries on both, as it did before the split.
+# TODO(#757 follow-up): split the media tables out of persistence/catalog,
+# and decide whether Mnemosyne should reconcile libraries at all.
+allow-mnemosyne internal/scanner
+allow-mnemosyne internal/providers
+# internal/api/http and internal/config import the provider registry too.
+
+# The shared `device` command carries `device gateway` and `device mcp` in
+# both trees (internal/cli/device_cmd.go, device_gateway_cmd.go), and the
+# CLI surface must not change in this step.
+# TODO(#757 follow-up): owner decision — drop `device gateway` and
+# `device mcp` from Mnemosyne's tree, or keep them shared.
+allow-mnemosyne internal/device/gateway
+allow-mnemosyne internal/device/personalmcp
+
+# Web login's cruciform-offload wake (internal/cli/cruciform_wake.go) is used
+# by the shared space and vault commands' custody path.
+# TODO(#757 follow-up): move the wake client out of api/weblogin into a
+# package both binaries may share, or into the CLI.
+allow-mnemosyne internal/api/weblogin
+
+# ---------------------------------------------------------------------------
+# Mnemosyne's personal-media service
+# ---------------------------------------------------------------------------
+
+# The assembly and its controller service.
+personal internal/app/mnemosyne/...
+
+# Vault blob upload and placement pins (ADR-0096, ADR-0107 #754).
+personal internal/api/vaultblob
+personal internal/api/vaultplacement
+
+# The vault codec and object reads (`mnemosyne vault`, ADR-0107 #754).
+personal internal/personalstate/vaultframe
+personal internal/personalstate/vaultread
+personal internal/personalstate/vaultref
+
+# Two-site placement between Mnemosyne siblings (ADR-0114).
+personal internal/peer/placementsync
+
+# --- personal packages heyarr still links ----------------------------------
+
+# personalstate/client, which heyarr's `space` commands use for its own media
+# state, imports vaultframe and vaultread; the vault CLI files that use
+# vaultref (internal/cli/vault_cmd.go, vault_ref_cmd.go) sit in the shared
+# CLI package.
+# TODO(#757 follow-up): split the vault reader out of personalstate/client
+# and move the vault commands into internal/app/mnemosyne.
+allow-heyarr internal/personalstate/vaultframe
+allow-heyarr internal/personalstate/vaultread
+allow-heyarr internal/personalstate/vaultref
+
+# persistence/catalog holds the placement pins and imports placementsync
+# (the placement planner).
+# TODO(#757 follow-up): move placement pins out of persistence/catalog.
+allow-heyarr internal/peer/placementsync
+
+# Not listed, and why:
+# - internal/api/enrol: device self-enrolment is the core's, mounted by both
+#   binaries (ADR-0067, ADR-0107).
+# - internal/personalstate/crdt: playlist, starred and history (heyarr's)
+#   share the package with drive and album (Mnemosyne's).
+#   TODO(#757 follow-up): split the drive and album kinds out, and list them
+#   as personal.
+# - internal/personalstate/custody, recipientkey, spacerecover and the rest
+#   of personalstate: the space and recover commands both binaries carry.
