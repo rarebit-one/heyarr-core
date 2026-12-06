@@ -19,6 +19,7 @@ import (
 	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaces"
 	"github.com/rarebit-one/heyarr-core/internal/testutil"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/apiharness"
 )
 
 // household is a user with one enrolled, management-authorised device whose
@@ -50,22 +51,22 @@ func (h *apiHarness) enrolUser(t *testing.T, name string) householdUser {
 	// The cert is read on two clocks: the controller's, which is the harness's
 	// fixed one, and the device store's, which the CLI under test opens on the
 	// wall clock. Issued at the fixed time with only the default lifetime, it
-	// expired on the wall clock once CertLifetime had passed since fixedTime.
+	// expired on the wall clock once CertLifetime had passed since apiharness.FixedTime.
 	// So it is issued where the controller expects it and lives long enough to
 	// still be valid on the wall clock as well.
-	lifetime := time.Since(h.clock.Now()) + enrolment.CertLifetime
-	cert, err := enrolment.SignCert(userPriv, dev.PublicKey, dev.EncryptionKeyString(), h.clock.Now(), lifetime)
+	lifetime := time.Since(h.Clock.Now()) + enrolment.CertLifetime
+	cert, err := enrolment.SignCert(userPriv, dev.PublicKey, dev.EncryptionKeyString(), h.Clock.Now(), lifetime)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ds.Enrol(cert); err != nil {
 		t.Fatal(err)
 	}
-	u, err := h.identities.EnrolUser(ctx, user.UserID(), name, "")
+	u, err := h.Identities.EnrolUser(ctx, user.UserID(), name, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.identities.EnrolDevice(ctx, cert, name+"-laptop"); err != nil {
+	if _, err := h.Identities.EnrolDevice(ctx, cert, name+"-laptop"); err != nil {
 		t.Fatal(err)
 	}
 	return householdUser{name: name, principal: u.PrincipalID, encKey: dev.EncryptionKeyString(), dir: dir, store: ds, userPriv: userPriv}
@@ -79,8 +80,8 @@ func (h *apiHarness) enrolUser(t *testing.T, name string) householdUser {
 // A non-owner's device cannot add anyone to an owned space.
 func TestSpaceMembersShareAndUnshare(t *testing.T) {
 	ctx := context.Background()
-	h := newAPIHarness(t, withAPIAuth, withWrapAuthorizer, withDeviceCredentials)
-	token, err := h.tokens.Create(ctx, "cli", []auth.Scope{auth.ScopeRead, auth.ScopeWrite, auth.ScopeAdmin}, nil)
+	h := newAPIHarness(t, apiharness.WithAPIAuth, apiharness.WithWrapAuthorizer, apiharness.WithDeviceCredentials)
+	token, err := h.Tokens.Create(ctx, "cli", []auth.Scope{auth.ScopeRead, auth.ScopeWrite, auth.ScopeAdmin}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestSpaceMembersShareAndUnshare(t *testing.T) {
 	}
 	// Bob still holds the key (nothing was rotated), but no new copy may be
 	// wrapped for his device: a re-wrap is refused with the membership code.
-	c, err := apiclient.New(apiclient.Options{Addr: h.server.URL, Token: token.Secret})
+	c, err := apiclient.New(apiclient.Options{Addr: h.Server.URL, Token: token.Secret})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +168,7 @@ func TestSpaceMembersShareAndUnshare(t *testing.T) {
 		t.Fatal("removing bob twice succeeded")
 	}
 	// A user with no enrolled device cannot be added.
-	if _, err := h.identities.EnrolUser(ctx, newUserKeyForTest(t), "carol", ""); err != nil {
+	if _, err := h.Identities.EnrolUser(ctx, newUserKeyForTest(t), "carol", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, stderr, err := h.run("space", "members", "add", spaceID, "--user", "carol", "--device-dir", alice.dir); err == nil ||
@@ -177,7 +178,7 @@ func TestSpaceMembersShareAndUnshare(t *testing.T) {
 
 	// An OWNED space — created from alice's device credential — admits
 	// membership changes from alice's device only.
-	owned, err := apiclient.New(apiclient.Options{Addr: h.server.URL, Device: alice.store})
+	owned, err := apiclient.New(apiclient.Options{Addr: h.Server.URL, Device: alice.store})
 	if err != nil {
 		t.Fatal(err)
 	}

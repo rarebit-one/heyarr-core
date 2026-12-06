@@ -10,6 +10,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
 	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 )
 
 // Target is a sibling to ask: its pinned identity and where to dial it, kept
@@ -22,7 +23,7 @@ type Target struct {
 // Asker puts one question to one sibling. An interface so the cycle can be
 // tested without standing up mTLS; [Client] is the real implementation.
 type Asker interface {
-	Ask(ctx context.Context, t Target, a Ask) (Offer, error)
+	Ask(ctx context.Context, t Target, a placementwire.Ask) (placementwire.Offer, error)
 }
 
 // LocalStore is this node's half of the exchange: what it took from each source,
@@ -31,18 +32,18 @@ type Asker interface {
 type LocalStore interface {
 	// TakenPlacements is what this node took from source inside the range, in
 	// hash order, as the source last offered it (Held is the SOURCE's).
-	TakenPlacements(ctx context.Context, source string, r Range) ([]Entry, error)
+	TakenPlacements(ctx context.Context, source string, r placementwire.Range) ([]placementwire.Entry, error)
 	// HeldClaim is every blob inside the range this node holds present: its
 	// complete claim about its own disk, sent to each source.
-	HeldClaim(ctx context.Context, r Range) ([]Entry, error)
+	HeldClaim(ctx context.Context, r placementwire.Range) ([]placementwire.Entry, error)
 	// ReplacePlacements makes the placements taken from source inside the
 	// range exactly entries, in one transaction, and says how many it added
 	// and removed.
-	ReplacePlacements(ctx context.Context, source string, r Range, entries []Entry) (added, removed int, err error)
+	ReplacePlacements(ctx context.Context, source string, r placementwire.Range, entries []placementwire.Entry) (added, removed int, err error)
 	// ConfirmOffered records that the source just restated it holds every
 	// blob this node took from it inside the range: the freshness GC's
 	// last-copy rule reads (ADR-0018).
-	ConfirmOffered(ctx context.Context, source string, r Range) error
+	ConfirmOffered(ctx context.Context, source string, r placementwire.Range) error
 }
 
 // Targets lists the siblings to ask this cycle.
@@ -132,7 +133,7 @@ func (p *Puller) Cycle(ctx context.Context) (Summary, error) {
 }
 
 func (p *Puller) askSibling(ctx context.Context, t Target, sum *Summary) error {
-	for _, r := range Ranges() {
+	for _, r := range placementwire.Ranges() {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
@@ -149,9 +150,9 @@ func (p *Puller) askSibling(ctx context.Context, t Target, sum *Summary) error {
 			held[i] = inventory.Entry{BlobHash: e.BlobHash, State: inventory.StatePresent, BytesPresent: e.Size}
 		}
 		now := p.now().UTC()
-		ask := Ask{Range: r, Digest: Digest(taken), ObservedAt: now}
+		ask := placementwire.Ask{Range: r, Digest: placementwire.Digest(taken), ObservedAt: now}
 		heldKey := t.Peer.PeerID + "\x00" + r.Lo
-		heldDigest := Digest(mine)
+		heldDigest := placementwire.Digest(mine)
 		p.mu.Lock()
 		last := p.sentHeld[heldKey]
 		resend := last.digest != heldDigest || now.Sub(last.at) >= claimRefresh
@@ -175,7 +176,7 @@ func (p *Puller) askSibling(ctx context.Context, t Target, sum *Summary) error {
 			// already took. A digest that says otherwise is the source being
 			// wrong, and keeping a stale set on its word would be worse.
 			return fmt.Errorf("%w: %s answered unchanged with digest %s, this node took %s",
-				ErrInvalid, t.Peer.PeerID, offer.Digest, ask.Digest)
+				placementwire.ErrInvalid, t.Peer.PeerID, offer.Digest, ask.Digest)
 		}
 		sum.Asked++
 		if resend {

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/rolelog"
 )
@@ -22,6 +24,20 @@ func TestHeyarrHasNoVaultCommand(t *testing.T) {
 	cmd.SetArgs([]string{"vault", "ls"})
 	if err := cmd.ExecuteContext(context.Background()); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Fatalf("heyarr vault: err = %v, want unknown command", err)
+	}
+
+	// The purge is still heyarr's: a media node that has not run it yet keeps
+	// the lever (#823, #957), and it is all heyarr's `vault` holds.
+	vault, _, err := NewRootCommand(cli.Options{}).Find([]string{"vault"})
+	if err != nil || vault.Name() != "vault" {
+		t.Fatalf("heyarr has no vault command: %v", err)
+	}
+	var names []string
+	for _, c := range vault.Commands() {
+		names = append(names, c.Name())
+	}
+	if len(names) != 1 || names[0] != "purge" {
+		t.Errorf("heyarr vault verbs = %v, want only purge", names)
 	}
 }
 
@@ -172,4 +188,41 @@ func TestHeyarrDeviceCarriesMCPAndGateway(t *testing.T) {
 			t.Errorf("heyarr device %s: found %v (err %v), want the command", sub, cmd.CommandPath(), err)
 		}
 	}
+}
+
+// TestHeyarrCarriesRenderersAndPlay: renderer discovery and control and `play`
+// are heyarr's (internal/app/heyarr/mediacmd, #955), wired into its root.
+func TestHeyarrCarriesRenderersAndPlay(t *testing.T) {
+	root := NewRootCommand(cli.Options{})
+	for _, path := range [][]string{
+		{"play"},
+		{"renderers", "discover"},
+		{"renderers", "pause"},
+		{"renderers", "resume"},
+		{"renderers", "stop"},
+		{"renderers", "seek"},
+		{"renderers", "status"},
+	} {
+		cmd, _, err := root.Find(path)
+		if err != nil || cmd.Name() != path[len(path)-1] {
+			t.Errorf("heyarr %s: found %q (err %v), want the command", strings.Join(path, " "), cmd.CommandPath(), err)
+		}
+	}
+}
+
+// TestNoCommandTakesATokenPositionally walks heyarr's whole tree, the media
+// commands included (internal/cli walks the shared ones): a credential as a
+// positional argument would be in the shell history, in `ps`, and in the CI
+// log.
+func TestNoCommandTakesATokenPositionally(t *testing.T) {
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		if strings.Contains(cmd.Use, "<token>") || strings.Contains(cmd.Use, "[token]") {
+			t.Errorf("%s takes a token as an argument: %q", cmd.CommandPath(), cmd.Use)
+		}
+		for _, child := range cmd.Commands() {
+			walk(child)
+		}
+	}
+	walk(NewRootCommand(cli.Options{}))
 }

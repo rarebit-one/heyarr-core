@@ -13,145 +13,51 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
-	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/testutil"
-	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/storefixture"
 )
 
-// integrityFixture is a config file plus a database and a store behind it, so
-// the CLI can be driven end to end rather than through a seam.
-type integrityFixture struct {
-	t          *testing.T
-	configPath string
-	dir        string
-	store      *cas.FS
-}
+// integrityFixture is the store fixture (internal/testutil/storefixture) with
+// the fsck tests' own helpers.
+type integrityFixture struct{ *storefixture.Fixture }
 
 func newIntegrityFixture(t *testing.T) *integrityFixture {
-	t.Helper()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "heyarr.yaml")
-	body := "data_dir: " + dir + "\npeer:\n  name: test\n  site: test-site\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	store, err := cas.OpenFS(filepath.Join(dir, "cas"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &integrityFixture{t: t, configPath: path, dir: dir, store: store}
-}
-
-// seed puts bytes in the store and, when tracked, records the blob and an asset
-// that references it. It goes through the real schema, so the reference count
-// the collector reads is the one the database computes.
-func (f *integrityFixture) seed(contents string, tracked bool) string {
-	f.t.Helper()
-	desc, err := f.store.Put(f.t.Context(), strings.NewReader(contents))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if !tracked {
-		return desc.Hash.String()
-	}
-
-	dbPath := filepath.Join(f.dir, "heyarr.db")
-	testdb.WriteMigrated(f.t, dbPath)
-	db, err := sqlite.Open(f.t.Context(), sqlite.Options{Path: dbPath})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	eventLog, err := events.New(events.Options{Writer: db.Writer(), Reader: db.Reader()})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	cat, err := catalog.New(catalog.Options{DB: db, Events: eventLog, PeerName: "test", PeerSite: "test-site"})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if _, err := cat.SelfPeer(f.t.Context()); err != nil {
-		f.t.Fatal(err)
-	}
-
-	const ts = "2026-08-20T00:00:00Z"
-	exec := func(query string, args ...any) {
-		f.t.Helper()
-		if _, err := db.Writer().ExecContext(f.t.Context(), query, args...); err != nil {
-			f.t.Fatalf("%s: %v", strings.SplitN(strings.TrimSpace(query), "\n", 2)[0], err)
-		}
-	}
-	id := desc.Hash.Hex()[:8]
-	exec(`INSERT INTO blobs (hash, size, first_seen_at) VALUES (?, ?, ?)`, desc.Hash.String(), desc.Size, ts)
-	exec(`INSERT INTO libraries (id, name, content_type, created_at) VALUES (?, ?, 'movie', ?)
-		ON CONFLICT (name) DO NOTHING`, "lib-"+id, "movies-"+id, ts)
-	exec(`INSERT INTO works (id, content_type, work_key, title, sort_title, created_at, updated_at)
-		VALUES (?, 'movie', ?, 'Seeded', 'seeded', ?, ?)`, "work-"+id, "movie:seeded:"+id, ts, ts)
-	exec(`INSERT INTO editions (id, work_id, edition_key, created_at) VALUES (?, ?, '', ?)`,
-		"edition-"+id, "work-"+id, ts)
-	exec(`INSERT INTO assets (id, edition_id, library_id, source_class, blob_hash, source_path,
-			role, filename, identification_source, created_at, updated_at)
-		VALUES (?, ?, ?, 'managed', ?, ?, 'primary', 'seeded.mkv', 'seeded', ?, ?)`,
-		"asset-"+id, "edition-"+id, "lib-"+id, desc.Hash.String(), "/seeded/"+id+".mkv", ts, ts)
-	return desc.Hash.String()
+	return &integrityFixture{storefixture.New(t)}
 }
 
 func (f *integrityFixture) dropAsset(hash string) {
-	f.t.Helper()
-	db, err := sqlite.Open(f.t.Context(), sqlite.Options{Path: filepath.Join(f.dir, "heyarr.db")})
+	f.T.Helper()
+	db, err := sqlite.Open(f.T.Context(), sqlite.Options{Path: filepath.Join(f.Dir, "heyarr.db")})
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.Writer().ExecContext(f.t.Context(),
+	if _, err := db.Writer().ExecContext(f.T.Context(),
 		`DELETE FROM assets WHERE blob_hash = ?`, hash); err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
-}
-
-func (f *integrityFixture) blobFile(hash string) string {
-	f.t.Helper()
-	hex := hash[len("blake3:"):]
-	var found string
-	err := filepath.WalkDir(f.store.Root(), func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		if d.Name() == hex && strings.Contains(path, filepath.Join("blobs", "blake3")) {
-			found = path
-		}
-		return nil
-	})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if found == "" {
-		f.t.Fatalf("no file in the store for %s", hash)
-	}
-	return found
 }
 
 func (f *integrityFixture) truncate(hash string, to int64) {
-	f.t.Helper()
-	path := f.blobFile(hash)
+	f.T.Helper()
+	path := f.BlobFile(hash)
 	if err := os.Chmod(path, 0o600); err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	if err := os.Truncate(path, to); err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 }
 
 func (f *integrityFixture) storeFiles() (files int, bytes int64) {
-	f.t.Helper()
-	if err := f.store.Walk(f.t.Context(), func(d cas.Descriptor) error {
+	f.T.Helper()
+	if err := f.Store.Walk(f.T.Context(), func(d cas.Descriptor) error {
 		files++
 		bytes += d.Size
 		return nil
 	}); err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	return files, bytes
 }
@@ -169,9 +75,9 @@ func normaliseIntegrity(s, root string) string {
 
 func TestFsckOnAHealthyStoreReportsNothing(t *testing.T) {
 	f := newIntegrityFixture(t)
-	f.seed("bytes that are exactly what they claim to be", true)
+	f.Seed("bytes that are exactly what they claim to be", true)
 
-	out, _, err := run(t, context.Background(), "--config", f.configPath, "fsck", "--deep")
+	out, _, err := run(t, context.Background(), "--config", f.ConfigPath, "fsck", "--deep")
 	if err != nil {
 		t.Fatalf("fsck on a healthy store failed: %v\n%s", err, out)
 	}
@@ -188,10 +94,10 @@ func TestFsckOnAHealthyStoreReportsNothing(t *testing.T) {
 // gets wired into cron and its silence starts being trusted.
 func TestFsckExitsNonZeroOnDamage(t *testing.T) {
 	f := newIntegrityFixture(t)
-	hash := f.seed("bytes an external tool will rewrite through a shared inode", true)
+	hash := f.Seed("bytes an external tool will rewrite through a shared inode", true)
 	f.truncate(hash, 5)
 
-	out, _, err := run(t, context.Background(), "--config", f.configPath, "fsck", "--deep")
+	out, _, err := run(t, context.Background(), "--config", f.ConfigPath, "fsck", "--deep")
 	if err == nil {
 		t.Fatalf("fsck exited 0 having found corruption:\n%s", out)
 	}
@@ -209,10 +115,10 @@ func TestFsckExitsNonZeroOnDamage(t *testing.T) {
 // Untracked bytes are waste, not damage, and must not fail the check.
 func TestFsckDoesNotFailOnReclaimableWaste(t *testing.T) {
 	f := newIntegrityFixture(t)
-	f.seed("catalogued bytes", true)
-	f.seed("bytes an ingest wrote and never committed", false)
+	f.Seed("catalogued bytes", true)
+	f.Seed("bytes an ingest wrote and never committed", false)
 
-	out, _, err := run(t, context.Background(), "--config", f.configPath, "fsck")
+	out, _, err := run(t, context.Background(), "--config", f.ConfigPath, "fsck")
 	if err != nil {
 		t.Fatalf("fsck failed on reclaimable waste, which is not damage: %v\n%s", err, out)
 	}
@@ -224,11 +130,11 @@ func TestFsckDoesNotFailOnReclaimableWaste(t *testing.T) {
 func TestFsckJSONShape(t *testing.T) {
 	f := newIntegrityFixture(t)
 	// Fixed contents, so the digests in the golden file are the real ones.
-	hash := f.seed("the bytes that get truncated", true)
-	f.seed("bytes with no catalog row", false)
+	hash := f.Seed("the bytes that get truncated", true)
+	f.Seed("bytes with no catalog row", false)
 	f.truncate(hash, 3)
 
-	out, _, err := run(t, context.Background(), "--config", f.configPath, "fsck", "--deep", "--json")
+	out, _, err := run(t, context.Background(), "--config", f.ConfigPath, "fsck", "--deep", "--json")
 	if err == nil {
 		t.Fatal("fsck --json exited 0 despite damage")
 	}
@@ -236,7 +142,7 @@ func TestFsckJSONShape(t *testing.T) {
 	if jsonErr := json.Unmarshal([]byte(out), &decoded); jsonErr != nil {
 		t.Fatalf("not valid JSON: %v\n%s", jsonErr, out)
 	}
-	testutil.Golden(t, "testdata/fsck.json", []byte(normaliseIntegrity(out, f.store.Root())))
+	testutil.Golden(t, "testdata/fsck.json", []byte(normaliseIntegrity(out, f.Store.Root())))
 }
 
 // ADR-0018: `heyarr gc` with no flags changes nothing. Asserted on the bytes
@@ -244,18 +150,18 @@ func TestFsckJSONShape(t *testing.T) {
 // certainly have deleted something.
 func TestGCWithNoFlagsChangesNothing(t *testing.T) {
 	f := newIntegrityFixture(t)
-	hash := f.seed("bytes whose only asset is about to go away", true)
+	hash := f.Seed("bytes whose only asset is about to go away", true)
 	f.dropAsset(hash)
 
 	// Start the grace window, then move well past it, so there is genuinely
 	// something an applying sweep would remove.
-	if _, _, err := run(t, context.Background(), "--config", f.configPath, "gc", "--apply"); err != nil {
+	if _, _, err := run(t, context.Background(), "--config", f.ConfigPath, "gc", "--apply"); err != nil {
 		t.Fatal(err)
 	}
 	filesBefore, bytesBefore := f.storeFiles()
 	rowsBefore := f.rowCounts()
 
-	out, _, err := run(t, context.Background(), "--config", f.configPath, "gc", "--grace", "1ns")
+	out, _, err := run(t, context.Background(), "--config", f.ConfigPath, "gc", "--grace", "1ns")
 	if err != nil {
 		t.Fatalf("gc: %v\n%s", err, out)
 	}
@@ -280,18 +186,18 @@ func TestGCWithNoFlagsChangesNothing(t *testing.T) {
 }
 
 func (f *integrityFixture) rowCounts() map[string]int {
-	f.t.Helper()
-	db, err := sqlite.Open(f.t.Context(), sqlite.Options{Path: filepath.Join(f.dir, "heyarr.db")})
+	f.T.Helper()
+	db, err := sqlite.Open(f.T.Context(), sqlite.Options{Path: filepath.Join(f.Dir, "heyarr.db")})
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
 	out := map[string]int{}
 	for _, table := range []string{"blobs", "assets", "replicas", "events", "quarantine"} {
 		var n int
 		// #nosec G202 -- table is a constant from this test, never input.
-		if err := db.Reader().QueryRowContext(f.t.Context(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
-			f.t.Fatalf("counting %s: %v", table, err)
+		if err := db.Reader().QueryRowContext(f.T.Context(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+			f.T.Fatalf("counting %s: %v", table, err)
 		}
 		out[table] = n
 	}
@@ -300,11 +206,11 @@ func (f *integrityFixture) rowCounts() map[string]int {
 
 func TestGCApplyFreesBytesOnlyPastTheWindow(t *testing.T) {
 	f := newIntegrityFixture(t)
-	hash := f.seed("bytes whose only asset goes away", true)
+	hash := f.Seed("bytes whose only asset goes away", true)
 	f.dropAsset(hash)
 
 	// First apply starts the window and must free nothing.
-	out, _, err := run(t, context.Background(), "--config", f.configPath,
+	out, _, err := run(t, context.Background(), "--config", f.ConfigPath,
 		"gc", "--apply", "--grace", "720h")
 	if err != nil {
 		t.Fatalf("gc --apply: %v\n%s", err, out)
@@ -317,7 +223,7 @@ func TestGCApplyFreesBytesOnlyPastTheWindow(t *testing.T) {
 	}
 
 	// A zero window makes the second sweep eligible without waiting.
-	if _, _, err := run(t, context.Background(), "--config", f.configPath,
+	if _, _, err := run(t, context.Background(), "--config", f.ConfigPath,
 		"gc", "--apply", "--grace", "1ns"); err != nil {
 		t.Fatal(err)
 	}
@@ -328,11 +234,11 @@ func TestGCApplyFreesBytesOnlyPastTheWindow(t *testing.T) {
 
 func TestGCJSONShape(t *testing.T) {
 	f := newIntegrityFixture(t)
-	hash := f.seed("bytes that lose their only reference", true)
+	hash := f.Seed("bytes that lose their only reference", true)
 	f.dropAsset(hash)
-	f.seed("bytes with no catalog row at all", false)
+	f.Seed("bytes with no catalog row at all", false)
 
-	out, _, err := run(t, context.Background(), "--config", f.configPath, "gc", "--json")
+	out, _, err := run(t, context.Background(), "--config", f.ConfigPath, "gc", "--json")
 	if err != nil {
 		t.Fatalf("gc --json: %v\n%s", err, out)
 	}
@@ -343,12 +249,12 @@ func TestGCJSONShape(t *testing.T) {
 	if decoded["dry_run"] != true {
 		t.Errorf("dry_run = %v in the default JSON output, want true", decoded["dry_run"])
 	}
-	testutil.Golden(t, "testdata/gc.json", []byte(normaliseIntegrity(out, f.store.Root())))
+	testutil.Golden(t, "testdata/gc.json", []byte(normaliseIntegrity(out, f.Store.Root())))
 }
 
 func TestGCRefusesContradictoryFlags(t *testing.T) {
 	f := newIntegrityFixture(t)
-	_, _, err := run(t, context.Background(), "--config", f.configPath, "gc", "--apply", "--dry-run=true")
+	_, _, err := run(t, context.Background(), "--config", f.ConfigPath, "gc", "--apply", "--dry-run=true")
 	if err == nil {
 		t.Fatal("--apply and --dry-run=true were both accepted")
 	}
@@ -359,7 +265,7 @@ func TestGCRefusesContradictoryFlags(t *testing.T) {
 
 func TestGCRefusesANegativeGraceWindow(t *testing.T) {
 	f := newIntegrityFixture(t)
-	if _, _, err := run(t, context.Background(), "--config", f.configPath,
+	if _, _, err := run(t, context.Background(), "--config", f.ConfigPath,
 		"gc", "--apply", "--grace", "-1h"); err == nil {
 		t.Fatal("a negative grace window was accepted")
 	}
@@ -371,12 +277,12 @@ func TestGCRefusesANegativeGraceWindow(t *testing.T) {
 func TestIntegrityCommandsMigrateAnUntouchedDataDir(t *testing.T) {
 	f := newIntegrityFixture(t)
 	for _, args := range [][]string{{"fsck"}, {"gc"}} {
-		out, _, err := run(t, context.Background(), append([]string{"--config", f.configPath}, args...)...)
+		out, _, err := run(t, context.Background(), append([]string{"--config", f.ConfigPath}, args...)...)
 		if err != nil {
 			t.Errorf("%v against a fresh data dir: %v\n%s", args, err, out)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(f.dir, "heyarr.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(f.Dir, "heyarr.db")); err != nil {
 		t.Errorf("no database was created: %v", err)
 	}
 }
@@ -389,10 +295,10 @@ func TestIntegrityCommandsMigrateAnUntouchedDataDir(t *testing.T) {
 // blob is reported unrepaired with the reason rather than quietly skipped.
 func TestFsckRepairSaysWhyItCouldNotRepair(t *testing.T) {
 	f := newIntegrityFixture(t)
-	hash := f.seed("bytes an external tool rewrote under a shared inode", true)
+	hash := f.Seed("bytes an external tool rewrote under a shared inode", true)
 	f.truncate(hash, 5)
 
-	out, _, err := run(t, context.Background(), "--config", f.configPath, "fsck", "--deep", "--repair")
+	out, _, err := run(t, context.Background(), "--config", f.ConfigPath, "fsck", "--deep", "--repair")
 	if err == nil {
 		t.Fatalf("fsck --repair exited 0 with the damage still there:\n%s", out)
 	}
@@ -417,9 +323,9 @@ func TestFsckRepairSaysWhyItCouldNotRepair(t *testing.T) {
 // printing an empty section.
 func TestFsckRepairOnAHealthyStoreRepairsNothing(t *testing.T) {
 	f := newIntegrityFixture(t)
-	f.seed("bytes that are exactly what they claim to be", true)
+	f.Seed("bytes that are exactly what they claim to be", true)
 
-	out, _, err := run(t, context.Background(), "--config", f.configPath, "fsck", "--deep", "--repair")
+	out, _, err := run(t, context.Background(), "--config", f.ConfigPath, "fsck", "--deep", "--repair")
 	if err != nil {
 		t.Fatalf("fsck --repair on a healthy store failed: %v\n%s", err, out)
 	}

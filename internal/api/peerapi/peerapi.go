@@ -91,9 +91,9 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
-	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
 )
 
 // Prefix is where the peer fabric's routes live. It is deliberately not
@@ -487,7 +487,7 @@ func (s *Server) routes() http.Handler {
 		// held claim, and pulls what it is offered from the content route
 		// above. The question travels the same way as the bytes, so a
 		// one-way-reachable pair still converges in the direction it can.
-		r.Post(strings.TrimPrefix(placementsync.Path, Prefix), s.handlePlacements)
+		r.Post(strings.TrimPrefix(placementwire.Path, Prefix), s.handlePlacements)
 		// What this node did with the acquire ops the CALLER signed (ADR-0119
 		// #924 amendment). A read for the origin's acquisition status, and
 		// nothing acts on it: the signals fan-out decides on ride the op-log.

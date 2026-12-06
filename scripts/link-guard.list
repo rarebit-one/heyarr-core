@@ -61,13 +61,6 @@ media internal/device/personalmcp
 
 # --- media packages Mnemosyne still links ----------------------------------
 
-# renderer and playback reach Mnemosyne through the shared CLI
-# (internal/cli/renderers_cmd.go: `heyarr renderers`).
-# TODO(#757 follow-up): move heyarr's media commands (MediaCommands) out of
-# internal/cli into internal/app/heyarr.
-allow-mnemosyne internal/renderer
-allow-mnemosyne internal/domain/playback
-
 # persistence/catalog is one store for both services, and it still holds the
 # provider-health and acquisition rows, which name the provider registry's
 # types: that is the one path left that links the registry into Mnemosyne.
@@ -89,7 +82,8 @@ personal internal/app/mnemosyne/...
 personal internal/api/vaultblob
 personal internal/api/vaultplacement
 
-# The vault codec and object reads (`mnemosyne vault`, ADR-0107 #754).
+# The vault codec and object reads (`mnemosyne vault`, ADR-0107 #754). Only
+# internal/app/mnemosyne/vaultcmd imports them (#957).
 personal internal/personalstate/vaultframe
 personal internal/personalstate/vaultread
 personal internal/personalstate/vaultref
@@ -100,27 +94,13 @@ personal internal/personalstate/vaultcrdt
 
 # Two-site placement between Mnemosyne siblings (ADR-0114).
 personal internal/peer/placementsync
+# ...and its store: offered and taken placements, status and drift (#958).
+personal internal/persistence/placementstore
 
 # --- personal packages heyarr still links ----------------------------------
 
-# personalstate/client, which heyarr's `space` commands use for its own media
-# state, imports vaultframe and vaultread; the vault CLI files that use
-# vaultref (internal/cli/vault_cmd.go, vault_ref_cmd.go) sit in the shared
-# CLI package.
-# TODO(#757 follow-up): split the vault reader out of personalstate/client
-# and move the vault commands into internal/app/mnemosyne.
-allow-heyarr internal/personalstate/vaultframe
-allow-heyarr internal/personalstate/vaultread
-allow-heyarr internal/personalstate/vaultref
-# ...and the same vault commands (internal/cli/vault_cmd.go) fold the drive,
-# so vaultcrdt comes along with them.
-# TODO(#957): goes with the vault commands' move.
-allow-heyarr internal/personalstate/vaultcrdt
-
-# persistence/catalog holds the placement pins and imports placementsync
-# (the placement planner).
-# TODO(#757 follow-up): move placement pins out of persistence/catalog.
-allow-heyarr internal/peer/placementsync
+# None: the vault commands left the shared CLI in #957, and the placement
+# store left persistence/catalog in #958.
 
 # Not listed, and why:
 # - internal/api/enrol: device self-enrolment is the core's, mounted by both
@@ -133,6 +113,10 @@ allow-heyarr internal/peer/placementsync
 #   shares; the shared space and device commands carry them on both binaries.
 # - internal/personalstate/custody, recipientkey, spacerecover and the rest
 #   of personalstate: the space and recover commands both binaries carry.
+# - fabric/peer/placementwire (outside internal/, so not checked here): the
+#   placement exchange's wire contract, decoded by the peer surface both
+#   binaries mount and asked in by placementsync (#958).
 # - internal/api/unwrapwake: the cruciform-offload wake's wire contract,
-#   served by web login (heyarr's) and called by the shared space and vault
-#   custody path in internal/cli (#956).
+#   served by web login (heyarr's) and called by the custody path in
+#   internal/cli that the shared space commands and Mnemosyne's vault
+#   commands both select through (#956, #957).

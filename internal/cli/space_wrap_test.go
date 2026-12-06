@@ -14,6 +14,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/auth"
 	"github.com/rarebit-one/heyarr-core/internal/deviceauth"
 	"github.com/rarebit-one/heyarr-core/internal/testutil"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/apiharness"
 )
 
 // ownDevice is another device of an enrolled user: its key directory and the
@@ -39,15 +40,15 @@ func (h *apiHarness) enrolAnotherDevice(t *testing.T, u householdUser, name stri
 		t.Fatal(err)
 	}
 	// Valid on both the harness's fixed clock and the wall clock, as in enrolUser.
-	lifetime := time.Since(h.clock.Now()) + enrolment.CertLifetime
-	cert, err := enrolment.SignCert(u.userPriv, dev.PublicKey, dev.EncryptionKeyString(), h.clock.Now(), lifetime)
+	lifetime := time.Since(h.Clock.Now()) + enrolment.CertLifetime
+	cert, err := enrolment.SignCert(u.userPriv, dev.PublicKey, dev.EncryptionKeyString(), h.Clock.Now(), lifetime)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ds.Enrol(cert); err != nil {
 		t.Fatal(err)
 	}
-	pinned, err := h.identities.EnrolDevice(context.Background(), cert, name)
+	pinned, err := h.Identities.EnrolDevice(context.Background(), cert, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +63,8 @@ func (h *apiHarness) enrolAnotherDevice(t *testing.T, u householdUser, name stri
 // revoked device of hers, and a missing or doubled selector are refused.
 func TestSpaceWrapGivesANewDeviceItsSpaces(t *testing.T) {
 	ctx := context.Background()
-	h := newAPIHarness(t, withAPIAuth, withWrapAuthorizer, withDeviceCredentials)
-	token, err := h.tokens.Create(ctx, "cli", []auth.Scope{auth.ScopeRead, auth.ScopeWrite, auth.ScopeAdmin}, nil)
+	h := newAPIHarness(t, apiharness.WithAPIAuth, apiharness.WithWrapAuthorizer, apiharness.WithDeviceCredentials)
+	token, err := h.Tokens.Create(ctx, "cli", []auth.Scope{auth.ScopeRead, auth.ScopeWrite, auth.ScopeAdmin}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func TestSpaceWrapGivesANewDeviceItsSpaces(t *testing.T) {
 	// Refusals: another user's device, a revoked device of hers, no selector,
 	// both selectors.
 	old := h.enrolAnotherDevice(t, alice, "alice-old-phone")
-	if _, err := h.identities.RevokeDevice(ctx, old.pinned.DeviceKey); err != nil {
+	if _, err := h.Identities.RevokeDevice(ctx, old.pinned.DeviceKey); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

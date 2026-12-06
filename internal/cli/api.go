@@ -400,3 +400,56 @@ func (c *ClientFlags) NewClient(ctx context.Context, configPath string) (*client
 // ResolveToken resolves the bearer token the flags, the environment or the
 // data directory name, in that order; "" when none does.
 func (c *ClientFlags) ResolveToken(cfg config.Config) (string, error) { return c.f.resolveToken(cfg) }
+
+// WithClient runs fn with the client the flags name, as every client command
+// here does.
+func (c *ClientFlags) WithClient(cmd *cobra.Command, configPath *string,
+	fn func(context.Context, *client.Client) error,
+) error {
+	return c.f.withClient(cmd, configPath, fn)
+}
+
+// RegisterPeer adds the --peer/--device-dir flags that turn a browse command
+// into a device-authenticated read of a remote peer (ADR-0048).
+func (c *ClientFlags) RegisterPeer(cmd *cobra.Command) { c.f.registerPeer(cmd) }
+
+// JSON reports whether --json was given.
+func (c *ClientFlags) JSON() bool { return c.f.asJSON }
+
+// ListFlags are the flags a paginated listing adds (--limit, --page-size), for
+// a command defined outside this package.
+type ListFlags struct{ f listFlags }
+
+// Register adds the flags to cmd.
+func (l *ListFlags) Register(cmd *cobra.Command) { l.f.register(cmd) }
+
+// Options are the client's list options the flags name.
+func (l *ListFlags) Options() client.ListOptions { return l.f.options() }
+
+// EmitJSON is emitJSON for a command defined outside this package: the one
+// --json encoding every command shares.
+func EmitJSON(w io.Writer, v any) error { return emitJSON(w, v) }
+
+// Table is the aligned human-output table for a command defined outside this
+// package.
+type Table struct{ t *table }
+
+// NewTable starts a table with the given header.
+func NewTable(header ...string) Table { return Table{t: newTable(header...)} }
+
+// Add appends a row.
+func (t Table) Add(cells ...string) { t.t.add(cells...) }
+
+// Render writes the table, or empty when it has no rows.
+func (t Table) Render(w io.Writer, empty string) error { return t.t.render(w, empty) }
+
+// Dash is dash for a command defined outside this package: an absent optional
+// value, rendered so an empty cell is not mistaken for an empty string.
+func Dash(s *string) string { return dash(s) }
+
+// Stamp is stamp for a command defined outside this package: a timestamp for
+// human output, in UTC and to the second.
+func Stamp(t time.Time) string { return stamp(t) }
+
+// StampPtr is Stamp for a timestamp that may be absent.
+func StampPtr(t *time.Time) string { return stampPtr(t) }
