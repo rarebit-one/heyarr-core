@@ -360,7 +360,7 @@ func SearchHandler(
 			ranked = append(ranked, acquisition.EvaluateAll(plausible, sc.Profile)...)
 			acquisition.SortRanked(ranked)
 		case sc.IsEpisode:
-			survivors, rejected := gateSeasonEpisode(considered, sc.Season, sc.Episode)
+			survivors, rejected := gateSeasonEpisode(considered, sc.Title, sc.Year, sc.Season, sc.Episode)
 			if len(rejected) > 0 {
 				log.Info("a search rejected releases that cannot contain the wanted episode",
 					"desired_item_id", payload.DesiredItemID,
@@ -489,16 +489,23 @@ func excludeBlocked(
 // alongside the quality rejections and "why was an S03 pack refused for an
 // S01E01 want" has an answer. It is never scored and never selectable.
 func gateSeasonEpisode(
-	candidates []acquisition.ReleaseCandidate, season, episode int,
+	candidates []acquisition.ReleaseCandidate, workTitle string, year, season, episode int,
 ) (survivors []acquisition.ReleaseCandidate, rejected []acquisition.Ranked) {
 	for _, c := range candidates {
 		rel := identification.ParseReleaseSeasonEpisode(c.Title)
 		reason, kept := acquisition.GateEpisode(season, episode, rel.Determined, rel.Season, rel.Episodes)
-		if kept {
-			survivors = append(survivors, c)
+		if !kept {
+			rejected = append(rejected, acquisition.RejectedByMatch(c, reason))
 			continue
 		}
-		rejected = append(rejected, acquisition.RejectedByMatch(c, reason))
+		if !identification.SeriesReleaseTitleMatches(c.Title, workTitle, year) {
+			rejected = append(rejected, acquisition.RejectedByMatch(c, acquisition.Reason{
+				Rule: "series.title", Section: acquisition.SectionMatch, Result: acquisition.ResultFail,
+				Detail: "the release name does not identify the requested series",
+			}))
+			continue
+		}
+		survivors = append(survivors, c)
 	}
 	return survivors, rejected
 }
@@ -594,7 +601,7 @@ func anyTakeable(
 		return false, err
 	}
 	considered, _ := excludeBlocked(candidates, blocked)
-	survivors, _ := gateSeasonEpisode(considered, sc.Season, sc.Episode)
+	survivors, _ := gateSeasonEpisode(considered, sc.Title, sc.Year, sc.Season, sc.Episode)
 	_, ok := acquisition.BestOver(acquisition.EvaluateAll(survivors, sc.Profile), sc.Held())
 	return ok, nil
 }

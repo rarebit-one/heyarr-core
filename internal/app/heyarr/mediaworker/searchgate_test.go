@@ -20,7 +20,7 @@ func TestGateSeasonEpisode(t *testing.T) {
 		{ID: "no-marker", Title: "Slow.Horses.1080p.WEB-DL.x265-GRP"},
 	}
 
-	survivors, rejected := gateSeasonEpisode(candidates, 1, 1)
+	survivors, rejected := gateSeasonEpisode(candidates, "Slow Horses", 0, 1, 1)
 
 	kept := map[string]bool{}
 	for _, s := range survivors {
@@ -66,7 +66,7 @@ func TestGateSeasonEpisodeNeverKeepsAWrongSeasonPack(t *testing.T) {
 			continue
 		}
 		title := "Slow.Horses.S0" + string(rune('0'+season)) + ".2160p.WEB-DL.x265-GRP"
-		survivors, _ := gateSeasonEpisode([]acquisition.ReleaseCandidate{{ID: "pack", Title: title}}, 1, 1)
+		survivors, _ := gateSeasonEpisode([]acquisition.ReleaseCandidate{{ID: "pack", Title: title}}, "Slow Horses", 0, 1, 1)
 		if len(survivors) != 0 {
 			t.Errorf("kept %q for an S01E01 want", title)
 		}
@@ -115,5 +115,16 @@ func TestGateROMPlatformIgnoresTheWantedTitle(t *testing.T) {
 	}
 	if len(rejected) != 1 || rejected[0].Evaluation.Reasons[0].Rule != acquisition.RulePlatformUndetermined {
 		t.Errorf("rejected %+v, want the untagged release as undetermined (its title is not evidence)", rejected)
+	}
+}
+
+func TestGateSeasonEpisodeRequiresSeriesTitle(t *testing.T) {
+	in := []acquisition.ReleaseCandidate{
+		{ID: "correct", Title: "Clockmaker.S01E01.1080p"},
+		{ID: "other", Title: "Clockmaker.and.Daughter.S01E01.1080p"},
+	}
+	kept, rejected := gateSeasonEpisode(in, "Clockmaker", 2010, 1, 1)
+	if len(kept) != 1 || kept[0].ID != "correct" || len(rejected) != 1 || rejected[0].Candidate.ID != "other" || rejected[0].Evaluation.Reasons[0].Rule != "series.title" {
+		t.Fatalf("kept=%+v rejected=%+v", kept, rejected)
 	}
 }
