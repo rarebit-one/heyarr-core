@@ -8,7 +8,7 @@ import (
 
 // A common indexer prepends its site to a release, separated from the name by
 // a dash. Strip only the explicit web address, never arbitrary title words.
-var releaseSitePrefix = regexp.MustCompile(`(?i)^\s*(?:https?://)?(?:www\.)?[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+\s+-\s+`)
+var releaseSitePrefix = regexp.MustCompile(`(?i)^\s*(?:(?:https?://)(?:www\.)?|www\.)[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+\s+-\s+`)
 
 // SeriesReleaseTitleMatches compares the complete name before the episode or
 // season marker with the requested series. A substring search hit is not proof
