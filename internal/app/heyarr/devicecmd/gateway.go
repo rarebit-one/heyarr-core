@@ -1,4 +1,4 @@
-package cli
+package devicecmd
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rarebit-one/heyarr-core/internal/buildinfo"
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/device/devicekeys"
 	"github.com/rarebit-one/heyarr-core/internal/device/gateway"
@@ -31,7 +32,7 @@ const GatewayPasswordEnvVar = "HEYARR_GATEWAY_PASSWORD" // #nosec G101 -- the na
 // not ask again mid-listen, and a forgotten one does not hold them for ever.
 const GatewayUnlockTTL = 12 * time.Hour
 
-// newDeviceGatewayCommand runs the device-side compatibility gateway (§70, §73,
+// Gateway runs the device-side compatibility gateway (§70, §73,
 // ADR-0051) on this machine.
 //
 // It is a Subsonic server the user points a STOCK app at as its one origin. It
@@ -39,9 +40,9 @@ const GatewayUnlockTTL = 12 * time.Hour
 // device decrypts locally, and proxies the library and stream methods to the
 // controller. Like `device mcp` it is a CLIENT concern: the decrypt happens here,
 // on the device, and the controller only ever sees ciphertext (§72).
-func newDeviceGatewayCommand(_ Options, dir *string) *cobra.Command {
+func Gateway(_ cli.Options, dir *string) *cobra.Command {
 	var (
-		flags            clientFlags
+		flags            cli.ClientFlags
 		configPath       string
 		listen           string
 		controllerURL    string
@@ -84,13 +85,13 @@ reads ` + devicekeys.PassphraseFileEnvVar + ` when it is set).`,
 			if err != nil {
 				return err
 			}
-			token, err := flags.resolveToken(cfg)
+			token, err := flags.ResolveToken(cfg)
 			if err != nil {
 				return err
 			}
 			if token == "" {
 				return errors.New("the gateway needs a controller bearer token to proxy the library — " +
-					"set " + TokenEnvVar + ", --token-file, or a cli.token in the data directory")
+					"set " + cli.TokenEnvVar + ", --token-file, or a cli.token in the data directory")
 			}
 			base, err := resolveControllerURL(controllerURL, cfg)
 			if err != nil {
@@ -100,38 +101,20 @@ reads ` + devicekeys.PassphraseFileEnvVar + ` when it is set).`,
 			if err != nil {
 				return err
 			}
-			apiClient, err := flags.newClient(cmd.Context(), configPath)
+			apiClient, err := flags.NewClient(cmd.Context(), configPath)
 			if err != nil {
 				return err
 			}
 			// Resolve the device dir once so the cruciform pairing file and wake use the
 			// same directory the custody backend loads its key from.
-			deviceDir, err := resolveDeviceDir(*dir)
+			deviceDir, err := cli.ResolveDeviceDir(*dir)
 			if err != nil {
 				return err
 			}
-			custOpts := custody.Options{
-				Backend:           cfg.Vault.Unwrapper,
-				DeviceDir:         deviceDir,
-				YubiKeySocket:     cfg.Vault.YubiKey.Socket,
-				YubiKeyPIN:        pinFromFileOrEnv(cfg.Vault.YubiKey.PINFile, VaultYubiKeyPINEnvVar, "vault.yubikey.pin_file"),
-				TPMSealedKeyFile:  cfg.Vault.TPM.SealedKeyFile,
-				TPMDevice:         cfg.Vault.TPM.Device,
-				TPMPIN:            pinFromFileOrEnv(cfg.Vault.TPM.PINFile, VaultTPMPINEnvVar, "vault.tpm.pin_file"),
-				CruciformPairFile: cruciformPairFile(cfg.Vault.Cruciform.PairFile, deviceDir),
+			custOpts, err := cli.DeviceCustodyOptions(cfg, deviceDir, cmd.ErrOrStderr())
+			if err != nil {
+				return err
 			}
-			// The gateway serves unwraps for the Personal MCP, so it wires the offload
-			// away-path wake too (nil for other backends / an un-enrolled device).
-			if custOpts.Backend == custody.Cruciform {
-				custOpts.CruciformWakeFailed = warnWakeFailedOn(cmd.ErrOrStderr())
-				custOpts.CruciformWake, err = buildCruciformWake(cfg, deviceDir)
-				if err != nil {
-					return err
-				}
-			}
-			// A custody device's own key is unlocked now, so the passphrase prompt
-			// comes before the gateway serves rather than inside a request, and
-			// is held for --unlock-ttl (void-which-binds-go ADR-0021).
 			if custOpts.Backend == "" || custOpts.Backend == custody.Software {
 				if unlockTTL <= 0 {
 					return errors.New("--unlock-ttl must be positive")
@@ -165,7 +148,7 @@ reads ` + devicekeys.PassphraseFileEnvVar + ` when it is set).`,
 			return serveGateway(cmd.Context(), cmd.ErrOrStderr(), listen, srv.Handler())
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&configPath, "config", "", "controller config, to fetch your encrypted personal state (§73)")
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:4040", "address to serve the gateway on")
 	cmd.Flags().StringVar(&controllerURL, "controller-url", "",

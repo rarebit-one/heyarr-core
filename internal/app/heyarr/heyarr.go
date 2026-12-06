@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/devicecmd"
 	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/mediasvc"
 	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/mediaworker"
 	"github.com/rarebit-one/heyarr-core/internal/cli"
@@ -29,7 +30,10 @@ func Main() { cli.Main(NewRootCommand) }
 // NewRootCommand builds heyarr's full command tree.
 func NewRootCommand(opts cli.Options) *cobra.Command {
 	return cli.NewRoot(opts, cli.Heyarr, func(opts cli.Options, configPath *string) []*cobra.Command {
-		cmds := append(cli.CommonCommands(opts, configPath), cli.MediaCommands(opts, configPath)...)
+		// heyarr's `device` tree carries `device mcp` and `device gateway`,
+		// which serve its media state; Mnemosyne's does not (#757).
+		cmds := append(cli.CommonCommands(opts, configPath, devicecmd.MCP, devicecmd.Gateway),
+			cli.MediaCommands(opts, configPath)...)
 		return append(cmds,
 			newRoleCommand("controller",
 				"Own coordinated mutable state: catalog, policy, jobs, API", opts, configPath, rolesController),

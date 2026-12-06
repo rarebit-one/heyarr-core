@@ -2,8 +2,9 @@
 // database and the real encrypted personal-state API — and a REAL device decrypt
 // path. Nothing on the invariant-critical path is mocked: each CRDT type is
 // genuinely encrypted client-side, pushed as ciphertext, and decrypted on the
-// device by the production personalStateReader. The decisive assertion is over
-// the CIPHERTEXT AT REST — the exact bytes the controller stores for these
+// device by the production SpaceReader — the decrypt path heyarr's Personal MCP
+// reads through (its adapter is internal/app/heyarr/devicecmd). The decisive
+// assertion is over the CIPHERTEXT AT REST — the exact bytes the controller stores for these
 // spaces' changes — which must never contain the personal-state plaintext
 // (Invariant 6, §72), mirroring the gateway's own boundary test.
 package cli
@@ -276,12 +277,12 @@ func (h *psHarness) assertNoPlaintextAtRest(spaceID string, secrets ...string) {
 	}
 }
 
-func (h *psHarness) reader() personalStateReader {
+func (h *psHarness) reader() SpaceReader {
 	cust, err := custody.Select(custody.Options{DeviceDir: h.deviceDir})
 	if err != nil {
 		h.t.Fatalf("selecting software custody: %v", err)
 	}
-	return personalStateReader{ctx: h.ctx, c: h.client, cust: cust}
+	return NewSpaceReader(h.ctx, h.client, cust)
 }
 
 // TestPersonalMCPReaderStarredIsDecryptedOnDevice: a genuinely-encrypted starred
@@ -325,18 +326,18 @@ func TestPersonalMCPReaderHistoryIsDecryptedOnDevice(t *testing.T) {
 	}
 	pushChanges(h, spaceID, changes)
 
-	hist, err := h.reader().History(spaceID)
+	hist, err := h.reader().PlayLog(spaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hist.NowPlaying != "tr:SECRET-bravo" {
-		t.Errorf("NowPlaying = %q, want tr:SECRET-bravo", hist.NowPlaying)
+	if now, _ := hist.NowPlaying(); now != "tr:SECRET-bravo" {
+		t.Errorf("NowPlaying = %q, want tr:SECRET-bravo", now)
 	}
-	if len(hist.Recent) == 0 || hist.Recent[0] != "tr:SECRET-bravo" {
-		t.Errorf("Recent[0] = %v, want tr:SECRET-bravo first", hist.Recent)
+	if recent := hist.Recent(); len(recent) == 0 || recent[0].ID != "tr:SECRET-bravo" {
+		t.Errorf("Recent = %+v, want tr:SECRET-bravo first", recent)
 	}
-	if len(hist.Frequent) == 0 || hist.Frequent[0].ID != "tr:SECRET-alpha" || hist.Frequent[0].Count != 2 {
-		t.Errorf("Frequent[0] = %+v, want tr:SECRET-alpha count 2", hist.Frequent)
+	if frequent := hist.Frequent(); len(frequent) == 0 || frequent[0].ID != "tr:SECRET-alpha" || frequent[0].Count != 2 {
+		t.Errorf("Frequent = %+v, want tr:SECRET-alpha count 2 first", frequent)
 	}
 	h.assertNoPlaintextAtRest(spaceID, "tr:SECRET-alpha", "tr:SECRET-bravo")
 }
@@ -354,10 +355,11 @@ func TestPersonalMCPReaderReadingPositionIsDecryptedOnDevice(t *testing.T) {
 	changes = append(changes, pos.Set("pub:SECRET-dune", "epubcfi(/6/SECRET-14)"))
 	pushChanges(h, spaceID, changes)
 
-	got, err := h.reader().ReadingPositions(spaceID)
+	positions, err := h.reader().ReadingPositions(spaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := positions.All()
 	if len(got) != 1 || got[0].PubID != "pub:SECRET-dune" || got[0].Position != "epubcfi(/6/SECRET-14)" {
 		t.Errorf("ReadingPositions = %+v, want the latest position for pub:SECRET-dune", got)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -108,5 +109,30 @@ func TestMnemosyneRolesStartAndStopCleanly(t *testing.T) {
 				t.Fatalf("%s did not exit within 30s of cancellation\n%s", tc.role, errb.String())
 			}
 		})
+	}
+}
+
+// TestMnemosyneDeviceHasNoMCPOrGateway: `device mcp` and `device gateway` serve
+// heyarr's media state (playlists, starred, history), so Mnemosyne's `device`
+// tree does not carry them (#757) — and cmd/mnemosyne does not link them
+// (scripts/link-guard.list). The rest of `device` is shared.
+func TestMnemosyneDeviceHasNoMCPOrGateway(t *testing.T) {
+	root := NewRootCommand(cli.Options{})
+	device, _, err := root.Find([]string{"device"})
+	if err != nil || device.Name() != "device" {
+		t.Fatalf("mnemosyne has no device command: %v", err)
+	}
+	var names []string
+	for _, c := range device.Commands() {
+		names = append(names, c.Name())
+		if c.Name() == "mcp" || c.Name() == "gateway" {
+			t.Errorf("mnemosyne device carries %q", c.Name())
+		}
+	}
+	// The shared subcommands are all still there.
+	for _, want := range []string{"generate", "list", "show", "remove", "revoke", "seal-tpm", "pair-offload", "enrol"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("mnemosyne device lacks %q (has %v)", want, names)
+		}
 	}
 }

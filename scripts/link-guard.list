@@ -51,7 +51,9 @@ media internal/peer/catalogsync
 media internal/peer/siblingfanout
 
 # heyarr's own personal media state on the device: the Subsonic gateway over
-# playlists, starred and history (ADR-0051) and the Personal MCP (§73).
+# playlists, starred and history (ADR-0051) and the Personal MCP (§73). Their
+# commands are heyarr's alone (internal/app/heyarr/devicecmd); Mnemosyne's
+# `device` tree does not carry them (owner decision, 2026-12-06).
 media internal/device/gateway
 media internal/device/personalmcp
 
@@ -84,14 +86,6 @@ allow-mnemosyne internal/domain/playback
 allow-mnemosyne internal/scanner
 allow-mnemosyne internal/providers
 # internal/api/http and internal/config import the provider registry too.
-
-# The shared `device` command carries `device gateway` and `device mcp` in
-# both trees (internal/cli/device_cmd.go, device_gateway_cmd.go), and the
-# CLI surface must not change in this step.
-# TODO(#757 follow-up): owner decision — drop `device gateway` and
-# `device mcp` from Mnemosyne's tree, or keep them shared.
-allow-mnemosyne internal/device/gateway
-allow-mnemosyne internal/device/personalmcp
 
 # Web login's cruciform-offload wake (internal/cli/cruciform_wake.go) is used
 # by the shared space and vault commands' custody path.

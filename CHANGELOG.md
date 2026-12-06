@@ -403,6 +403,12 @@ stable.
   profile with `vault.enabled=false`.
 
 ### Upgrading
+- **`mnemosyne device gateway` and `mnemosyne device mcp` are gone** (#757).
+  Both serve heyarr's media state — the Subsonic gateway over playlists,
+  starred and history (ADR-0051) and the Personal MCP's reads (§73) — so they
+  are now heyarr's alone: `heyarr device gateway` and `heyarr device mcp` are
+  unchanged, and the rest of `mnemosyne device` is too. A Mnemosyne host that
+  ran either should run it from the `heyarr` binary instead.
 - **`heyarr` runs only the media profile** (#757). The controller is now a
   profile-neutral core plus one service per binary, and `cmd/heyarr` links
   only heyarr's. `heyarr controller|worker|peer|all` therefore refuses a
