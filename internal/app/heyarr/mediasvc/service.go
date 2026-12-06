@@ -62,6 +62,12 @@ func New() Service { return Service{} }
 // Discovery announces heyarr as `_heyarr._tcp` (ADR-0094, #758).
 func (Service) Discovery() discovery.Service { return discovery.ServiceMedia }
 
+// PeerFanOut answers a sibling asking what this node did with the acquire ops
+// it signed: media fan-out (ADR-0119), heyarr's alone.
+func (Service) PeerFanOut(d service.PeerDeps) peerapi.FanOutSource {
+	return fanOutAnswers{cat: d.Catalog, site: d.Config.Peer.Site}
+}
+
 // PrepareSchema converges the rows heyarr's configuration owns, after the core
 // has migrated: the `libraries:` block becomes libraries and library roots with
 // a scan queued for each, and the default quality profiles are seeded (§62).
