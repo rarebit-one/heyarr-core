@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/client"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/protocol"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaces"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/statesync"
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultcrdt"
 )
 
 // album_bridge_test.go is the Phase 3 (#756) end-to-end proof for the album kind,
@@ -24,15 +24,15 @@ import (
 // side is untouched: the store keys opaque changes and snapshots by space and
 // never learns which kind a space holds (Invariant 6).
 
-func photoFixture(manifestPair, hashPair string) crdt.PhotoManifest {
-	return crdt.PhotoManifest{
+func photoFixture(manifestPair, hashPair string) vaultcrdt.PhotoManifest {
+	return vaultcrdt.PhotoManifest{
 		Manifest: validBlob(manifestPair), Thumbnail: validBlob("e" + manifestPair[:1]),
 		Sidecar: validBlob("f" + manifestPair[:1]), PlaintextHash: validBlob(hashPair),
 		Width: 4000, Height: 3000, TakenAt: 1_700_000_000,
 	}
 }
 
-func encodeResolved(t *testing.T, a *crdt.Albums) string {
+func encodeResolved(t *testing.T, a *vaultcrdt.Albums) string {
 	t.Helper()
 	var b bytes.Buffer
 	for _, ra := range a.Resolved() {
@@ -65,8 +65,8 @@ func TestAlbumCreatedOnOneDeviceReadsBackOnAnother(t *testing.T) {
 
 	// Device A: every local write becomes one opaque change in the peer's store,
 	// parented on the heads it saw.
-	albumsA := crdt.NewAlbums()
-	ship := func(c crdt.AlbumChange, err error) {
+	albumsA := vaultcrdt.NewAlbums()
+	ship := func(c vaultcrdt.AlbumChange, err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +92,7 @@ func TestAlbumCreatedOnOneDeviceReadsBackOnAnother(t *testing.T) {
 	ship(ib, err)
 	ship(albumsA.AddItem("alb-1", pC))
 	ship(albumsA.SetCover("alb-1", pB.Manifest))
-	ship(albumsA.MoveItem("alb-1", crdt.WriteKey{At: ib.At, Writer: ib.Writer}, crdt.AlbumPosStep/2))
+	ship(albumsA.MoveItem("alb-1", vaultcrdt.WriteKey{At: ib.At, Writer: ib.Writer}, vaultcrdt.AlbumPosStep/2))
 
 	// THE INVARIANT: what the peer stores is ciphertext. No title, caption,
 	// manifest id or plaintext hash appears in any stored row.
@@ -116,11 +116,11 @@ func TestAlbumCreatedOnOneDeviceReadsBackOnAnother(t *testing.T) {
 	if err := mgrB.Open(sp.ID, wrappedFor(t, wrapped, rb.ID), ub); err != nil {
 		t.Fatalf("B.Open: %v", err)
 	}
-	decoded, err := statesync.DecodeAllChanges[crdt.AlbumChange](mgrB, stored)
+	decoded, err := statesync.DecodeAllChanges[vaultcrdt.AlbumChange](mgrB, stored)
 	if err != nil {
 		t.Fatalf("B.DecodeAllChanges: %v", err)
 	}
-	albumsB := crdt.NewAlbums()
+	albumsB := vaultcrdt.NewAlbums()
 	if rejected := albumsB.ApplyReport(decoded...); len(rejected) != 0 {
 		t.Fatalf("B rejected %d of A's changes as malformed", len(rejected))
 	}
@@ -138,7 +138,7 @@ func TestAlbumCreatedOnOneDeviceReadsBackOnAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := statesync.EncodeAlbumSnapshot(mgrB, sp.ID, heads, albumsB)
+	snap, err := statesync.EncodeSnapshotOf(mgrB, sp.ID, heads, albumsB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestAlbumCreatedOnOneDeviceReadsBackOnAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fromSnap, err := statesync.DecodeAlbumSnapshot(mgrB, storedSnap)
+	fromSnap, err := statesync.DecodeSnapshotWith(mgrB, storedSnap, vaultcrdt.AlbumsFromSnapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestAlbumCreatedOnOneDeviceReadsBackOnAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tailDecoded, err := statesync.DecodeAllChanges[crdt.AlbumChange](mgrB, tail)
+	tailDecoded, err := statesync.DecodeAllChanges[vaultcrdt.AlbumChange](mgrB, tail)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -45,6 +45,8 @@ media internal/indexers
 media internal/downloads
 media internal/webfeedparse
 media internal/scanner
+# The scanner's store: scan runs and the fingerprint cache (#959).
+media internal/persistence/scanstore
 
 # Catalog convergence between heyarr sites (ADR-0073, ADR-0119).
 media internal/peer/catalogsync
@@ -66,20 +68,13 @@ media internal/device/personalmcp
 allow-mnemosyne internal/renderer
 allow-mnemosyne internal/domain/playback
 
-# persistence/catalog is one store for both services: it imports the scanner
-# and the provider registry (and both media and the content domain). Library
-# reconcile and quality-profile seeding are heyarr's alone now (#961), so the
-# catalog is the only path left that links them into Mnemosyne.
-# TODO(#959): split the media tables out of persistence/catalog.
-allow-mnemosyne internal/scanner
+# persistence/catalog is one store for both services, and it still holds the
+# provider-health and acquisition rows, which name the provider registry's
+# types; internal/config imports the registry for the providers block too.
+# The scan store (scan runs and the fingerprint cache) left the catalog for
+# internal/persistence/scanstore, so the scanner is heyarr's alone (#959).
+# TODO(#959): split the remaining media tables out of persistence/catalog.
 allow-mnemosyne internal/providers
-# internal/api/http and internal/config import the provider registry too.
-
-# Web login's cruciform-offload wake (internal/cli/cruciform_wake.go) is used
-# by the shared space and vault commands' custody path.
-# TODO(#757 follow-up): move the wake client out of api/weblogin into a
-# package both binaries may share, or into the CLI.
-allow-mnemosyne internal/api/weblogin
 
 # ---------------------------------------------------------------------------
 # Mnemosyne's personal-media service
@@ -97,6 +92,10 @@ personal internal/personalstate/vaultframe
 personal internal/personalstate/vaultread
 personal internal/personalstate/vaultref
 
+# The vault drive and the albums over it, the CRDT kinds a vault space holds
+# (ADR-0095, ADR-0113, #960).
+personal internal/personalstate/vaultcrdt
+
 # Two-site placement between Mnemosyne siblings (ADR-0114).
 personal internal/peer/placementsync
 
@@ -111,6 +110,10 @@ personal internal/peer/placementsync
 allow-heyarr internal/personalstate/vaultframe
 allow-heyarr internal/personalstate/vaultread
 allow-heyarr internal/personalstate/vaultref
+# ...and the same vault commands (internal/cli/vault_cmd.go) fold the drive,
+# so vaultcrdt comes along with them.
+# TODO(#957): goes with the vault commands' move.
+allow-heyarr internal/personalstate/vaultcrdt
 
 # persistence/catalog holds the placement pins and imports placementsync
 # (the placement planner).
@@ -123,9 +126,11 @@ allow-heyarr internal/peer/placementsync
 # - internal/api/trust: peer membership and the device tombstone, mounted by
 #   heyarr's resource API and by Mnemosyne's personal service (#954);
 #   internal/api/paging is the collection envelope both share.
-# - internal/personalstate/crdt: playlist, starred and history (heyarr's)
-#   share the package with drive and album (Mnemosyne's).
-#   TODO(#757 follow-up): split the drive and album kinds out, and list them
-#   as personal.
+# - internal/personalstate/crdt: playlist, starred, history and reading
+#   position (heyarr's media state), and the composite snapshot every kind
+#   shares; the shared space and device commands carry them on both binaries.
 # - internal/personalstate/custody, recipientkey, spacerecover and the rest
 #   of personalstate: the space and recover commands both binaries carry.
+# - internal/api/unwrapwake: the cruciform-offload wake's wire contract,
+#   served by web login (heyarr's) and called by the shared space and vault
+#   custody path in internal/cli (#956).

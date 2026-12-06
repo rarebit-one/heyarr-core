@@ -1,4 +1,4 @@
-package crdt
+package vaultcrdt
 
 // album.go is the client-side, plaintext merge logic for a photo ALBUM — the
 // first Mnemosyne-only personal-state kind (issue #756, epic #733) and the sixth
@@ -70,6 +70,8 @@ import (
 	"strings"
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
+
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 )
 
 // ErrInvalidAlbumChange rejects an [AlbumChange] that is not well-formed BEFORE it
@@ -85,26 +87,26 @@ const AlbumPosStep uint64 = 1 << 16
 
 // WriteKey is the exported spelling of a write's (At, Writer) total-order key —
 // the identity an [AlbumChange] uses to name the item (the add) it removes or
-// moves. It is the same total order [posKey] gives the drive and the reading
+// moves. It is the same total order [crdt.PosKey] gives the drive and the reading
 // position; it is a distinct type so its wire form is the lowercase `at` /
 // `writer` the rest of the album change uses.
 type WriteKey struct {
-	At     uint64 `json:"at,omitempty"`
-	Writer PosTag `json:"writer,omitempty"`
+	At     uint64      `json:"at,omitempty"`
+	Writer crdt.PosTag `json:"writer,omitempty"`
 }
 
-func (k WriteKey) key() posKey  { return posKey(k) }
-func (k WriteKey) isZero() bool { return k == WriteKey{} }
-func keyOf(k posKey) WriteKey   { return WriteKey(k) }
+func (k WriteKey) key() crdt.PosKey { return crdt.PosKey(k) }
+func (k WriteKey) isZero() bool     { return k == WriteKey{} }
+func keyOf(k crdt.PosKey) WriteKey  { return WriteKey(k) }
 
 // fmtKey spells a key as "<at>:<writer>" for Encode.
-func fmtKey(k posKey) string { return fmt.Sprintf("%d:%s", k.At, k.Writer) }
+func fmtKey(k crdt.PosKey) string { return fmt.Sprintf("%d:%s", k.At, k.Writer) }
 
-func (k posKey) isZero() bool { return k == posKey{} }
+func isZeroKey(k crdt.PosKey) bool { return k == crdt.PosKey{} }
 
 // covers reports whether a tombstone at k hides the write w: a set tombstone
 // strictly newer than the write (the drive's put-vs-delete rule).
-func (k posKey) covers(w posKey) bool { return !k.isZero() && k.greater(w) }
+func covers(k, w crdt.PosKey) bool { return !isZeroKey(k) && k.Greater(w) }
 
 // PhotoManifest is the photo object an album item carries: where the photo's
 // bytes are, and what the device needs to render and dedupe it without opening
@@ -198,7 +200,7 @@ type AlbumChange struct {
 	Caption string         `json:"caption,omitempty"` // AlbumOpSetCaption only
 	Cover   string         `json:"cover,omitempty"`   // AlbumOpSetCover only
 	At      uint64         `json:"at"`                // this write's Lamport counter
-	Writer  PosTag         `json:"writer"`            // this write's unique tie-break identity
+	Writer  crdt.PosTag    `json:"writer"`            // this write's unique tie-break identity
 	// Base is the add key of the item this change targets (remove and move); zero
 	// for every other op.
 	Base WriteKey `json:"base"`
@@ -327,7 +329,7 @@ func (c AlbumChange) only(allowed albumField) error {
 type albumReg struct {
 	set   bool
 	value string
-	key   posKey
+	key   crdt.PosKey
 }
 
 // join is the register's lattice join: the greater key wins, and a fully tied key
@@ -338,9 +340,9 @@ func (r albumReg) join(o albumReg) albumReg {
 		return r
 	case !r.set:
 		return o
-	case r.key.greater(o.key):
+	case r.key.Greater(o.key):
 		return r
-	case o.key.greater(r.key):
+	case o.key.Greater(r.key):
 		return o
 	case r.value >= o.value:
 		return r
@@ -374,14 +376,14 @@ func joinItem(a, b albumItem) albumItem {
 // albumMove is the position register a move writes against an item key.
 type albumMove struct {
 	pos uint64
-	key posKey
+	key crdt.PosKey
 }
 
 func (m albumMove) join(o albumMove) albumMove {
-	if m.key.greater(o.key) {
+	if m.key.Greater(o.key) {
 		return m
 	}
-	if o.key.greater(m.key) {
+	if o.key.Greater(m.key) {
 		return o
 	}
 	if m.pos >= o.pos {
@@ -394,21 +396,21 @@ func (m albumMove) join(o albumMove) albumMove {
 // The resolved album is derived from it, never stored, so two converged records
 // are equal.
 type albumRecord struct {
-	createKey posKey
-	delKey    posKey
+	createKey crdt.PosKey
+	delKey    crdt.PosKey
 	title     albumReg
 	caption   albumReg
 	cover     albumReg
-	items     map[posKey]albumItem
-	removed   map[posKey]struct{}
-	moves     map[posKey]albumMove
+	items     map[crdt.PosKey]albumItem
+	removed   map[crdt.PosKey]struct{}
+	moves     map[crdt.PosKey]albumMove
 }
 
 func newAlbumRecord() albumRecord {
 	return albumRecord{
-		items:   make(map[posKey]albumItem),
-		removed: make(map[posKey]struct{}),
-		moves:   make(map[posKey]albumMove),
+		items:   make(map[crdt.PosKey]albumItem),
+		removed: make(map[crdt.PosKey]struct{}),
+		moves:   make(map[crdt.PosKey]albumMove),
 	}
 }
 
@@ -443,7 +445,7 @@ func (a *Albums) record(id string) albumRecord {
 }
 
 func (a *Albums) mint(op AlbumOp, albumID string) AlbumChange {
-	return AlbumChange{Kind: KindAlbum, Op: op, AlbumID: albumID, At: a.peekAt(), Writer: newPosTag()}
+	return AlbumChange{Kind: KindAlbum, Op: op, AlbumID: albumID, At: a.peekAt(), Writer: crdt.NewPosTag()}
 }
 
 // local validates, applies and returns a locally minted change. A malformed
@@ -562,11 +564,11 @@ func (a *Albums) applyOne(c AlbumChange) {
 		a.counter = c.At
 	}
 	rec := a.record(c.AlbumID)
-	key := posKey{At: c.At, Writer: c.Writer}
+	key := crdt.PosKey{At: c.At, Writer: c.Writer}
 	reg := albumReg{set: true, key: key}
 	switch c.Op {
 	case AlbumOpCreate:
-		if key.greater(rec.createKey) {
+		if key.Greater(rec.createKey) {
 			rec.createKey = key
 		}
 		if c.Title != "" {
@@ -597,7 +599,7 @@ func (a *Albums) applyOne(c AlbumChange) {
 		}
 		rec.moves[c.Base.key()] = mv
 	case AlbumOpDelete:
-		if key.greater(rec.delKey) {
+		if key.Greater(rec.delKey) {
 			rec.delKey = key
 		}
 	}
@@ -606,10 +608,10 @@ func (a *Albums) applyOne(c AlbumChange) {
 
 // joinRecord is the per-album lattice join [MergeAlbums] uses.
 func joinRecord(into, from albumRecord) albumRecord {
-	if from.createKey.greater(into.createKey) {
+	if from.createKey.Greater(into.createKey) {
 		into.createKey = from.createKey
 	}
-	if from.delKey.greater(into.delKey) {
+	if from.delKey.Greater(into.delKey) {
 		into.delKey = from.delKey
 	}
 	into.title = into.title.join(from.title)
@@ -655,12 +657,12 @@ func MergeAlbums(sets ...*Albums) *Albums {
 
 // live reports whether the album currently exists: created, and not deleted since.
 func (r albumRecord) live() bool {
-	return !r.createKey.isZero() && r.createKey.greater(r.delKey)
+	return !isZeroKey(r.createKey) && r.createKey.Greater(r.delKey)
 }
 
 // liveItem is one present item with its effective position.
 type liveItem struct {
-	key   posKey
+	key   crdt.PosKey
 	pos   uint64
 	photo PhotoManifest
 }
@@ -671,11 +673,11 @@ type liveItem struct {
 func (r albumRecord) liveItems() []liveItem {
 	out := make([]liveItem, 0, len(r.items))
 	for k, it := range r.items {
-		if _, gone := r.removed[k]; gone || r.delKey.covers(k) {
+		if _, gone := r.removed[k]; gone || covers(r.delKey, k) {
 			continue
 		}
 		pos := it.pos
-		if mv, ok := r.moves[k]; ok && mv.key.greater(k) {
+		if mv, ok := r.moves[k]; ok && mv.key.Greater(k) {
 			pos = mv.pos
 		}
 		out = append(out, liveItem{key: k, pos: pos, photo: it.photo})
@@ -684,7 +686,7 @@ func (r albumRecord) liveItems() []liveItem {
 		if out[i].pos != out[j].pos {
 			return out[i].pos < out[j].pos
 		}
-		return out[j].key.greater(out[i].key)
+		return out[j].key.Greater(out[i].key)
 	})
 	return out
 }
@@ -692,7 +694,7 @@ func (r albumRecord) liveItems() []liveItem {
 // value returns a register's value unless the album's tombstone covers the write
 // that set it (a re-created album starts with clean registers).
 func (r albumRecord) value(reg albumReg) string {
-	if !reg.set || r.delKey.covers(reg.key) {
+	if !reg.set || covers(r.delKey, reg.key) {
 		return ""
 	}
 	return reg.value

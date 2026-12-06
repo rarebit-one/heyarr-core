@@ -1,4 +1,4 @@
-package crdt
+package vaultcrdt
 
 // drive_conflict.go turns the drive's two-way (and multi-way) conflict DETECTION
 // into conflicted-copy RELOCATION (ADR-0095, task W2/#538): when a path has more
@@ -37,6 +37,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 )
 
 // Resolved returns the conflict-RESOLVED live tree: every live path's winner at
@@ -91,7 +93,7 @@ func (d *Drive) Resolved() []DriveEntry {
 		if losers[i].orig != losers[j].orig {
 			return losers[i].orig < losers[j].orig
 		}
-		return losers[j].v.key.greater(losers[i].v.key)
+		return losers[j].v.key.Greater(losers[i].v.key)
 	})
 
 	placed := make(map[string]bool, len(losers))
@@ -133,7 +135,7 @@ func (s contentSeen) add(v driveValue) {
 // distinct keys the base derivation is already injective across losers, so the loop
 // only ever fires against a real live file — a rare, craftable case — and even then
 // resolves identically on every replica.
-func uniqueConflictPath(orig string, k posKey, occupied, placed map[string]bool) string {
+func uniqueConflictPath(orig string, k crdt.PosKey, occupied, placed map[string]bool) string {
 	for n := 1; ; n++ {
 		cand := conflictPath(orig, k, n)
 		if !occupied[cand] && !placed[cand] {
@@ -146,7 +148,7 @@ func uniqueConflictPath(orig string, k posKey, occupied, placed map[string]bool)
 // " (n)" disambiguator inside the stem for n > 1), splitting the extension off the
 // final path element. A leading-dot name with no other dot (".bashrc") is treated
 // as having no extension, so its conflicted copy keeps the dotfile spelling.
-func conflictPath(orig string, k posKey, n int) string {
+func conflictPath(orig string, k crdt.PosKey, n int) string {
 	dir, file := path.Split(orig)
 	stem, ext := splitExt(file)
 	suffix := ""

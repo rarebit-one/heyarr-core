@@ -1,4 +1,4 @@
-package crdt
+package vaultcrdt
 
 // kind.go names the CRDT kinds that can share one space (ADR-0113). A change
 // carries its kind in a plaintext `k` field inside the ciphertext; a fold skips a
