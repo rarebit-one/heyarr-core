@@ -151,7 +151,7 @@ func ReplicateBlobHandler(deps TransferDeps) HandlerFunc {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return func(ctx context.Context, job jobs.Job) error {
-		payload, err := decodePayload[replication.ReplicateBlobPayload](job)
+		payload, err := DecodePayload[replication.ReplicateBlobPayload](job)
 		if err != nil {
 			return err
 		}
@@ -430,7 +430,7 @@ func pullFrom(
 	return puller.Pull(ctx, src, hash)
 }
 
-// lazyPuller builds this node's blob puller once, on first use.
+// LazyPuller builds this node's blob puller once, on first use.
 //
 // The private key is the reason it is lazy. It lives at 0600 in the data
 // directory and is written by the controller at first start (ADR-0010); the
@@ -444,7 +444,7 @@ func pullFrom(
 // resolves itself the moment the controller finishes starting, and memoising
 // the error would mean this worker never transferred anything again until it
 // was restarted.
-func lazyPuller(
+func LazyPuller(
 	dataDir, peerID string, store cas.Store, index transfer.Index,
 	members func(ctx context.Context) (map[string]bool, error), log *slog.Logger,
 ) func() (*transfer.Puller, error) {

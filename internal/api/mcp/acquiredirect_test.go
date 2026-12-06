@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/mediaworker"
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
-	"github.com/rarebit-one/heyarr-core/internal/worker"
 )
 
 // An operator handing over a URL as a want's direct release (#836, point 2).
@@ -72,7 +72,7 @@ func (h *harness) runQueuedGrab(reg *providers.Registry) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	if err := worker.GrabReleaseHandler(reg, cat, slog.New(slog.DiscardHandler))(
+	if err := mediaworker.GrabReleaseHandler(reg, cat, slog.New(slog.DiscardHandler))(
 		h.t.Context(), jobs.Job{Type: acquisition.GrabJobType, Payload: json.RawMessage(payload)}); err != nil {
 		h.t.Fatal(err)
 	}

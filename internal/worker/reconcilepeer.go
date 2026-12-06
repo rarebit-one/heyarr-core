@@ -103,7 +103,7 @@ func reconcilePeerHandler(
 	cat ReconcilePeerStore, queue *jobs.Queue, log *slog.Logger, limit int,
 ) HandlerFunc {
 	return func(ctx context.Context, job jobs.Job) error {
-		payload, err := decodeOptionalPayload[replication.ReconcilePeerPayload](job)
+		payload, err := DecodeOptionalPayload[replication.ReconcilePeerPayload](job)
 		if err != nil {
 			return err
 		}

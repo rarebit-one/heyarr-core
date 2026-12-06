@@ -297,7 +297,7 @@ func newTransferFabric(t *testing.T) *transferFabric {
 
 	// The destination's puller, built directly rather than through lazyPuller:
 	// these tests are about what a transfer does, and reading a key off disk is
-	// what lazyPuller's own test covers.
+	// what LazyPuller's own test covers.
 	destMaterial, err := mtls.NewMaterial(mtls.MaterialOptions{PrivateKey: destPriv, PeerID: f.self})
 	if err != nil {
 		t.Fatal(err)

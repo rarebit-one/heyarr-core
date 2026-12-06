@@ -16,11 +16,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/mediasvc"
+	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/mediaworker"
 	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/controller"
 	"github.com/rarebit-one/heyarr-core/internal/peer"
-	"github.com/rarebit-one/heyarr-core/internal/worker"
 )
 
 // Main is the heyarr process entry point.
@@ -84,7 +84,7 @@ func runRoles(ctx context.Context, opts cli.Options, configPath string, roles ro
 				running = append(running, controller.New(cfg, log, mediasvc.New()))
 			}
 			if roles&rolesWorker != 0 {
-				running = append(running, worker.New(cfg, log))
+				running = append(running, mediaworker.New(cfg, log))
 			}
 			if roles&rolesPeer != 0 {
 				running = append(running, peer.New(cfg, log))

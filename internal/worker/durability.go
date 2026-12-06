@@ -18,7 +18,7 @@ import (
 // lazyDurability is the gc_blobs job's half of ADR-0018's placement
 // precondition, resolved on first use (M4-12).
 //
-// Lazy for the reason lazyPuller is: the peer private key lives at 0600 in the
+// Lazy for the reason LazyPuller is: the peer private key lives at 0600 in the
 // data directory and is written by the controller at first start (ADR-0010),
 // the roles start concurrently and are independently runnable (ADR-0002), and a
 // worker whose data directory has no key yet is an ordinary startup state
@@ -41,7 +41,9 @@ type lazyDurability struct {
 
 var _ integrity.Durability = (*lazyDurability)(nil)
 
-func newLazyDurability(dataDir, peerID string, writer *sql.DB, log *slog.Logger) *lazyDurability {
+// NewLazyDurability returns the placement-pin durability guard GC consults
+// (ADR-0018, #723), resolving this peer's key on first use.
+func NewLazyDurability(dataDir, peerID string, writer *sql.DB, log *slog.Logger) integrity.Durability {
 	return &lazyDurability{dataDir: dataDir, peerID: peerID, writer: writer, log: log}
 }
 

@@ -23,7 +23,7 @@ import (
 // leaving it in the event log where an operator will see it (ADR-0008).
 func VerifyBlobHandler(checker *integrity.Checker, log *slog.Logger) HandlerFunc {
 	return func(ctx context.Context, job jobs.Job) error {
-		payload, err := decodePayload[integrity.VerifyPayload](job)
+		payload, err := DecodePayload[integrity.VerifyPayload](job)
 		if err != nil {
 			return err
 		}
@@ -59,7 +59,7 @@ func VerifyBlobHandler(checker *integrity.Checker, log *slog.Logger) HandlerFunc
 // omitted is how a library disappears overnight.
 func GCHandler(collector *integrity.Collector, log *slog.Logger) HandlerFunc {
 	return func(ctx context.Context, job jobs.Job) error {
-		payload, err := decodeOptionalPayload[integrity.GCPayload](job)
+		payload, err := DecodeOptionalPayload[integrity.GCPayload](job)
 		if err != nil {
 			return err
 		}
