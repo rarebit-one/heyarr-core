@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )

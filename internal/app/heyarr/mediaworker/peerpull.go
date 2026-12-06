@@ -12,12 +12,12 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/catalogop"
+	"github.com/rarebit-one/heyarr-core/fabric/catalogop"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
 	"github.com/rarebit-one/heyarr-core/internal/domain/ingest"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/worker"
 )

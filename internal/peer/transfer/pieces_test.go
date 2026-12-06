@@ -13,10 +13,10 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/pieces"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/peer/transfer"
 )
 

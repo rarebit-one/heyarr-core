@@ -10,11 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 	"github.com/rarebit-one/heyarr-core/internal/config"
-	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
 )
 
 // newPeersReportCommand reports this node's inventory to a controller.

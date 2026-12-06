@@ -10,10 +10,10 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/auth"
 	"github.com/rarebit-one/heyarr-core/internal/config"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 )
 

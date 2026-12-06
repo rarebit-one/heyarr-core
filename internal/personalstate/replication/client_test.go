@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/protocol"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/replication"
 )

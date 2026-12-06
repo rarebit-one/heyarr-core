@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 )
 
 func hashOf(first byte) string {

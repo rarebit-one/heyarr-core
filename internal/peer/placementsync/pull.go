@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 )
 
 // Target is a sibling to ask: its pinned identity and where to dial it, kept

@@ -12,8 +12,8 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/auth"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 )
 
 // newIdentityKey returns a fresh Ed25519 keypair rendered the way the API expects.

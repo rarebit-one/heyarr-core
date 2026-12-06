@@ -11,9 +11,9 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
 )
 
 // M4-07's acceptance, against a real database (§19, §20, §21, ADR-0029).

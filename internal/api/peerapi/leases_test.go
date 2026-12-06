@@ -11,11 +11,11 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/grant"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 

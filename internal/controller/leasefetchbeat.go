@@ -20,13 +20,13 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/peer/leasesync"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 

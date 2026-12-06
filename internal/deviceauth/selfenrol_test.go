@@ -9,8 +9,8 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/deviceauth"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 )
 
 // A self-enrolment is judged by the rules an authenticated request is judged

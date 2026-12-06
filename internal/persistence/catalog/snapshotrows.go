@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	peercatalog "github.com/rarebit-one/heyarr-core/fabric/peer/catalog"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
-	peercatalog "github.com/rarebit-one/heyarr-core/internal/peer/catalog"
 )
 
 // The covered tables, and how each one says it changed.

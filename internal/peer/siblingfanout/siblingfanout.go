@@ -30,9 +30,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/endpoint"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
-	"github.com/rarebit-one/heyarr-core/internal/peer/endpoint"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 )
 
 // Defaults for [Reader]. The timeout is short because a person is waiting on

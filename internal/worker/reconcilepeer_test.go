@@ -11,12 +11,12 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
-	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"

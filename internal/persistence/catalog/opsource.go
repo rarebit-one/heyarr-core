@@ -8,8 +8,8 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 )
 
 // An op-sourced blob row (ADR-0119 amendment, #833; #800's prerequisite).

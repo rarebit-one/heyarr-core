@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 )
 
 // fakeStore is an in-memory op set with a controllable read error.

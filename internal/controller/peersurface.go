@@ -12,6 +12,10 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	peercatalog "github.com/rarebit-one/heyarr-core/fabric/peer/catalog"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/endpoint"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/pieces"
@@ -22,12 +26,8 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
 	"github.com/rarebit-one/heyarr-core/internal/peer/backupsync"
-	peercatalog "github.com/rarebit-one/heyarr-core/internal/peer/catalog"
-	"github.com/rarebit-one/heyarr-core/internal/peer/endpoint"
 	"github.com/rarebit-one/heyarr-core/internal/peer/health"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/peer/reachability"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
@@ -118,7 +118,7 @@ func (p peerManifests) ChunkManifest(
 
 // peerLookup adapts the membership store to the transport's trust root.
 //
-// It is here rather than in either package on purpose. internal/peer/mtls must
+// It is here rather than in either package on purpose. fabric/peer/mtls must
 // stay free of the control plane's storage — `heyarr peers ping` dials a peer
 // with one key read from the API and has no database at all — and
 // internal/peer/membership must stay free of the transport, so that the

@@ -54,9 +54,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/health"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -341,7 +341,7 @@ func (s *Store) Register(ctx context.Context, reg Registration) (Result, error) 
 
 	// The endpoint is NOT validated here, deliberately. It is checked at the
 	// operator boundary — `peers add` and POST /api/v1/peers, through
-	// internal/peer/endpoint — because #169's argument is that the value must
+	// fabric/peer/endpoint — because #169's argument is that the value must
 	// be refused where it is WRITTEN, the way config.Peer.Listen is refused at
 	// startup. A rule about what an operator may type, enforced in the single
 	// writer, becomes a rule every internal caller has to satisfy: the health

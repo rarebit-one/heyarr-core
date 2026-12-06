@@ -10,7 +10,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 )
 
 // lookupTimeout bounds the membership query a handshake makes.

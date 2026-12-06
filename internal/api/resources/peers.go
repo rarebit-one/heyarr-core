@@ -9,12 +9,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/endpoint"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
-	"github.com/rarebit-one/heyarr-core/internal/peer/endpoint"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 )

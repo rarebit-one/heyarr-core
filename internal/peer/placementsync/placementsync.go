@@ -49,7 +49,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
 )
 
 // Path is where a source answers a sibling's question, under the peer surface's

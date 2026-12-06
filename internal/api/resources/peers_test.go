@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/api/resources"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 )
 
 // Peer enrolment over HTTP (§26, ADR-0012, M4-04).

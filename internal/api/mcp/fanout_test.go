@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/catalogop"
+	"github.com/rarebit-one/heyarr-core/fabric/catalogop"
 )
 
 // logSiblingAcquire signs an acquire op from a sibling at site, puts it in the

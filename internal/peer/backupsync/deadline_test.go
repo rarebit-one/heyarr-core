@@ -12,7 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 )
 
 func deadlineClient(t *testing.T, budget time.Duration) *http.Client {

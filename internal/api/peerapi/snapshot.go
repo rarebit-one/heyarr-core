@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strconv"
 
+	peercatalog "github.com/rarebit-one/heyarr-core/fabric/peer/catalog"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
-	peercatalog "github.com/rarebit-one/heyarr-core/internal/peer/catalog"
 )
 
 // SnapshotSource builds a catalog snapshot for one peer (§52, M4-13).

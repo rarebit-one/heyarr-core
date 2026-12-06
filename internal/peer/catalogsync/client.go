@@ -21,9 +21,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/endpoint"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	peerapi "github.com/rarebit-one/heyarr-core/internal/api/peerapi"
-	"github.com/rarebit-one/heyarr-core/internal/peer/endpoint"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 )
 
 // A Target is a sibling to converge with: its pinned identity and where to dial

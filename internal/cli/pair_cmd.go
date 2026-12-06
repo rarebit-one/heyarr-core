@@ -22,9 +22,9 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/useridentity"
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/device/devicekeys"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 )
 
 // newPairCommand builds `heyarr pair` (§40, ADR-0022, ADR-0038, ADR-0066).

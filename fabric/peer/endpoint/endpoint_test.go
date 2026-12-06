@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/endpoint"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/endpoint"
 )
 
 // The cases are enumerated one by one rather than collapsed into "invalid

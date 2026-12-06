@@ -7,14 +7,14 @@ import (
 	"fmt"
 	"time"
 
+	peercatalog "github.com/rarebit-one/heyarr-core/fabric/peer/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	peercatalog "github.com/rarebit-one/heyarr-core/internal/peer/catalog"
 )
 
 // Catalog snapshots, from the controller's side (§52, §79, M4-13).
 //
 // This file builds the payload a peer pulls and records what it issued in
-// peer_snapshots. The wire types live in internal/peer/catalog; §52's "the
+// peer_snapshots. The wire types live in fabric/peer/catalog; §52's "the
 // snapshot should not be treated as independently writable control state" holds
 // because nothing on the receiving side writes a payload back into a control
 // database (Invariant 5, ADR-0003).

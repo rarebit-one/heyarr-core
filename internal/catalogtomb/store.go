@@ -1,6 +1,6 @@
 // Package catalogtomb persists the catalog tombstone op-log and materialises it
 // into the work_tombstones view (ADR-0073 Phase 1, migration 00043). It is the
-// storage half of internal/catalogop, modelled on deviceauth's RecordOps /
+// storage half of fabric/catalogop, modelled on deviceauth's RecordOps /
 // reconcile idiom for membership_ops (ADR-0068): one write path appends ops
 // idempotently and re-materialises the view from the WHOLE log afterwards, so
 // the view is always a pure function of the ops the node has recorded — never a
@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/catalogop"
+	"github.com/rarebit-one/heyarr-core/fabric/catalogop"
 )
 
 const timeFormat = time.RFC3339Nano

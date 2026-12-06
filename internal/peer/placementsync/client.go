@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/endpoint"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/endpoint"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 )
 
 // maxOfferBody bounds an answer. One range is a sixteenth of what a source

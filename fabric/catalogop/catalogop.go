@@ -73,7 +73,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 )
 
 // Version prefixes an op payload. It starts at 1: unlike membership, there is
