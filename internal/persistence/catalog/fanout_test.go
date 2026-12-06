@@ -345,6 +345,17 @@ func TestEnsureFanOutWantDoesNotInventNonEpisodeScope(t *testing.T) {
 	}
 }
 
+func TestFanOutDoesNotMaterialiseZeroEpisode(t *testing.T) {
+	h := newHarness(t)
+	a := arrivalAcquire()
+	a.Scope = catalogop.ScopeItemPrefix + "S01E00"
+	a.WorkTitle, a.Title = "Example Show", "Example.Show.S01E00.1080p"
+	_, err := h.cat.EnsureFanOutWant(context.Background(), acquireOp(t, "series", "series:example show", a))
+	if !catalog.IsFanOutScopeUnresolved(err) {
+		t.Fatalf("err = %v, want unresolved", err)
+	}
+}
+
 func TestEnsureFanOutWantRejectsHistoricalWrongSeries(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

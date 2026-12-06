@@ -466,7 +466,7 @@ func IsFanOutNoProfile(err error) bool { return errors.Is(err, errFanOutNoProfil
 // canonicalEpisodeKey accepts exactly the identity emitted by the series adapters.
 func canonicalEpisodeKey(key string) (int, int, bool) {
 	var season, episode int
-	if _, err := fmt.Sscanf(key, "S%dE%d", &season, &episode); err != nil || season < 0 || episode < 0 || key != fmt.Sprintf("S%02dE%02d", season, episode) {
+	if _, err := fmt.Sscanf(key, "S%dE%d", &season, &episode); err != nil || season < 0 || episode <= 0 || key != fmt.Sprintf("S%02dE%02d", season, episode) {
 		return 0, 0, false
 	}
 	return season, episode, true
