@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/internal/controller/beat/beattest"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
 	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
@@ -60,12 +61,12 @@ func TestDeviceLeaseBeatIssuesAndRevokesFromTheControllersStores(t *testing.T) {
 	wantPrincipal := leases.DevicePrincipal(device)
 	wantResource := leases.SiteResource(identity.FormatPublicKey(siblingPub))
 
-	ticker := newFakeTicker()
-	if err := startDeviceLeaseIssuer(ctx, db, eventLog, signer, cat, members, clock, discard(), ticker.newTicker); err != nil {
+	ticker := beattest.New()
+	if err := startDeviceLeaseIssuer(ctx, db, eventLog, signer, cat, members, clock, discard(), ticker.NewTicker); err != nil {
 		t.Fatal(err)
 	}
-	if ticker.made != 1 || ticker.interval != deviceLeaseInterval {
-		t.Fatalf("made %d tickers at %v, want one at %v", ticker.made, ticker.interval, deviceLeaseInterval)
+	if ticker.Made != 1 || ticker.Interval != deviceLeaseInterval {
+		t.Fatalf("made %d tickers at %v, want one at %v", ticker.Made, ticker.Interval, deviceLeaseInterval)
 	}
 
 	// A store over the same table, to read what the beat wrote.
@@ -95,14 +96,14 @@ func TestDeviceLeaseBeatIssuesAndRevokesFromTheControllersStores(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.advance(deviceLeaseInterval)
-	ticker.fire(t)
-	ticker.fire(t) // returns once the first tick's pass has finished
+	ticker.Fire(t)
+	ticker.Fire(t) // returns once the first tick's pass has finished
 	if ls := served(); len(ls) != 0 {
 		t.Fatalf("after the grant was deleted: %+v, want none", ls)
 	}
 
 	cancel()
-	ticker.awaitStop(t)
+	ticker.AwaitStop(t)
 }
 
 // The issuer re-issues a lease at DeviceWriteRefreshThreshold + DeviceWriteReissueSlack,

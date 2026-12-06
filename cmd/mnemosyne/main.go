@@ -17,6 +17,6 @@
 // This file contains wiring only. Logic belongs in internal packages.
 package main
 
-import "github.com/rarebit-one/heyarr-core/internal/cli"
+import "github.com/rarebit-one/heyarr-core/internal/app/mnemosyne"
 
-func main() { cli.MnemosyneMain() }
+func main() { mnemosyne.Main() }

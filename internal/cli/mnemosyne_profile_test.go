@@ -28,7 +28,7 @@ func TestMnemosyneSharedCommandsUseMnemosyneProfile(t *testing.T) {
 	mn := func(args ...string) string {
 		t.Helper()
 		var out, errb bytes.Buffer
-		cmd := NewMnemosyneRootCommand(Options{Stdout: &out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
+		cmd := newMnemosyneTree(Options{Stdout: &out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
 		cmd.SetArgs(append([]string{"--config", cfgPath}, args...))
 		if err := cmd.ExecuteContext(context.Background()); err != nil {
 			t.Fatalf("mnemosyne %s: %v\nstderr: %s", strings.Join(args, " "), err, errb.String())

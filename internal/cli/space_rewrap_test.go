@@ -435,7 +435,7 @@ func TestSpaceRewrapFromSharesAndStdin(t *testing.T) {
 func runWithStdin(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	cmd := NewRootCommand(Options{Stdout: &out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
+	cmd := newHeyarrTree(Options{Stdout: &out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
 	cmd.SetIn(strings.NewReader(stdin))
 	cmd.SetArgs(args)
 	err := cmd.ExecuteContext(context.Background())

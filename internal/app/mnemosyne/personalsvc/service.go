@@ -1,0 +1,215 @@
+// Package personalsvc is Mnemosyne's half of the controller (ADR-0107, #757):
+// vault blob upload, placement pins and their status, the peer-membership
+// routes and the device tombstone, two-site placement drift and offers, and the
+// placement and pin-expiry beats. The profile-neutral core (internal/controller)
+// builds everything both binaries serve and hands it here through
+// service.RouteDeps; only cmd/mnemosyne links this package, which
+// scripts/link-guard.sh checks.
+package personalsvc
+
+import (
+	"context"
+	"fmt"
+
+	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
+	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
+	personalstateapi "github.com/rarebit-one/heyarr-core/internal/api/personalstate"
+	"github.com/rarebit-one/heyarr-core/internal/api/resources"
+	"github.com/rarebit-one/heyarr-core/internal/api/vaultblob"
+	"github.com/rarebit-one/heyarr-core/internal/api/vaultplacement"
+	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
+	"github.com/rarebit-one/heyarr-core/internal/controller/service"
+	"github.com/rarebit-one/heyarr-core/internal/discovery"
+	"github.com/rarebit-one/heyarr-core/internal/drift"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
+)
+
+// Service is Mnemosyne's personal service. The zero value is ready to use.
+type Service struct{}
+
+var _ service.Service = Service{}
+
+// New returns Mnemosyne's personal service, for controller.New.
+func New() Service { return Service{} }
+
+// Discovery announces Mnemosyne as `_mnemosyne._tcp` (ADR-0107, #758), so a
+// heyarr client browsing `_heyarr._tcp` never finds it.
+func (Service) Discovery() discovery.Service { return discovery.ServicePersonal }
+
+// PeerPlacements answers a sibling asking which blobs it wants kept there:
+// two-site vault placement (ADR-0114).
+func (Service) PeerPlacements(d service.PeerDeps) peerapi.PlacementSource {
+	return newPlacementOffers(d.Catalog, d.Config.Placement.Siblings)
+}
+
+// Routes builds Mnemosyne's client API: blob content serving, vault blob
+// upload, placement pins, the personal-state plane — and the peer-membership
+// routes (/peers, #762) and the device tombstone. The rest of the resource API
+// (works, assets, libraries, jobs, tokens, devices, events, sessions) is not
+// mounted, nor are the scanner, ingest, search, acquisition, identification,
+// render, relay, transcode, compat adapters, MCP and web login.
+//
+// Peers are the exception because the fabric they name is built here too: the
+// mTLS peer surface, the encrypted-state replication beat, reconcile_peer and
+// replicate_blob all run on Mnemosyne, and a sibling becomes a destination for
+// any of them only through a membership record — which `mnemosyne peers add`
+// writes over the client API, exactly as heyarr's does. Tokens stay CLI-only:
+// `token create` opens the database directly.
+//
+// The device tombstone (DELETE /identities/devices, #914) is the second
+// exception: a device's admission outlives its uninstalled app, and the
+// tombstone is how this peer stops honouring it before it expires. Users are
+// still pinned from the host (`admin user pin`), so the rest of the identity
+// admin surface stays unmounted.
+func (Service) Routes(_ context.Context, d service.RouteDeps) (service.Routes, error) {
+	vaultMounts, err := vaultRoutes(d)
+	if err != nil {
+		return service.Routes{}, err
+	}
+	peersAPI, err := peersAPI(d)
+	if err != nil {
+		return service.Routes{}, err
+	}
+	drift, err := placementDrift(d)
+	if err != nil {
+		return service.Routes{}, err
+	}
+	api := append([]httpapi.MountFunc{d.Blobs.Mount}, vaultMounts...)
+	api = append(api, d.PersonalState.Mount, peersAPI.MountPeers, peersAPI.MountDeviceRevocation)
+	return service.Routes{API: api, PlacementDrift: drift}, nil
+}
+
+// vaultRoutes builds the vault upload and placement routes that sit beside the
+// core's blob route.
+func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
+	// A restricted principal (ADR-0104) stores vault content only while it
+	// holds a write grant on some space. The grant store is a second handle
+	// over the personal-state tables, stateless over the pools like every other
+	// one here.
+	grants, err := psstore.New(psstore.Options{Writer: d.DB.Writer(), Reader: d.DB.Reader(), Events: d.Events})
+	if err != nil {
+		return nil, fmt.Errorf("controller: opening the space-grant store: %w", err)
+	}
+	// A read-floor device may upload, confirm and pin while it is a writing
+	// member of some space (ADR-0128): its user a member, the device holding
+	// the space's current key.
+	memberWrites, err := personalstateapi.NewMemberWriteAuthority(grants, d.Identities)
+	if err != nil {
+		return nil, fmt.Errorf("controller: %w", err)
+	}
+
+	// The vault content ingest path (ADR-0021, ADR-0096): a client uploads a
+	// pre-encrypted ciphertext blob, and the peer stores it and pins it to itself
+	// so GC retains it (a vault blob has no assets row). Reads ride the shared
+	// blobs GET route; only the write is vault-specific.
+	vaultBlobHandler, err := vaultblob.New(vaultblob.Options{
+		Store:    d.BlobStore,
+		Pinner:   d.Catalog,
+		SelfPeer: d.SelfPeerID,
+		Logger:   d.Log,
+		Grants:   grants,
+		Members:  memberWrites,
+		// Off by default during rollout (ADR-0096 amendment, #714).
+		ProvisionalPins: d.Config.Placement.ProvisionalUploadPins,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("controller: %w", err)
+	}
+
+	// The cross-site placement-pin route (ADR-0096). A device says a vault blob
+	// should live on a peer OTHER than the one it uploaded to — the pin the
+	// convergence union turns into a replication target — and takes it back when
+	// its retention policy lets the blob go. It writes only opaque (blob, peer)
+	// pairs to the same catalog, so it is the placement counterpart to
+	// vaultBlobHandler above, which pins an upload to THIS node.
+	vaultPlacementHandler, err := vaultplacement.New(vaultplacement.Options{
+		Pinner:  d.Catalog,
+		Logger:  d.Log,
+		Grants:  grants,
+		Members: memberWrites,
+		// Where a blob is wanted and held (ADR-0114), for a client waiting
+		// until a blob is safe at both sites.
+		Status: placementStatus{cat: d.Catalog, siblings: d.Config.Placement.Siblings},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("controller: %w", err)
+	}
+	return []httpapi.MountFunc{vaultBlobHandler.Mount, vaultPlacementHandler.Mount}, nil
+}
+
+// peersAPI builds the resource API with only what the peer-membership routes
+// need (#762). Only MountPeers and MountDeviceRevocation (#914) are ever
+// mounted from the value it returns.
+//
+// It is deliberately not heyarr's resource API: that builds the provider
+// registry, validates download paths and mints the renderer secret, none of
+// which a node with no library has any use for. What the peer routes need is
+// the membership store (enrolment and revocation), the job queue (reconcile on
+// demand, and cancelling the transfers queued to a removed peer), the event log
+// and the token store the constructor insists on, and the catalog for the
+// snapshot state `peers show` reports. The device tombstone needs only the
+// identity store.
+func peersAPI(d service.RouteDeps) (*resources.API, error) {
+	api, err := resources.New(resources.Options{
+		DB:         d.DB,
+		Jobs:       d.Queue,
+		Events:     d.Events,
+		Tokens:     d.Tokens,
+		Catalog:    d.Catalog,
+		Membership: d.Members,
+		Identities: d.Identities,
+		SelfPeerID: d.SelfPeerID,
+		Logger:     d.Log,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("controller: %w", err)
+	}
+	return api, nil
+}
+
+// placementDrift reports two-site vault placement drift (ADR-0114, #662). Only
+// a node with placement siblings has a two-site vault to report on.
+func placementDrift(d service.RouteDeps) (func(context.Context) (drift.Placement, error), error) {
+	if len(d.Config.Placement.Siblings) == 0 {
+		return nil, nil
+	}
+	driftCat, err := catalog.New(catalog.Options{
+		DB: d.DB, Events: d.Events, PeerName: d.Config.Peer.Name, PeerSite: d.Config.Peer.Site, Logger: d.Log,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("controller: opening the catalog for placement drift: %w", err)
+	}
+	siblings := d.Config.Placement.Siblings
+	return func(ctx context.Context) (drift.Placement, error) {
+		pc, err := driftCat.PlacementDrift(ctx, siblings)
+		if err != nil {
+			return drift.Placement{}, err
+		}
+		return drift.ComparePlacement(drift.Placement{
+			Uploads: pc.Uploads, UploadsBehind: pc.UploadsBehind,
+			Taken: pc.Taken, TakenBehind: pc.TakenBehind, TakenUnservable: pc.TakenUnservable,
+		}), nil
+	}, nil
+}
+
+// StartBeats starts Mnemosyne's beats on the serving context: two-site
+// placement with the siblings it names, and the expiry of unconfirmed vault
+// upload pins. The core starts the beats both services share (backup,
+// personal-state replication, retention and the device write leases) after
+// these.
+func (Service) StartBeats(ctx context.Context, d service.BeatDeps) error {
+	cfg := d.Config
+	placementInterval, err := cfg.PlacementInterval()
+	if err != nil {
+		return err
+	}
+	startSiblingPlacement(ctx, d.DB, d.Events, placementInterval,
+		cfg.Placement.Siblings, cfg.Peer.Name, cfg.Peer.Site, d.Log, d.Material, d.Members)
+	// Unconfirmed vault upload pins (ADR-0096 amendment, #714): the vault is
+	// Mnemosyne's alone (#754), and the beat runs only while
+	// placement.provisional_upload_pins is on.
+	startPinExpiry(ctx, d.DB, d.Events, cfg.Placement.ProvisionalUploadPins,
+		cfg.Peer.Name, cfg.Peer.Site, d.Log, beat.Wall)
+	return nil
+}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	"github.com/rarebit-one/heyarr-core/internal/events"
+	"github.com/rarebit-one/heyarr-core/internal/peer/backupsync"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
@@ -195,5 +196,51 @@ func TestPeerLookupTranslatesTheTrustRootsRefusal(t *testing.T) {
 	}
 	if !errors.Is(err, membership.ErrNotAMember) {
 		t.Errorf("the trust root's own error was lost in translation: %v", err)
+	}
+}
+
+// TestPartialPeersReceiveNoBytes: two sites that each fetch their own media
+// (ADR-0119) enrol each other as Partial Peers. heyarr's catalog-ops sync
+// reaches them (mediasvc's TestPartialPeersSyncCatalogOpsButReceiveNoBytes),
+// but the byte-moving fan-outs, which are Full-only by §19, do not: state
+// replication (fullPeerLister) and backups (backupsync.FullPeerTargets) skip a
+// Partial Peer, and so do cache, archive and compute peers.
+func TestPartialPeersReceiveNoBytes(t *testing.T) {
+	ctx := context.Background()
+	store := realFabric(t)
+	register := func(name, mode string, self bool) string {
+		t.Helper()
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := store.Register(ctx, membership.Registration{
+			Name: name, Site: "site-" + name, Mode: mode, PublicKey: pub, IsSelf: self,
+			Endpoint: "https://" + name + ".invalid:7780",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Member.PeerID
+	}
+	self := register("self", "full", true)
+	full := register("north", "full", false)
+	register("south", "partial", false)
+	register("edge", "cache", false)
+
+	state, err := fullPeerLister{members: store, self: self}.FullPeerTargets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state) != 1 || state[0].Peer.PeerID != full {
+		t.Fatalf("state-replication targets = %v, want only the Full peer", state)
+	}
+	all, err := store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backups := backupsync.FullPeerTargets(all)
+	if len(backups) != 1 || backups[0].Peer.PeerID != full {
+		t.Fatalf("backup targets = %v, want only the Full peer", backups)
 	}
 }

@@ -460,7 +460,7 @@ func TestDeviceHumanOutputSaysTheKeyAuthorisesNothing(t *testing.T) {
 func runMCP(t *testing.T, dir string, requests ...string) string {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	cmd := NewRootCommand(Options{Stdout: &out, Stderr: &errOut, ShutdownGrace: 2 * time.Second})
+	cmd := newHeyarrTree(Options{Stdout: &out, Stderr: &errOut, ShutdownGrace: 2 * time.Second})
 	cmd.SetArgs([]string{"device", "mcp", "--device-dir", dir})
 	cmd.SetIn(strings.NewReader(strings.Join(requests, "\n") + "\n"))
 	if err := cmd.ExecuteContext(context.Background()); err != nil {
@@ -475,7 +475,7 @@ func TestDeviceMCPIsLocalAndPublishesExactlyItsTools(t *testing.T) {
 	generateDevice(t, dir)
 
 	var out, errOut bytes.Buffer
-	cmd := NewRootCommand(Options{Stdout: &out, Stderr: &errOut, ShutdownGrace: 2 * time.Second})
+	cmd := newHeyarrTree(Options{Stdout: &out, Stderr: &errOut, ShutdownGrace: 2 * time.Second})
 	cmd.SetArgs([]string{"device", "mcp", "--device-dir", dir})
 	cmd.SetIn(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n"))
 	if err := cmd.ExecuteContext(context.Background()); err != nil {

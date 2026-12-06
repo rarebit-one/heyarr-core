@@ -403,6 +403,12 @@ stable.
   profile with `vault.enabled=false`.
 
 ### Upgrading
+- **`heyarr` runs only the media profile** (#757). The controller is now a
+  profile-neutral core plus one service per binary, and `cmd/heyarr` links
+  only heyarr's. `heyarr controller|worker|peer|all` therefore refuses a
+  configuration with `profile: personal` and names `mnemosyne`, which is how
+  that profile has been run since ADR-0107. Mnemosyne's `/metrics` no longer
+  carries `heyarr_playback_streams_active`, which always read 0 there.
 - **Migration 00079 adds `asset_items`** (#939). On the first start after the
   upgrade, a quick backfill links multi-episode files you already hold to their
   further episodes. The log reports how many links it added. Those episodes'

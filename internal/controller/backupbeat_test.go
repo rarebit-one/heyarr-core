@@ -37,7 +37,7 @@ func TestTheBackupBeatPrunesOldLocalGenerations(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- New(cfg, discard()).Run(ctx) }()
+	go func() { done <- New(cfg, discard(), testService(cfg)).Run(ctx) }()
 	t.Cleanup(func() {
 		cancel()
 		select {

@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
@@ -46,7 +47,7 @@ const deviceLeaseInterval = 5 * time.Minute
 // before its siblings next fetch.
 func startDeviceLeaseIssuer(ctx context.Context, db *sqlite.DB, eventLog *events.Log,
 	signer ed25519.PrivateKey, grants *catalog.Catalog, members *membership.Store,
-	clock leases.Clock, log *slog.Logger, newTicker tickerFunc,
+	clock leases.Clock, log *slog.Logger, newTicker beat.Ticker,
 ) error {
 	store, err := leases.New(leases.Options{
 		Writer: db.Writer(), Reader: db.Reader(), Events: eventLog,
@@ -69,11 +70,11 @@ type deviceLeaseReconciler interface {
 	Reconcile(ctx context.Context) (leases.DeviceWriteResult, error)
 }
 
-func runDeviceLeaseBeat(ctx context.Context, r deviceLeaseReconciler, interval time.Duration, log *slog.Logger, newTicker tickerFunc) {
-	startBeat(ctx, log, newTicker, beat{
-		name: "device write lease", interval: interval, startup: true,
-		attrs: []any{"ttl", leases.DeviceWriteTTL, "refresh_below", leases.DeviceWriteRefreshThreshold},
-		pass: func(reason string) {
+func runDeviceLeaseBeat(ctx context.Context, r deviceLeaseReconciler, interval time.Duration, log *slog.Logger, newTicker beat.Ticker) {
+	beat.Start(ctx, log, newTicker, beat.Beat{
+		Name: "device write lease", Interval: interval, Startup: true,
+		Attrs: []any{"ttl", leases.DeviceWriteTTL, "refresh_below", leases.DeviceWriteRefreshThreshold},
+		Pass: func(reason string) {
 			res, err := r.Reconcile(ctx)
 			if err != nil {
 				log.Warn("device write lease pass failed; the next tick will try again", "reason", reason, "error", err)

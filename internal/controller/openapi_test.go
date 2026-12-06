@@ -60,7 +60,7 @@ func newTestController(t *testing.T) *Controller {
 	cfg.CAS.Root = filepath.Join(dir, "cas")
 	cfg.HTTP.Addr = "127.0.0.1:0"
 	cfg.HTTP.UnixSocket = ""
-	return New(cfg, slog.New(slog.DiscardHandler))
+	return New(cfg, slog.New(slog.DiscardHandler), testService(cfg))
 }
 
 func newTestHandler(t *testing.T) http.Handler {

@@ -41,7 +41,7 @@ func (b *lockedBuffer) String() string {
 // concurrently against a shared relay without racing on a shared buffer.
 func runIsolated(ctx context.Context, out *lockedBuffer, args ...string) error {
 	var errb bytes.Buffer
-	cmd := NewRootCommand(Options{Stdout: out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
+	cmd := newHeyarrTree(Options{Stdout: out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
 	cmd.SetArgs(args)
 	return cmd.ExecuteContext(ctx)
 }

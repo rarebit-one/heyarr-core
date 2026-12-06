@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rarebit-one/heyarr-core/internal/controller/beat/beattest"
 )
 
 // countingReconciler records how many times the beat drove it.
@@ -32,9 +34,9 @@ func TestReplicationBeatDrivesTheReconcilerOnATick(t *testing.T) {
 	defer cancel()
 
 	rec := &countingReconciler{fired: make(chan struct{})}
-	clock := newFakeTicker()
-	runStateReplicationBeat(ctx, rec, time.Minute, slog.New(slog.DiscardHandler), clock.newTicker)
-	clock.fire(t)
+	clock := beattest.New()
+	runStateReplicationBeat(ctx, rec, time.Minute, slog.New(slog.DiscardHandler), clock.NewTicker)
+	clock.Fire(t)
 
 	select {
 	case <-rec.fired:
@@ -56,9 +58,9 @@ func TestReplicationBeatDisabledDoesNothing(t *testing.T) {
 	// Disabled path is inside startStatePlaneReplication's guard, but assert the
 	// runner respects a stopped context: cancel first, then run — no calls.
 	cancel()
-	clock := newFakeTicker()
-	runStateReplicationBeat(ctx, rec, time.Minute, slog.New(slog.DiscardHandler), clock.newTicker)
-	clock.awaitStop(t)
+	clock := beattest.New()
+	runStateReplicationBeat(ctx, rec, time.Minute, slog.New(slog.DiscardHandler), clock.NewTicker)
+	clock.AwaitStop(t)
 	if rec.calls.Load() != 0 {
 		t.Fatalf("a cancelled beat still drove the reconciler %d times", rec.calls.Load())
 	}

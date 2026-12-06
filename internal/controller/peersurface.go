@@ -15,7 +15,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	"github.com/rarebit-one/heyarr-core/internal/catalogtomb"
-	"github.com/rarebit-one/heyarr-core/internal/config"
+	"github.com/rarebit-one/heyarr-core/internal/controller/service"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
 	"github.com/rarebit-one/heyarr-core/internal/peer/backupsync"
@@ -339,13 +339,10 @@ func (c *Controller) newPeerSurface(
 		return nil, fmt.Errorf("controller: opening the catalog-tombstone store for the peer surface: %w", err)
 	}
 
-	// Two-site vault placement (ADR-0114): the personal profile answers a
-	// sibling asking which blobs it wants kept there. The media profile offers
-	// none, and its route answers 503.
-	var placements peerapi.PlacementSource
-	if c.cfg.Profile == config.ProfilePersonal {
-		placements = newPlacementOffers(peerCatalog, c.cfg.Placement.Siblings)
-	}
+	// Two-site vault placement (ADR-0114): Mnemosyne's service answers a
+	// sibling asking which blobs it wants kept there. heyarr's offers none, and
+	// its route answers 503.
+	placements := c.svc.PeerPlacements(service.PeerDeps{Config: c.cfg, Catalog: peerCatalog})
 
 	srv, err := peerapi.New(peerapi.Options{
 		Addr:       c.cfg.Peer.Listen,
