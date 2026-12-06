@@ -308,11 +308,9 @@ type fanOutDeps struct {
 // op-log for siblings) and, when acquisition.fan_out is on, the applier's
 // dependencies. A node without a key (single-site, pre-enrolment) gets nil
 // for both and neither publishes nor applies, the same degrade
-// emitWorkDeleteOp takes. The personal profile acquires nothing.
+// emitWorkDeleteOp takes. (Only heyarr runs this worker, and heyarr refuses a
+// personal-profile configuration before any role starts, #757.)
 func newAcquireFanOut(cfg config.Config, db *sqlite.DB, cat *catalog.Catalog, log *slog.Logger) (AcquirePublisher, *fanOutDeps) {
-	if cfg.Profile != config.ProfileMedia {
-		return nil, nil
-	}
 	signer, err := identity.Signer(cfg.DataDir)
 	if err != nil {
 		log.Debug("no identity key; grabbed releases are not published to siblings", "error", err)
@@ -339,7 +337,7 @@ func newPeerPull(
 	pipeline *ingest.Pipeline, queue *jobs.Queue, log *slog.Logger,
 ) *PeerPull {
 	pp := cfg.Acquisition.PeerPull
-	if cfg.Profile != config.ProfileMedia || !pp.Enabled() {
+	if !pp.Enabled() {
 		return nil
 	}
 	signer, err := identity.Signer(cfg.DataDir)
