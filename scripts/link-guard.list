@@ -101,13 +101,13 @@ personal internal/personalstate/vaultcrdt
 
 # Two-site placement between Mnemosyne siblings (ADR-0114).
 personal internal/peer/placementsync
+# ...and its store: offered and taken placements, status and drift (#958).
+personal internal/persistence/placementstore
 
 # --- personal packages heyarr still links ----------------------------------
 
-# persistence/catalog holds the placement pins and imports placementsync
-# (the placement planner).
-# TODO(#757 follow-up): move placement pins out of persistence/catalog.
-allow-heyarr internal/peer/placementsync
+# None: the vault commands left the shared CLI in #957, and the placement
+# store left persistence/catalog in #958.
 
 # Not listed, and why:
 # - internal/api/enrol: device self-enrolment is the core's, mounted by both
@@ -120,6 +120,9 @@ allow-heyarr internal/peer/placementsync
 #   shares; the shared space and device commands carry them on both binaries.
 # - internal/personalstate/custody, recipientkey, spacerecover and the rest
 #   of personalstate: the space and recover commands both binaries carry.
+# - fabric/peer/placementwire (outside internal/, so not checked here): the
+#   placement exchange's wire contract, decoded by the peer surface both
+#   binaries mount and asked in by placementsync (#958).
 # - internal/api/unwrapwake: the cruciform-offload wake's wire contract,
 #   served by web login (heyarr's) and called by the custody path in
 #   internal/cli that the shared space commands and Mnemosyne's vault

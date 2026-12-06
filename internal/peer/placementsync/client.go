@@ -12,6 +12,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/endpoint"
 	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 )
 
 // maxOfferBody bounds an answer. One range is a sixteenth of what a source
@@ -35,10 +36,10 @@ func NewClient(material *mtls.Material, log *slog.Logger) *Client {
 }
 
 // Ask POSTs one question to the sibling and decodes its answer.
-func (c *Client) Ask(ctx context.Context, t Target, a Ask) (Offer, error) {
+func (c *Client) Ask(ctx context.Context, t Target, a placementwire.Ask) (placementwire.Offer, error) {
 	hc, err := mtls.Client(mtls.Options{Material: c.material, Members: mtls.PinnedKey(t.Peer), Logger: c.log})
 	if err != nil {
-		return Offer{}, fmt.Errorf("placementsync: building a pinned client for %s: %w", t.Peer.PeerID, err)
+		return placementwire.Offer{}, fmt.Errorf("placementsync: building a pinned client for %s: %w", t.Peer.PeerID, err)
 	}
 	defer func() {
 		if tr, ok := hc.Transport.(*http.Transport); ok {
@@ -47,31 +48,31 @@ func (c *Client) Ask(ctx context.Context, t Target, a Ask) (Offer, error) {
 	}()
 	origin, err := endpoint.Normalise(t.Endpoint)
 	if err != nil {
-		return Offer{}, fmt.Errorf("placementsync: peer %s has no usable endpoint: %w", t.Peer.PeerID, err)
+		return placementwire.Offer{}, fmt.Errorf("placementsync: peer %s has no usable endpoint: %w", t.Peer.PeerID, err)
 	}
 	body, err := json.Marshal(a)
 	if err != nil {
-		return Offer{}, err
+		return placementwire.Offer{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		strings.TrimSuffix(origin, "/")+Path, bytes.NewReader(body))
+		strings.TrimSuffix(origin, "/")+placementwire.Path, bytes.NewReader(body))
 	if err != nil {
-		return Offer{}, err
+		return placementwire.Offer{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := hc.Do(req)
 	if err != nil {
-		return Offer{}, fmt.Errorf("placementsync: asking %s: %w", t.Peer.PeerID, err)
+		return placementwire.Offer{}, fmt.Errorf("placementsync: asking %s: %w", t.Peer.PeerID, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return Offer{}, fmt.Errorf("placementsync: %s answered %d: %s",
+		return placementwire.Offer{}, fmt.Errorf("placementsync: %s answered %d: %s",
 			t.Peer.PeerID, resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
-	var offer Offer
+	var offer placementwire.Offer
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxOfferBody)).Decode(&offer); err != nil {
-		return Offer{}, fmt.Errorf("placementsync: decoding the answer from %s: %w", t.Peer.PeerID, err)
+		return placementwire.Offer{}, fmt.Errorf("placementsync: decoding the answer from %s: %w", t.Peer.PeerID, err)
 	}
 	return offer, nil
 }
