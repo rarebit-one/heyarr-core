@@ -15,7 +15,7 @@ GOBIN         ?= $(shell go env GOPATH)/bin
 GOLANGCI_LINT ?= $(shell command -v golangci-lint 2>/dev/null || echo $(GOBIN)/golangci-lint)
 DEADCODE      := golang.org/x/tools/cmd/deadcode@v0.50.0
 
-.PHONY: all build fixtures test test-skips scan-fixtures lint deadcode claims hygiene hygiene-issues fmt gen tidy demo daemon-acceptance snapshot clean help
+.PHONY: all build fixtures test test-skips scan-fixtures lint deadcode link-guard claims hygiene hygiene-issues fmt gen tidy demo daemon-acceptance snapshot clean help
 
 all: lint test build          ## lint, test and build
 
@@ -48,6 +48,9 @@ deadcode:                     ## fail if any function is unreachable, even from 
 		echo "deadcode: the functions above are unreachable even from tests; delete them" >&2; \
 		exit 1; \
 	fi
+
+link-guard:                   ## fail if a binary links the other's service (#757; CI runs this)
+	./scripts/link-guard.sh --self-test
 
 claims: build fixtures        ## run the demo and fail if a claimed mechanism was never exercised
 	./scripts/claims.sh

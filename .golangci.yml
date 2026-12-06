@@ -123,6 +123,56 @@ linters:
             - pkg: github.com/rarebit-one/void-which-binds-go/encryption
               desc: "the peer must not import the encryption package — it holds no key and turns no stored byte into plaintext (Invariant 6, ADR-0049)"
 
+        # #757 step 2a, ADR-0107: each binary links only its own service. These
+        # rules hold the direct imports; scripts/link-guard.sh holds the
+        # transitive closure with `go list -deps`. A shared package that
+        # imported a binary's assembly would hand that binary's service to both,
+        # and the two services importing each other would merge them again.
+        # Tests are exempt — the core's tests build a controller over either
+        # service, and a test is not linked into a binary — and so is the CLI
+        # reference generator (clidocs, tools), which renders heyarr's tree and
+        # is linked into neither.
+        shared-code-imports-no-binary:
+          files:
+            - "**/internal/**"
+            - "!**/internal/app/**"
+            - "!**/internal/clidocs/**"
+            - "!**/internal/tools/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/rarebit-one/heyarr-core/internal/app
+              desc: "shared code must not import a binary's assembly — add to the controller/service seam instead, or the other binary links this service too (#757, ADR-0107)"
+        heyarr-imports-nothing-of-mnemosyne:
+          files:
+            - "**/internal/app/heyarr/**"
+          deny:
+            - pkg: github.com/rarebit-one/heyarr-core/internal/app/mnemosyne
+              desc: "heyarr's assembly must not import Mnemosyne's — cmd/heyarr would link the vault service (#757, ADR-0107)"
+        mnemosyne-imports-nothing-of-heyarr:
+          files:
+            - "**/internal/app/mnemosyne/**"
+          deny:
+            - pkg: github.com/rarebit-one/heyarr-core/internal/app/heyarr
+              desc: "Mnemosyne's assembly must not import heyarr's — cmd/mnemosyne would link the media stack (#757, ADR-0107)"
+        cmd-heyarr-is-wiring-only:
+          list-mode: strict
+          files:
+            - "**/cmd/heyarr/**"
+          allow:
+            - github.com/rarebit-one/heyarr-core/internal/app/heyarr
+          deny:
+            - pkg: github.com/rarebit-one/heyarr-core/internal
+              desc: "cmd/heyarr imports internal/app/heyarr and nothing else; wire anything new there (#757)"
+        cmd-mnemosyne-is-wiring-only:
+          list-mode: strict
+          files:
+            - "**/cmd/mnemosyne/**"
+          allow:
+            - github.com/rarebit-one/heyarr-core/internal/app/mnemosyne
+          deny:
+            - pkg: github.com/rarebit-one/heyarr-core/internal
+              desc: "cmd/mnemosyne imports internal/app/mnemosyne and nothing else; wire anything new there (#757)"
+
     revive:
       rules:
         - name: package-comments

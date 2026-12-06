@@ -119,6 +119,15 @@ jobs:
       - name: no unreachable functions
         if: matrix.goos == 'linux'
         run: make deadcode
+      # Each binary links only its own service (#757, ADR-0107): cmd/heyarr
+      # nothing of Mnemosyne's, cmd/mnemosyne nothing of heyarr's media stack.
+      # The import that breaks it is usually packages away from the diff, so
+      # review cannot see it; `go list -deps` can. --self-test first proves the
+      # guard refuses each kind of violation, so a green run is not a guard
+      # that cannot fail. The allowlist in scripts/link-guard.list only shrinks.
+      - name: each binary links only its own service
+        if: matrix.goos == 'linux'
+        run: make link-guard
       # A malformed workflow file does not fail — it silently never runs.
       # actionlint catches that before it can hide a broken pipeline.
       #

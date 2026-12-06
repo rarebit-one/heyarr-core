@@ -78,7 +78,7 @@ follows from keeping them separate.
 | §70–73 APIs | `internal/api/{http,mcp,opds,subsonic}` |
 | §75–76 jobs, events | `internal/jobs`, `internal/events` |
 
-## Two boundaries enforced by CI
+## Boundaries enforced by CI
 
 Spec §18 and §83 are not review conventions here; they are `depguard` rules in
 `.golangci.yml`:
@@ -89,3 +89,15 @@ Spec §18 and §83 are not review conventions here; they are `depguard` rules in
 
 Crossing either line is a signal that an interface is missing, not that an
 exclusion is needed.
+
+A third boundary keeps heyarr and Mnemosyne apart while they share one module
+(ADR-0107, #757): each binary links only its own service. `cmd/heyarr` imports
+only `internal/app/heyarr` and `cmd/mnemosyne` only `internal/app/mnemosyne`,
+the two assemblies cannot import each other, and no shared package imports
+either (`depguard`). Because the import that breaks this is usually several
+packages away from the diff, `scripts/link-guard.sh` (`make link-guard`) also
+checks the transitive closure with `go list -deps` against
+`scripts/link-guard.list`, which says which packages are one binary's alone.
+The packages that cannot be separated yet are allowlisted there, each with the
+follow-up that removes it, and the guard fails once an allowlisted package
+stops being linked, so the list only shrinks.
