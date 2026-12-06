@@ -23,6 +23,20 @@ func TestHeyarrHasNoVaultCommand(t *testing.T) {
 	if err := cmd.ExecuteContext(context.Background()); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Fatalf("heyarr vault: err = %v, want unknown command", err)
 	}
+
+	// The purge is still heyarr's: a media node that has not run it yet keeps
+	// the lever (#823, #957), and it is all heyarr's `vault` holds.
+	vault, _, err := NewRootCommand(cli.Options{}).Find([]string{"vault"})
+	if err != nil || vault.Name() != "vault" {
+		t.Fatalf("heyarr has no vault command: %v", err)
+	}
+	var names []string
+	for _, c := range vault.Commands() {
+		names = append(names, c.Name())
+	}
+	if len(names) != 1 || names[0] != "purge" {
+		t.Errorf("heyarr vault verbs = %v, want only purge", names)
+	}
 }
 
 // The M1-02 acceptance criterion: each role starts, logs a structured line

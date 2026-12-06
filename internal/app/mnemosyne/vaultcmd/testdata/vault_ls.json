@@ -1,0 +1,12 @@
+[
+  {
+    "path": ".jumpdrive/objects/00000000-0000-4000-8000-000000000000.json",
+    "size": 23,
+    "conflicted": false
+  },
+  {
+    "path": "docs/a.txt",
+    "size": 12,
+    "conflicted": false
+  }
+]

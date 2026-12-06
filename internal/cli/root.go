@@ -222,12 +222,6 @@ func MediaCommands(opts Options, configPath *string) []*cobra.Command {
 	}
 }
 
-// VaultCommand is Mnemosyne's vault client — the main reason to run it
-// (ADR-0107, #754). heyarr's tree has no `vault` client.
-func VaultCommand(opts Options, configPath *string) *cobra.Command {
-	return newVaultCommand(opts, configPath)
-}
-
 func newVersionCommand(name string) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -330,12 +324,31 @@ func RunRoles(ctx context.Context, opts Options, configPath string, s Start) err
 	return err
 }
 
-// exitCode is the process exit status for a failed command: the code an
-// error carries (the vault ref commands' documented statuses), else 1.
-func exitCode(err error) int {
+// exitError is an error that ends the process with a specific exit code.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+func (e *exitError) Unwrap() error { return e.err }
+
+// WithExit makes err end the process with code rather than 1, for a command
+// that documents its exit statuses (Mnemosyne's ref-addressed vault commands,
+// internal/app/mnemosyne/vaultcmd). A nil err stays nil.
+func WithExit(code int, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &exitError{code: code, err: err}
+}
+
+// ExitCode is the process exit status Main uses for a failed command: the
+// code WithExit gave it, else 1.
+func ExitCode(err error) int {
 	var coded *exitError
 	if errors.As(err, &coded) {
-		return coded.ExitCode()
+		return coded.code
 	}
 	return 1
 }
@@ -350,6 +363,6 @@ func Main(newRoot func(Options) *cobra.Command) {
 	root := newRoot(Options{})
 	if err := root.ExecuteContext(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", root.Name(), err)
-		os.Exit(exitCode(err))
+		os.Exit(ExitCode(err))
 	}
 }

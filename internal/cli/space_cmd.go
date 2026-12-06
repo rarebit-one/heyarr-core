@@ -532,6 +532,12 @@ func openSpace(ctx context.Context, c *apiclient.Client, cust client.Custody, sp
 	return mgr, nil
 }
 
+// OpenSpace is openSpace for a command defined outside this package
+// (Mnemosyne's `vault`, #957).
+func OpenSpace(ctx context.Context, c *apiclient.Client, cust client.Custody, spaceID string) (*client.Manager, error) {
+	return openSpace(ctx, c, cust, spaceID)
+}
+
 // newSpaceSnapshotCommand builds `heyarr space snapshot` — materialise the current
 // state on this device, encrypt it, and push it as a bounded checkpoint (§44).
 func newSpaceSnapshotCommand(_ Options, configPath, deviceDir *string) *cobra.Command {

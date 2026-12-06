@@ -1,10 +1,9 @@
-package cli
+package vaultcmd
 
 import (
 	"context"
 	"crypto/ecdh"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,11 +13,13 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/encryption"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/recipientkey"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaces"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultframe"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultread"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/psharness"
 )
 
 const (
@@ -28,14 +29,16 @@ const (
 	refObject         = "4f0e2c1a-9b8d-4c7e-a6f5-0123456789ab"
 )
 
+// wantExit checks err ends the process with code, through the same
+// cli.ExitCode Main exits with.
 func wantExit(t *testing.T, what string, err error, code int) {
 	t.Helper()
-	var coded *exitError
-	if !errors.As(err, &coded) || coded.ExitCode() != code {
-		t.Errorf("%s: got %v, want exit %d", what, err, code)
+	if err == nil {
+		t.Errorf("%s: succeeded, want exit %d", what, code)
+		return
 	}
-	if got := exitCode(err); err != nil && got != code {
-		t.Errorf("%s: Main would exit %d, want %d", what, got, code)
+	if got := cli.ExitCode(err); got != code {
+		t.Errorf("%s: got %v, Main would exit %d, want %d", what, err, got, code)
 	}
 }
 
@@ -44,7 +47,7 @@ func wantExit(t *testing.T, what string, err error, code int) {
 // ungranted one answers 404, exactly as an unknown one), one it cannot
 // decrypt, an absent object, and a sealed key that will not open.
 func TestVaultGetRefExitCodes(t *testing.T) {
-	h := newAPIHarness(t)
+	h := psharness.New(t)
 	dir := t.TempDir()
 	pinFile := filepath.Join(dir, "pin")
 	if err := os.WriteFile(pinFile, []byte("pin\n"), 0o600); err != nil {
@@ -70,7 +73,7 @@ func TestVaultGetRefExitCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, to := range map[string]*ecdh.PublicKey{refSpaceWrapped: pub, refSpaceUnwrapped: other.PublicKey()} {
-		if _, err := h.spaces.PutSpace(ctx, id, spaces.KindFamily); err != nil {
+		if _, err := h.Spaces.PutSpace(ctx, id, spaces.KindFamily); err != nil {
 			t.Fatal(err)
 		}
 		sk, err := encryption.NewSpaceKey()
@@ -81,14 +84,21 @@ func TestVaultGetRefExitCodes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.spaces.PutWrappedKey(ctx, id, encryption.FormatPublicKey(to.Bytes()), wrapped, 0); err != nil {
+		if _, err := h.Spaces.PutWrappedKey(ctx, id, encryption.FormatPublicKey(to.Bytes()), wrapped, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 
+	// The executor's command line: its restricted credential and its sealed
+	// recipient key, and no device.
+	getRef := func(args ...string) (string, string, error) {
+		return run(t, ctx, append([]string{
+			"--config", h.Config, "vault", "get-ref",
+			"--addr", h.Addr, "--token", h.Token,
+		}, args...)...)
+	}
 	exec := func(space string, extra ...string) (string, string, error) {
-		args := append([]string{"vault", "get-ref", "hv1:" + space + "/" + refObject, "--sealed-key", sealed}, extra...)
-		return h.run(args...)
+		return getRef(append([]string{"hv1:" + space + "/" + refObject, "--sealed-key", sealed}, extra...)...)
 	}
 	_, _, err = exec(refSpaceUnknown, "--pin-file", pinFile)
 	wantExit(t, "a space this credential cannot see", err, ExitVaultForbidden)
@@ -106,15 +116,15 @@ func TestVaultGetRefExitCodes(t *testing.T) {
 	}
 	_, _, err = exec(refSpaceWrapped, "--pin-file", wrong)
 	wantExit(t, "a wrong PIN", err, ExitVaultCustody)
-	_, _, err = h.run("vault", "get-ref", "hv1:"+refSpaceWrapped+"/"+refObject,
+	_, _, err = getRef("hv1:"+refSpaceWrapped+"/"+refObject,
 		"--sealed-key", filepath.Join(dir, "absent.sealed"), "--pin-file", pinFile)
 	wantExit(t, "no sealed key file", err, ExitVaultCustody)
 
 	// A collection ref, or no ref at all, is refused before anything is read.
-	if _, _, err := h.run("vault", "get-ref", "hv1:"+refSpaceWrapped, "--sealed-key", sealed); err == nil {
+	if _, _, err := getRef("hv1:"+refSpaceWrapped, "--sealed-key", sealed); err == nil {
 		t.Error("get-ref accepted a collection ref")
 	}
-	if _, _, err := h.run("vault", "get-ref", "hv1:"+strings.ToUpper(refSpaceWrapped)+"/"+refObject); err == nil {
+	if _, _, err := getRef("hv1:" + strings.ToUpper(refSpaceWrapped) + "/" + refObject); err == nil {
 		t.Error("get-ref accepted a malformed ref")
 	}
 }

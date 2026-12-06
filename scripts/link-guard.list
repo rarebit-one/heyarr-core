@@ -86,7 +86,8 @@ personal internal/app/mnemosyne/...
 personal internal/api/vaultblob
 personal internal/api/vaultplacement
 
-# The vault codec and object reads (`mnemosyne vault`, ADR-0107 #754).
+# The vault codec and object reads (`mnemosyne vault`, ADR-0107 #754). Only
+# internal/app/mnemosyne/vaultcmd imports them (#957).
 personal internal/personalstate/vaultframe
 personal internal/personalstate/vaultread
 personal internal/personalstate/vaultref
@@ -99,20 +100,6 @@ personal internal/personalstate/vaultcrdt
 personal internal/peer/placementsync
 
 # --- personal packages heyarr still links ----------------------------------
-
-# personalstate/client, which heyarr's `space` commands use for its own media
-# state, imports vaultframe and vaultread; the vault CLI files that use
-# vaultref (internal/cli/vault_cmd.go, vault_ref_cmd.go) sit in the shared
-# CLI package.
-# TODO(#757 follow-up): split the vault reader out of personalstate/client
-# and move the vault commands into internal/app/mnemosyne.
-allow-heyarr internal/personalstate/vaultframe
-allow-heyarr internal/personalstate/vaultread
-allow-heyarr internal/personalstate/vaultref
-# ...and the same vault commands (internal/cli/vault_cmd.go) fold the drive,
-# so vaultcrdt comes along with them.
-# TODO(#957): goes with the vault commands' move.
-allow-heyarr internal/personalstate/vaultcrdt
 
 # persistence/catalog holds the placement pins and imports placementsync
 # (the placement planner).
@@ -131,5 +118,6 @@ allow-heyarr internal/peer/placementsync
 # - internal/personalstate/custody, recipientkey, spacerecover and the rest
 #   of personalstate: the space and recover commands both binaries carry.
 # - internal/api/unwrapwake: the cruciform-offload wake's wire contract,
-#   served by web login (heyarr's) and called by the shared space and vault
-#   custody path in internal/cli (#956).
+#   served by web login (heyarr's) and called by the custody path in
+#   internal/cli that the shared space commands and Mnemosyne's vault
+#   commands both select through (#956, #957).

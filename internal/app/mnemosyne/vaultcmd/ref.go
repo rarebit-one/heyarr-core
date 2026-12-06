@@ -1,4 +1,4 @@
-package cli
+package vaultcmd
 
 import (
 	"bytes"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaceopen"
@@ -49,25 +50,6 @@ const (
 	ExitVaultIntegrity = 7
 )
 
-// exitError is an error that ends the process with a specific exit code.
-type exitError struct {
-	code int
-	err  error
-}
-
-func (e *exitError) Error() string { return e.err.Error() }
-func (e *exitError) Unwrap() error { return e.err }
-
-// ExitCode is the process exit status Main uses for this error.
-func (e *exitError) ExitCode() int { return e.code }
-
-func withExit(code int, err error) error {
-	if err == nil {
-		return nil
-	}
-	return &exitError{code: code, err: err}
-}
-
 // maxVaultObject bounds a sealed object put by ref: a question, an answer or
 // an index entry, never a document (documents are pushed by path).
 const maxVaultObject = 8 << 20
@@ -88,9 +70,9 @@ type vaultObjectEnvelope struct {
 func classifyOpenedRead(ref string, err error) error {
 	switch {
 	case errors.Is(err, vaultread.ErrBlobIntegrity), errors.Is(err, vaultframe.ErrManifest):
-		return withExit(ExitVaultIntegrity, fmt.Errorf("%s: %w", ref, err))
+		return cli.WithExit(ExitVaultIntegrity, fmt.Errorf("%s: %w", ref, err))
 	case errors.Is(err, errVaultPathAbsent), errors.Is(err, errVaultPathConflicted), isNotFound(err):
-		return withExit(ExitVaultAbsent, fmt.Errorf("%s: %w", ref, err))
+		return cli.WithExit(ExitVaultAbsent, fmt.Errorf("%s: %w", ref, err))
 	default:
 		return classifyAPI(err)
 	}
@@ -109,7 +91,7 @@ func classifyAPI(err error) error {
 	if errors.As(err, &apiErr) {
 		switch apiErr.Status {
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-			return withExit(ExitVaultForbidden, err)
+			return cli.WithExit(ExitVaultForbidden, err)
 		}
 	}
 	return err
@@ -120,7 +102,7 @@ func classifyAPI(err error) error {
 func openRefSpace(ctx context.Context, c *apiclient.Client, vc *vaultCustody, spaceID string) (*client.Manager, error) {
 	cust, err := vc.selectCustody(ctx)
 	if err != nil {
-		return nil, withExit(ExitVaultCustody, err)
+		return nil, cli.WithExit(ExitVaultCustody, err)
 	}
 	mgr, found, err := spaceopen.Open(ctx, c, cust, spaceID)
 	if err != nil {
@@ -132,17 +114,17 @@ func openRefSpace(ctx context.Context, c *apiclient.Client, vc *vaultCustody, sp
 		case errors.As(err, &urlErr):
 			return nil, err
 		}
-		return nil, withExit(ExitVaultUnwrap, fmt.Errorf("opening space %s: %w", spaceID, err))
+		return nil, cli.WithExit(ExitVaultUnwrap, fmt.Errorf("opening space %s: %w", spaceID, err))
 	}
 	if !found {
-		return nil, withExit(ExitVaultUnwrap, fmt.Errorf("space %s holds no copy of its key wrapped for %s", spaceID, cust.RecipientID()))
+		return nil, cli.WithExit(ExitVaultUnwrap, fmt.Errorf("space %s holds no copy of its key wrapped for %s", spaceID, cust.RecipientID()))
 	}
 	return mgr, nil
 }
 
-func newVaultGetRefCommand(_ Options, configPath *string, vc *vaultCustody) *cobra.Command {
+func newVaultGetRefCommand(_ cli.Options, configPath *string, vc *vaultCustody) *cobra.Command {
 	var (
-		flags   clientFlags
+		flags   cli.ClientFlags
 		outPath string
 	)
 	cmd := &cobra.Command{
@@ -173,7 +155,7 @@ corrupted manifest or content blob); 1 anything else.`,
 			if !ref.IsObject() {
 				return fmt.Errorf("%s names a collection, not an object: list it with `heyarr vault ls %s --json`", ref, ref.Space)
 			}
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
 				mgr, err := openRefSpace(ctx, c, vc, ref.Space)
 				if err != nil {
 					return err
@@ -191,7 +173,7 @@ corrupted manifest or content blob); 1 anything else.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVarP(&outPath, "out", "o", "-", "write the object to this new file (mode 0600) instead of stdout")
 	return cmd
 }
@@ -227,9 +209,9 @@ type vaultPutRefView struct {
 	ChangeID     string `json:"change_id"`
 }
 
-func newVaultPutRefCommand(_ Options, configPath *string, vc *vaultCustody) *cobra.Command {
+func newVaultPutRefCommand(_ cli.Options, configPath *string, vc *vaultCustody) *cobra.Command {
 	var (
-		flags clientFlags
+		flags cli.ClientFlags
 		space string
 	)
 	cmd := &cobra.Command{
@@ -260,7 +242,7 @@ key wrapped for its sealed recipient key. Exit status as for get-ref.`,
 			if err != nil {
 				return err
 			}
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *apiclient.Client) error {
 				// Open errors are classified by openRefSpace itself; anything
 				// later is an API refusal at most.
 				var opened bool
@@ -276,14 +258,14 @@ key wrapped for its sealed recipient key. Exit status as for get-ref.`,
 					}
 					return classifyAPI(err)
 				}
-				return emitJSON(cmd.OutOrStdout(), vaultPutRefView{
+				return cli.EmitJSON(cmd.OutOrStdout(), vaultPutRefView{
 					Ref: ref.String(), SpaceID: spaceID, ObjectID: ref.Object, Path: view.Path,
 					ManifestBlob: view.ManifestBlob, Size: view.Size, ChangeID: view.ChangeID,
 				})
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&space, "space", "", "the vault space: its id, or its collection ref hv1:<space uuid> (required)")
 	_ = cmd.MarkFlagRequired("space")
 	return cmd
