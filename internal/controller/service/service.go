@@ -72,6 +72,12 @@ type Service interface {
 	// no placement, and the peer route answers 503.
 	PeerPlacements(d PeerDeps) peerapi.PlacementSource
 
+	// PeerFanOut answers a sibling asking what this node did with the acquire
+	// ops it signed (ADR-0119 #924 amendment), over the peer surface's catalog.
+	// Nil means this service evaluates no siblings' acquire ops, and the peer
+	// route answers 503.
+	PeerFanOut(d PeerDeps) peerapi.FanOutSource
+
 	// StartBeats starts this service's beats on the serving context. The core
 	// starts its own (backup, personal-state replication, retention and the
 	// device write leases) after it.
