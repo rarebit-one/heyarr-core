@@ -52,7 +52,7 @@ func ReadingPositionsFromSnapshot(b []byte) (*ReadingPositions, error) {
 	}
 	r := NewReadingPositions()
 	for _, p := range snap.Positions {
-		r.positions[p.PubID] = posRecord{position: p.Position, key: posKey{At: p.At, Writer: p.Writer}}
+		r.positions[p.PubID] = posRecord{position: p.Position, key: PosKey{At: p.At, Writer: p.Writer}}
 	}
 	r.counter = snap.Counter
 	return r, nil

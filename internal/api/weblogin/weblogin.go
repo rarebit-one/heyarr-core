@@ -33,6 +33,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
+	"github.com/rarebit-one/heyarr-core/internal/api/unwrapwake"
 	"github.com/rarebit-one/heyarr-core/internal/deviceauth"
 	"github.com/rarebit-one/void-which-binds-go/notify"
 	"github.com/rarebit-one/void-which-binds-go/rp"
@@ -184,7 +185,7 @@ func (h *Handler) Mount(r chi.Router) {
 	// against the same pinned trust, so a paired desktop can wake its user's phone
 	// for an unwrap. There is no /v1/subscriptions here: phones subscribe to the
 	// shared notify plane, never to a relying party (ADR-0102).
-	r.Handle(UnwrapWakePrefix, h.wake)
+	r.Handle(unwrapwake.Path, h.wake)
 }
 
 func (h *Handler) handleSignin(w http.ResponseWriter, _ *http.Request) {

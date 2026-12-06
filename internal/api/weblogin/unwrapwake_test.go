@@ -11,14 +11,14 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 
-	"github.com/rarebit-one/heyarr-core/internal/api/weblogin"
+	"github.com/rarebit-one/heyarr-core/internal/api/unwrapwake"
 	"github.com/rarebit-one/heyarr-core/internal/deviceauth"
 )
 
 // postWake calls POST /v1/unwrap-wake with a JSON body and returns the response.
 func (h *pushHarness) postWake(t *testing.T, body string) *http.Response {
 	t.Helper()
-	resp, err := h.ts.Client().Post(h.ts.URL+weblogin.UnwrapWakePrefix, "application/json", strings.NewReader(body))
+	resp, err := h.ts.Client().Post(h.ts.URL+unwrapwake.Path, "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestUnwrapWakeWithoutAPlaneWakesNobody(t *testing.T) {
 	h := newHarness(t)
 	cert, priv := h.enrolledDevice(t)
 
-	resp, err := h.ts.Client().Post(h.ts.URL+weblogin.UnwrapWakePrefix, "application/json",
+	resp, err := h.ts.Client().Post(h.ts.URL+unwrapwake.Path, "application/json",
 		strings.NewReader(`{"cert":"`+cert+`","possession":"`+prove(t, priv, cert)+`","relay_base":"r","session":"s"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestUnwrapWakeValidatesInput(t *testing.T) {
 		t.Fatalf("missing relay_base = %d, want 400", resp.StatusCode)
 	}
 
-	req, err := http.NewRequest(http.MethodGet, h.ts.URL+weblogin.UnwrapWakePrefix, nil)
+	req, err := http.NewRequest(http.MethodGet, h.ts.URL+unwrapwake.Path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

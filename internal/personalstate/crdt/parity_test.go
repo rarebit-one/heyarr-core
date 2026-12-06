@@ -32,6 +32,7 @@ import (
 	"testing"
 
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultcrdt"
 	"github.com/rarebit-one/heyarr-core/internal/testutil"
 )
 
@@ -362,14 +363,14 @@ func TestParitySnapshotRoundTrips(t *testing.T) {
 		return l.Encode()
 	})
 	roundTrip(t, "album.json", func(t *testing.T, b []byte) string {
-		a, err := crdt.AlbumsFromSnapshot(b)
+		a, err := vaultcrdt.AlbumsFromSnapshot(b)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return a.Encode()
 	})
 	roundTrip(t, "drive.json", func(t *testing.T, b []byte) string {
-		d, err := crdt.DriveFromSnapshot(b)
+		d, err := vaultcrdt.DriveFromSnapshot(b)
 		if err != nil {
 			t.Fatal(err)
 		}

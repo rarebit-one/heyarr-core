@@ -65,7 +65,7 @@ func (s *State) Snapshot() ([]byte, error) {
 // state as replaying the whole log — because the OR-Set is a semilattice and a
 // snapshot is just a partial fold of it.
 func FromSnapshot(b []byte) (*State, error) {
-	if err := refuseComposite(b); err != nil {
+	if err := RefuseComposite(b); err != nil {
 		return nil, err
 	}
 	var snap stateSnapshot
