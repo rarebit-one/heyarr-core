@@ -299,67 +299,6 @@ var (
 	_ fmt.Stringer   = Credential{}
 )
 
-// CredentialEntry is the typed credential block as configuration writes it.
-//
-//	credential:
-//	  username: heyarr        # basic only
-//	  password: "p:ssw0rd"    # basic only — colons are just characters here
-//
-//	credential:
-//	  token: "sk-live-..."    # token only
-//
-// Which keys are permitted is decided by the kind's declared scheme, and a key
-// belonging to another scheme is refused by name. That refusal is the feature:
-// the alternative is `token` on a Transmission entry being silently ignored,
-// which is the same class of quiet failure this whole change is about.
-type CredentialEntry struct {
-	Username string `koanf:"username"`
-	Password Secret `koanf:"password"`
-	Token    Secret `koanf:"token"`
-}
-
-func (c CredentialEntry) isZero() bool {
-	return c.Username == "" && c.Password.IsZero() && c.Token.IsZero()
-}
-
-// The configuration block redacts as a WHOLE, username included.
-//
-// Secret already covers the password and the token, and that was not enough: a
-// log of the raw Entry printed `"username":"heyarr"` beside two redactions,
-// which is half of an RFC 7617 pair handed over for free. This was caught by
-// the log-scanning test rather than by review, which is the argument for
-// scanning output instead of reading code.
-//
-// Nothing here is dropped rather than redacted, for Secret's reason: "there is
-// a credential and you are not being shown it" and "there is no credential"
-// must stay tellable apart by an operator debugging a 401.
-
-// String redacts, covering %v and %+v on an Entry that holds one.
-func (c CredentialEntry) String() string { return Redacted }
-
-// LogValue redacts for slog, including slog.Any over a whole Entry.
-func (c CredentialEntry) LogValue() slog.Value { return slog.StringValue(Redacted) }
-
-// MarshalJSON redacts, so the block cannot reach an API response or a
-// JSON-handler log line.
-func (c CredentialEntry) MarshalJSON() ([]byte, error) { return json.Marshal(Redacted) }
-
-// UnmarshalJSON accepts the object form, so configuration and fixtures read
-// naturally despite MarshalJSON being asymmetric. The redaction is on the way
-// OUT, not the way in.
-func (c *CredentialEntry) UnmarshalJSON(b []byte) error {
-	var raw struct {
-		Username string `json:"username"`
-		Password Secret `json:"password"`
-		Token    Secret `json:"token"`
-	}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return err
-	}
-	c.Username, c.Password, c.Token = raw.Username, raw.Password, raw.Token
-	return nil
-}
-
 var (
 	_ slog.LogValuer = CredentialEntry{}
 	_ json.Marshaler = CredentialEntry{}
@@ -389,7 +328,7 @@ func resolveCredential(name string, kind Kind, e Entry) (Credential, error) {
 	if e.Credential != nil {
 		block = *e.Credential
 	}
-	hasBlock := e.Credential != nil && !block.isZero()
+	hasBlock := e.Credential != nil && !block.IsZero()
 	hasShorthand := !e.APIKey.IsZero()
 
 	if hasBlock && hasShorthand {

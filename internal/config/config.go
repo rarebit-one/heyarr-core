@@ -22,7 +22,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
 	"github.com/rarebit-one/heyarr-core/internal/domain/policy"
-	"github.com/rarebit-one/heyarr-core/internal/providers"
+	"github.com/rarebit-one/heyarr-core/internal/providerconfig"
 )
 
 // EnvPrefix is the prefix for environment overrides. HEYARR_HTTP_ADDR maps to
@@ -104,7 +104,7 @@ type Config struct {
 	// providers still scans, ingests, catalogues, verifies, serves ranges and
 	// plays. Search and acquire jobs simply stay pending and visible
 	// (ADR-0025).
-	Providers []providers.Entry `koanf:"providers"`
+	Providers []providerconfig.Entry `koanf:"providers"`
 
 	// Backup configures the continuous backup of this peer's control plane
 	// (§49, ADR-0044). The database is where it lives; the backups are copies of
@@ -1551,17 +1551,17 @@ func (c Config) Validate() error {
 		}
 	}
 
-	// Providers are validated by the registry, which owns the rules — an
-	// endpoint that is not a URL, a required credential that is missing, a
-	// capability that does not exist. They are startup errors for ADR-0023's
-	// reason applied to configuration: somebody named this service, and
-	// silently using none is worse than not starting.
-	//
-	// Reachability is deliberately NOT checked here. That inverts the
-	// asymmetry and it is the whole of ADR-0025: a download client down at
-	// 03:00 must not stop Heyarr serving the library at 03:01.
-	if _, err := providers.Validate(c.Providers); err != nil {
-		return fmt.Errorf("config: %w", err)
+	// The providers block is heyarr's: the indexers, download clients and
+	// metadata sources acquisition uses. heyarr's loader validates it
+	// (providers.Validate, after Load); config does not import the registry, so
+	// Mnemosyne does not link it (#959). On Mnemosyne a non-empty block would be
+	// configuration nothing reads, so it is refused like libraries above. An
+	// explicitly empty `providers: []` is accepted: bootstrap tooling writes one.
+	// Director's decision pending owner review, continuing #961.
+	if len(c.Providers) > 0 && c.Profile == ProfilePersonal {
+		return fmt.Errorf("config: providers is for the media profile only: Mnemosyne runs no indexer, " +
+			"download client or metadata provider (heyarr-core#959). Remove the providers entries from this " +
+			"Mnemosyne config (an empty `providers: []` is fine)")
 	}
 
 	for i, lib := range c.Libraries {
