@@ -30,6 +30,7 @@ import (
 
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
+	"github.com/rarebit-one/heyarr-core/internal/api/trust"
 	"github.com/rarebit-one/heyarr-core/internal/auth"
 	"github.com/rarebit-one/heyarr-core/internal/catalogtomb"
 	"github.com/rarebit-one/heyarr-core/internal/config"
@@ -193,9 +194,11 @@ type API struct {
 	events     *events.Log
 	tokens     *auth.Store
 	catalog    *catalog.Catalog
-	membership *membership.Store
 	identities *deviceauth.Store
 	providers  *providers.Registry
+	// trust serves the peer-membership routes and the device tombstone, which
+	// the personal profile mounts too (internal/api/trust, #954).
+	trust *trust.API
 	// catalogTombstones + catalogSigner emit the editorial delete op a work's
 	// deletion records (ADR-0073, #449). Both nil ⇒ deletes stay local (no op).
 	catalogTombstones *catalogtomb.Store
@@ -314,13 +317,25 @@ func New(opts Options) (*API, error) {
 			return nil, err
 		}
 	}
+	trustAPI, err := trust.New(trust.Options{
+		DB:         opts.DB,
+		Jobs:       opts.Jobs,
+		Catalog:    opts.Catalog,
+		Membership: opts.Membership,
+		Identities: opts.Identities,
+		Logger:     log,
+		Now:        now,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &API{
+		trust:      trustAPI,
 		db:         opts.DB,
 		reader:     opts.DB.Reader(),
 		jobs:       opts.Jobs,
 		events:     opts.Events,
 		tokens:     opts.Tokens,
-		membership: opts.Membership,
 		identities: opts.Identities,
 		catalog:    opts.Catalog,
 		providers:  registryOrEmpty(opts.Providers),
@@ -390,9 +405,9 @@ func (a *API) Mount(r chi.Router) {
 	r.Get("/libraries/{id}", a.getLibrary)
 	r.Get("/blobs/{hash}", a.getBlob)
 	r.Get("/blobs/{hash}/probe", a.getBlobProbe)
-	// Peers live in MountPeers (below) so the personal profile can carry them
+	// Peers live in internal/api/trust so the personal profile can carry them
 	// without the rest of this table; the set registered here is unchanged.
-	a.MountPeers(r)
+	a.trust.MountPeers(r)
 	r.Get("/replicas", a.listReplicas)
 	r.Get("/devices", a.listDevices)
 	r.Get("/devices/{id}", a.getDevice)
@@ -611,7 +626,7 @@ func (a *API) Mount(r chi.Router) {
 	r.With(httpapi.RequireScope(auth.ScopeAdmin)).Get("/tokens/{id}", a.getToken)
 	r.With(httpapi.RequireScope(auth.ScopeAdmin)).Delete("/tokens/{id}", a.revokeToken)
 
-	// Peer membership: see MountPeers, called from the reads block above.
+	// Peer membership: see trust.MountPeers, called from the reads block above.
 
 	// Two-site catalog convergence on demand (§49, ADR-0073, #449): force the
 	// op-log exchange the beat runs on a cadence, so a delete made here reaches
@@ -633,61 +648,8 @@ func (a *API) Mount(r chi.Router) {
 		r.With(httpapi.RequireScope(auth.ScopeAdmin)).Get("/identities/users/{key}/devices", a.listIdentityDevices)
 		r.With(httpapi.RequireScope(auth.ScopeAdmin)).Post("/identities/devices", a.enrolDevice)
 	}
-	a.MountDeviceRevocation(r)
-}
-
-// MountDeviceRevocation registers the device tombstone (DELETE
-// /identities/devices/{key}) on its own, so the personal profile (ADR-0107,
-// #914) can revoke one of a user's devices without carrying the rest of the
-// identity admin surface.
-//
-// Mnemosyne enrols devices (POST /enrol, ADR-0067) and pins users from the
-// host (`admin user pin`), so it needs no remote pinning route; but an app
-// that is uninstalled leaves an admission that stays valid until it expires,
-// and the only way to end it early is this peer's tombstone. Without it,
-// `mnemosyne device revoke` has nothing to call, and the re-key that follows
-// it never runs. Mount calls this too, so the media profile's route table is
-// exactly what it was. Admin, like every identity route: ending a device's
-// trust is as much a trust decision as granting it.
-//
-// The {key} is any reference the store resolves (deviceauth.ResolveDevice):
-// the rendered key, its bare hex, or the device identity id.
-func (a *API) MountDeviceRevocation(r chi.Router) {
-	if a.identities != nil {
-		r.With(httpapi.RequireScope(auth.ScopeAdmin)).Delete("/identities/devices/{key}", a.revokeIdentityDevice)
-	}
-}
-
-// MountPeers registers the peer-membership routes (§26, ADR-0012, M4-04) on
-// their own, so a profile that carries no library can still enrol a sibling.
-//
-// It is a separate mount function rather than a block inside Mount because the
-// personal profile (ADR-0107) needs exactly this and nothing else from this
-// table: the peer fabric — the mTLS surface, the encrypted-state replication
-// beat, reconcile_peer and replicate_blob — is built on both profiles, and
-// membership is the only way a sibling becomes a destination for any of it. A
-// node that serves the fabric but cannot be told who its sibling is has
-// replication as dead code. Mount calls this too, so the media profile's route
-// table is exactly what it was before the routes moved here.
-//
-// Peer membership is admin in both directions, and for a stronger reason than
-// tokens are. Membership is the ONLY trust root in the inter-peer path: a
-// credential that could enrol a peer could hand a complete replica of the
-// library to a machine of its choosing, and one that could remove a peer could
-// sever a site. Reading the list stays `read` (the router's floor) — it is what
-// an operator copies a public key out of.
-func (a *API) MountPeers(r chi.Router) {
-	r.Get("/peers", a.listPeers)
-	if a.membership != nil {
-		r.Get("/peers/{id}", a.getPeer)
-		r.With(httpapi.RequireScope(auth.ScopeAdmin)).Post("/peers", a.createPeer)
-		r.With(httpapi.RequireScope(auth.ScopeAdmin)).Delete("/peers/{id}", a.deletePeer)
-		// Convergence on demand (§19, §57, M4-08). `write`, not `admin`: it
-		// changes nothing about who is trusted, it only asks the fabric to
-		// notice now what the beat would notice within five minutes.
-		r.With(httpapi.RequireScope(auth.ScopeWrite)).
-			Post("/peers/{id}/reconcile", a.reconcilePeer)
-	}
+	// The device tombstone, shared with the personal profile (#914).
+	a.trust.MountDeviceRevocation(r)
 }
 
 // write renders a successful JSON response, with this API's encoder (HTML

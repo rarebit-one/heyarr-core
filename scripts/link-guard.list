@@ -59,19 +59,7 @@ media internal/device/personalmcp
 
 # --- media packages Mnemosyne still links ----------------------------------
 
-# Mnemosyne's peer-membership routes and device tombstone (#762, #914) are
-# mounted from resources.API (personalsvc.peersAPI), and resources imports
-# the render, playback, routing and HLS/thumbnail machinery below.
-# TODO(#757 follow-up): move MountPeers and MountDeviceRevocation into their
-# own package and build personalsvc on it; the seven entries after this one
-# then go with it.
-allow-mnemosyne internal/api/resources
-allow-mnemosyne internal/api/render
-allow-mnemosyne internal/media/hls
-allow-mnemosyne internal/media/thumbnail
-allow-mnemosyne internal/domain/renderroute
-allow-mnemosyne internal/domain/routing
-# ...and renderer and playback reach Mnemosyne through the shared CLI as well
+# renderer and playback reach Mnemosyne through the shared CLI
 # (internal/cli/renderers_cmd.go: `heyarr renderers`).
 # TODO(#757 follow-up): move heyarr's media commands (MediaCommands) out of
 # internal/cli into internal/app/heyarr.
@@ -132,6 +120,9 @@ allow-heyarr internal/peer/placementsync
 # Not listed, and why:
 # - internal/api/enrol: device self-enrolment is the core's, mounted by both
 #   binaries (ADR-0067, ADR-0107).
+# - internal/api/trust: peer membership and the device tombstone, mounted by
+#   heyarr's resource API and by Mnemosyne's personal service (#954);
+#   internal/api/paging is the collection envelope both share.
 # - internal/personalstate/crdt: playlist, starred and history (heyarr's)
 #   share the package with drive and album (Mnemosyne's).
 #   TODO(#757 follow-up): split the drive and album kinds out, and list them

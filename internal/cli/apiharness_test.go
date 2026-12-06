@@ -23,6 +23,7 @@ import (
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	personalstateapi "github.com/rarebit-one/heyarr-core/internal/api/personalstate"
 	"github.com/rarebit-one/heyarr-core/internal/api/resources"
+	"github.com/rarebit-one/heyarr-core/internal/api/trust"
 	"github.com/rarebit-one/heyarr-core/internal/auth"
 	"github.com/rarebit-one/heyarr-core/internal/buildinfo"
 	"github.com/rarebit-one/heyarr-core/internal/client"
@@ -325,7 +326,21 @@ func newAPIHarness(t *testing.T, opts ...harnessOption) *apiHarness {
 		Mount:              []httpapi.MountFunc{api.Mount, blobHandler.Mount, psAPI.Mount},
 	}
 	if ho.personal {
-		srvOpts.Mount = []httpapi.MountFunc{blobHandler.Mount, psAPI.Mount, api.MountPeers, api.MountDeviceRevocation}
+		// The personal profile's own wiring (personalsvc.peersAPI): the trust
+		// routes on their own, without the resource API (#954).
+		trustAPI, err := trust.New(trust.Options{
+			DB:         db,
+			Jobs:       queue,
+			Catalog:    cat,
+			Membership: members,
+			Identities: identities,
+			Logger:     slog.New(slog.DiscardHandler),
+			Now:        clock.Now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srvOpts.Mount = []httpapi.MountFunc{blobHandler.Mount, psAPI.Mount, trustAPI.MountPeers, trustAPI.MountDeviceRevocation}
 	}
 	if ho.deviceAuth {
 		srvOpts.DeviceVerifier = identities
