@@ -1,4 +1,4 @@
-package catalog
+package corestore
 
 import (
 	"context"
@@ -35,7 +35,7 @@ type ManagementGrant struct {
 // an operator re-issuing a grant is not an error — the authority is the same
 // either way. A blank device key is refused, because a grant that authorises the
 // empty string would silently authorise a malformed session principal.
-func (c *Catalog) GrantManagement(ctx context.Context, deviceKey, reason string) (ManagementGrant, error) {
+func (c *Store) GrantManagement(ctx context.Context, deviceKey, reason string) (ManagementGrant, error) {
 	if deviceKey == "" {
 		return ManagementGrant{}, errors.New("catalog: a management grant needs a device key")
 	}
@@ -67,7 +67,7 @@ func (c *Catalog) GrantManagement(ctx context.Context, deviceKey, reason string)
 // revocation event. It reports whether a grant existed so the API door can
 // answer 404 rather than 204 for a device that was never granted — a revoke of
 // nothing is not a success worth pretending to.
-func (c *Catalog) RevokeManagement(ctx context.Context, deviceKey string) (bool, error) {
+func (c *Store) RevokeManagement(ctx context.Context, deviceKey string) (bool, error) {
 	var (
 		existed bool
 		ev      events.Event
@@ -100,7 +100,7 @@ func (c *Catalog) RevokeManagement(ctx context.Context, deviceKey string) (bool,
 }
 
 // ListManagementGrants returns every authorised device, newest grant first.
-func (c *Catalog) ListManagementGrants(ctx context.Context) ([]ManagementGrant, error) {
+func (c *Store) ListManagementGrants(ctx context.Context) ([]ManagementGrant, error) {
 	rows, err := c.db.Reader().QueryContext(ctx,
 		`SELECT device_key, reason, granted_at FROM session_management_grants ORDER BY granted_at DESC, device_key`)
 	if err != nil {
@@ -131,7 +131,7 @@ func (c *Catalog) ListManagementGrants(ctx context.Context) ([]ManagementGrant, 
 // session-authenticated request: is this approving device key authorised for
 // write? A blank key is never authorised (it cannot have a row), which keeps a
 // malformed session on the read floor. This satisfies httpapi.ManagementAuthorizer.
-func (c *Catalog) ManagementAuthorized(ctx context.Context, deviceKey string) (bool, error) {
+func (c *Store) ManagementAuthorized(ctx context.Context, deviceKey string) (bool, error) {
 	if deviceKey == "" {
 		return false, nil
 	}

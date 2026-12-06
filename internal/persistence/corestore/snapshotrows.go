@@ -1,4 +1,4 @@
-package catalog
+package corestore
 
 import (
 	"context"

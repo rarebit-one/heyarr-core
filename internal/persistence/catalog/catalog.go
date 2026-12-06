@@ -28,6 +28,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
 	"github.com/rarebit-one/heyarr-core/internal/domain/ingest"
 	"github.com/rarebit-one/heyarr-core/internal/events"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -46,6 +47,11 @@ type LocalHolder interface {
 // which statements make it so and holds them in one transaction (ADR-0006,
 // ADR-0007).
 type Catalog struct {
+	// The shared ledger (blob transfer, manifests, snapshots, inventory,
+	// durability, management grants), embedded so its methods are Catalog's
+	// (#959). Same database, same event log.
+	*corestore.Store
+
 	db         *sqlite.DB
 	events     *events.Log
 	peerName   string
@@ -64,7 +70,7 @@ type Catalog struct {
 }
 
 // Clock is injected so recorded timestamps are testable (ADR-0017).
-type Clock interface{ Now() time.Time }
+type Clock = corestore.Clock
 
 type systemClock struct{}
 
@@ -124,7 +130,7 @@ func New(opts Options) (*Catalog, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Catalog{
+	c := &Catalog{
 		db:                opts.DB,
 		events:            opts.Events,
 		peerName:          opts.PeerName,
@@ -134,7 +140,15 @@ func New(opts Options) (*Catalog, error) {
 		fault:             opts.RecordFault,
 		localStore:        opts.LocalStore,
 		placementSiblings: opts.PlacementSiblings,
-	}, nil
+	}
+	store, err := corestore.New(corestore.Options{
+		DB: opts.DB, Events: opts.Events, Clock: clock, SelfPeer: c.SelfPeer, BytesGone: ErrBytesGone,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("catalog: %w", err)
+	}
+	c.Store = store
+	return c, nil
 }
 
 var _ ingest.Catalog = (*Catalog)(nil)

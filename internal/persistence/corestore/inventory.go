@@ -1,4 +1,4 @@
-package catalog
+package corestore
 
 import (
 	"context"
@@ -60,7 +60,7 @@ import (
 // write below is conditional on the value actually differing, which is what
 // makes a re-run — and it WILL be re-run — free rather than a second round of
 // event noise.
-func (c *Catalog) ReconcileInventory(ctx context.Context, peerID string, report inventory.Report) (inventory.Outcome, error) {
+func (c *Store) ReconcileInventory(ctx context.Context, peerID string, report inventory.Report) (inventory.Outcome, error) {
 	if peerID == "" {
 		return inventory.Outcome{}, fmt.Errorf("%w: the acting peer is required and comes from the "+
 			"certificate, never from the report", inventory.ErrUnknownPeer)
@@ -353,7 +353,7 @@ func absentAsMissing(held map[string]replicaRow, named map[string]desiredReplica
 // peer that lost bytes, and it is bounded by damage rather than by library
 // size. That is the transition M4-12 and an operator both need to see, and it
 // is why these three types get a non-self subject here for the first time.
-func (c *Catalog) emitReplicaTransition(
+func (c *Store) emitReplicaTransition(
 	ctx context.Context, tx *sql.Tx, hash, peerID string,
 	current replicaRow, want desiredReplica, known bool,
 ) (events.Event, bool, error) {

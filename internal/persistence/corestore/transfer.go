@@ -1,4 +1,4 @@
-package catalog
+package corestore
 
 import (
 	"context"
@@ -61,8 +61,8 @@ import (
 // references `peers` with ON DELETE CASCADE, and revocation is the deletion of
 // the membership record (ADR-0012). Removing a peer therefore removes it from
 // this answer, and there is no separate "is it still a member" check to forget.
-func (c *Catalog) BlobSources(ctx context.Context, blobHash string) ([]replication.Source, error) {
-	self, err := c.SelfPeer(ctx)
+func (c *Store) BlobSources(ctx context.Context, blobHash string) ([]replication.Source, error) {
+	self, err := c.selfPeer(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ type BlobTransfer struct {
 // to `pending` because a duplicate job was claimed would make the fabric
 // briefly believe it had lost a copy — during which garbage collection
 // elsewhere could act on it.
-func (c *Catalog) BeginBlobTransfer(ctx context.Context, t BlobTransfer) error {
+func (c *Store) BeginBlobTransfer(ctx context.Context, t BlobTransfer) error {
 	now := c.clock.Now().UTC().Format(timestampFormat)
 	var ev events.Event
 	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
@@ -219,14 +219,14 @@ func (c *Catalog) BeginBlobTransfer(ctx context.Context, t BlobTransfer) error {
 // whose replica row was therefore refused on every run, forever. The size is
 // this node's own Stat of its own bytes, so the row is a fact about this disk
 // rather than a claim anyone made.
-func (c *Catalog) RecordBlobTransferred(ctx context.Context, t BlobTransfer) error {
+func (c *Store) RecordBlobTransferred(ctx context.Context, t BlobTransfer) error {
 	now := c.clock.Now().UTC().Format(timestampFormat)
 	var pending []events.Event
 	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
 		pending = nil
 		if t.Present != nil {
 			if err := t.Present(ctx); err != nil {
-				return fmt.Errorf("%w: %s: %w", ErrBytesGone, t.BlobHash, err)
+				return fmt.Errorf("%w: %s: %w", c.bytesGone, t.BlobHash, err)
 			}
 		}
 		adopted, err := adoptBlob(ctx, tx, t.BlobHash, t.Bytes, now)
@@ -324,7 +324,7 @@ func adoptBlob(ctx context.Context, tx *sql.Tx, hash string, size int64, now str
 // transfer path. The replicate_blob handler asks this FIRST, so that a job
 // naming a peer that has been removed, or a blob this node has never recorded,
 // fails before any connection is opened.
-func (c *Catalog) ReplicationTarget(ctx context.Context, blobHash, peerID string) (peerKnown, blobKnown bool, err error) {
+func (c *Store) ReplicationTarget(ctx context.Context, blobHash, peerID string) (peerKnown, blobKnown bool, err error) {
 	var p, b int
 	err = c.db.Reader().QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM peers WHERE id = ?),
@@ -347,7 +347,7 @@ func (c *Catalog) ReplicationTarget(ctx context.Context, blobHash, peerID string
 // A `present` row is never overwritten here either. The blob may already be on
 // this node from an ingest or an earlier transfer, and a failure to fetch a
 // second copy of something we hold is not a reason to say we have lost it.
-func (c *Catalog) RecordBlobTransferFailed(ctx context.Context, t BlobTransfer, state string) error {
+func (c *Store) RecordBlobTransferFailed(ctx context.Context, t BlobTransfer, state string) error {
 	if state != "missing" && state != "corrupt" {
 		return fmt.Errorf("catalog: %q is not a state a failed transfer may record", state)
 	}
@@ -388,7 +388,7 @@ func (c *Catalog) RecordBlobTransferFailed(ctx context.Context, t BlobTransfer, 
 // The subject is the blob and both peers are in the payload, matching how every
 // other replica event in this package is shaped: a subscriber following one
 // blob across the fabric follows one subject.
-func (c *Catalog) emitTransferChanged(
+func (c *Store) emitTransferChanged(
 	ctx context.Context, tx *sql.Tx, transition string, t BlobTransfer,
 ) (events.Event, error) {
 	payload := map[string]any{
@@ -445,7 +445,7 @@ func (c *Catalog) emitTransferChanged(
 // looks like. Refused with a named error rather than a zero, because a zero
 // size divides into no pieces and would surface much later as an empty
 // transfer that blamed the peers.
-func (c *Catalog) BlobSize(ctx context.Context, blobHash string) (int64, error) {
+func (c *Store) BlobSize(ctx context.Context, blobHash string) (int64, error) {
 	var size int64
 	err := c.db.Reader().QueryRowContext(ctx,
 		`SELECT size FROM blobs WHERE hash = ?`, blobHash).Scan(&size)

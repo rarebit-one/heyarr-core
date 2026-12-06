@@ -1,4 +1,4 @@
-package catalog
+package corestore
 
 import (
 	"context"
@@ -29,7 +29,7 @@ import (
 // somewhere else" answered by a row describing this machine is the precise
 // failure ADR-0018 names, and leaving that filter to callers is leaving it to
 // be forgotten once.
-func (c *Catalog) Peers(ctx context.Context) ([]integrity.Peer, error) {
+func (c *Store) Peers(ctx context.Context) ([]integrity.Peer, error) {
 	rows, err := c.db.Reader().QueryContext(ctx, `
 		SELECT id, name, coalesce(endpoint, ''), public_key, health, last_seen_at
 		FROM peers WHERE is_self = 0 ORDER BY id`)
@@ -59,7 +59,7 @@ func (c *Catalog) Peers(ctx context.Context) ([]integrity.Peer, error) {
 // difference between a fact and a fact about the past. NULL reported_at comes
 // back as the zero time, which [integrity.Replica.Fresh] treats as never
 // confirmed rather than as confirmed long ago.
-func (c *Catalog) Replicas(ctx context.Context, h hashing.Hash) ([]integrity.Replica, error) {
+func (c *Store) Replicas(ctx context.Context, h hashing.Hash) ([]integrity.Replica, error) {
 	rows, err := c.db.Reader().QueryContext(ctx, `
 		SELECT p.id, p.name, coalesce(p.endpoint, ''), p.public_key, p.health, p.last_seen_at,
 		       r.state, r.bytes_present, r.verified_at, r.reported_at
@@ -102,13 +102,12 @@ func (c *Catalog) Replicas(ctx context.Context, h hashing.Hash) ([]integrity.Rep
 // The WHERE clause excludes rows that already say missing, which is what keeps
 // this idempotent (invariant 9) and stops every sweep after a loss from
 // emitting a fresh replica.missing as though the loss had just happened — the
-// same rule internal/persistence/catalog/inventory.go applies to absence in a
-// full report.
+// same rule inventory.go applies to absence in a full report.
 //
 // reported_at is deliberately NOT advanced. The peer did not confirm anything;
 // it was caught out. Stamping it would make a row that was just proved wrong
 // look like the freshest row in the table.
-func (c *Catalog) MarkReplicaMissing(ctx context.Context, h hashing.Hash, peerID string, at time.Time) error {
+func (c *Store) MarkReplicaMissing(ctx context.Context, h hashing.Hash, peerID string, at time.Time) error {
 	hash := h.String()
 	stamp := at.UTC().Format(timestampFormat)
 
@@ -160,7 +159,7 @@ func (c *Catalog) MarkReplicaMissing(ctx context.Context, h hashing.Hash, peerID
 // the comment on Reclaim. The row has no foreign key to `blobs`, so it survives
 // the delete it authorised; that survival is the entire point, and asserting it
 // is one of this issue's acceptance conditions.
-func (c *Catalog) RecordDurability(ctx context.Context, e integrity.Evidence) error {
+func (c *Store) RecordDurability(ctx context.Context, e integrity.Evidence) error {
 	switch e.Basis {
 	case integrity.BasisVerifiedRemote, integrity.BasisSolePeer, integrity.BasisReleased:
 	default:
@@ -200,7 +199,7 @@ func (c *Catalog) RecordDurability(ctx context.Context, e integrity.Evidence) er
 //
 // The blob it names has very probably been reclaimed by the time anyone asks,
 // which is exactly when the question "on what grounds?" gets asked.
-func (c *Catalog) DurabilityEvidence(ctx context.Context, h hashing.Hash) ([]integrity.Evidence, error) {
+func (c *Store) DurabilityEvidence(ctx context.Context, h hashing.Hash) ([]integrity.Evidence, error) {
 	rows, err := c.db.Reader().QueryContext(ctx, `
 		SELECT blob_hash, peer_id, peer_name, endpoint, basis, reported_at, verified_at,
 		       size, detail, recorded_at, released_at, unreferenced_since

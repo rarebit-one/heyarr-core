@@ -1,4 +1,4 @@
-package catalog
+package corestore
 
 import (
 	"context"
@@ -90,7 +90,7 @@ type SnapshotRequest struct {
 // an asset pointing at an edition that had not been created when editions were
 // read. One read transaction is what makes "this is the catalogue as of
 // generated_at" true rather than approximately true.
-func (c *Catalog) BuildSnapshot(ctx context.Context, req SnapshotRequest) (*peercatalog.Snapshot, error) {
+func (c *Store) BuildSnapshot(ctx context.Context, req SnapshotRequest) (*peercatalog.Snapshot, error) {
 	if req.PeerID == "" {
 		return nil, errors.New("catalog: a snapshot must be built for a named peer")
 	}
@@ -165,7 +165,7 @@ func (c *Catalog) BuildSnapshot(ctx context.Context, req SnapshotRequest) (*peer
 // fact. A version handed out and not recorded is a version this controller
 // will hand out again, which is monotonicity failing in the one way that
 // leaves no trace.
-func (c *Catalog) recordSnapshot(
+func (c *Store) recordSnapshot(
 	ctx context.Context,
 	req SnapshotRequest,
 	snap *peercatalog.Snapshot,
@@ -236,7 +236,7 @@ func (c *Catalog) recordSnapshot(
 // PeerSnapshot reports what this controller last issued to a peer.
 //
 // [ErrNoPeerSnapshot] when it has never issued one — never a zero record.
-func (c *Catalog) PeerSnapshot(ctx context.Context, peerID string) (SnapshotRecord, error) {
+func (c *Store) PeerSnapshot(ctx context.Context, peerID string) (SnapshotRecord, error) {
 	var (
 		r                             SnapshotRecord
 		generated, watermark, updated string
@@ -273,7 +273,7 @@ func (c *Catalog) PeerSnapshot(ctx context.Context, peerID string) (SnapshotReco
 // Peers this controller has never issued a snapshot to are simply absent from
 // the map — the caller renders that as "none", which is not the same answer as
 // a snapshot of an empty library.
-func (c *Catalog) AllPeerSnapshots(ctx context.Context) (map[string]SnapshotRecord, error) {
+func (c *Store) AllPeerSnapshots(ctx context.Context) (map[string]SnapshotRecord, error) {
 	rows, err := c.db.Reader().QueryContext(ctx, `
 		SELECT peer_id, controller_id, version, generated_at, kind, watermark,
 		       row_count, content_digest, updated_at
