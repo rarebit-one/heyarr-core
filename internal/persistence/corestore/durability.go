@@ -102,8 +102,7 @@ func (c *Store) Replicas(ctx context.Context, h hashing.Hash) ([]integrity.Repli
 // The WHERE clause excludes rows that already say missing, which is what keeps
 // this idempotent (invariant 9) and stops every sweep after a loss from
 // emitting a fresh replica.missing as though the loss had just happened — the
-// same rule internal/persistence/catalog/inventory.go applies to absence in a
-// full report.
+// same rule inventory.go applies to absence in a full report.
 //
 // reported_at is deliberately NOT advanced. The peer did not confirm anything;
 // it was caught out. Stamping it would make a row that was just proved wrong
