@@ -28,6 +28,7 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	psapi "github.com/rarebit-one/heyarr-core/internal/api/personalstate"
 	"github.com/rarebit-one/heyarr-core/internal/api/vaultblob"
@@ -42,7 +43,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/protocol"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 

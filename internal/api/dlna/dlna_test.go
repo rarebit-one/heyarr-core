@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
 	"github.com/rarebit-one/heyarr-core/internal/api/dlna"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
@@ -28,7 +29,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 

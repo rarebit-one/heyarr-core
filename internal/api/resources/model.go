@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 )
 
 // The wire types.

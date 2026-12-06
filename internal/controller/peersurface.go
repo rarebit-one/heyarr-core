@@ -12,6 +12,9 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/pieces"
 	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	"github.com/rarebit-one/heyarr-core/internal/catalogtomb"
@@ -32,9 +35,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/replication"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaces"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/pieces"
 )
 
 // snapshotSource adapts the catalog to the peer surface's contract (§52,

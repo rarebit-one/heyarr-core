@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/domain/secret"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // CASSubtitleStore adopts fetched subtitle bytes into the content-addressed

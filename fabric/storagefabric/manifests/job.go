@@ -1,6 +1,6 @@
 package manifests
 
-import "github.com/rarebit-one/heyarr-core/internal/storagefabric/chunking"
+import "github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
 
 // ChunkBlobJobType is §75's chunk_blob: read one blob and write its manifest.
 //

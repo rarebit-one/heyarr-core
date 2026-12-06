@@ -11,10 +11,10 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/pieces"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	domaintransfer "github.com/rarebit-one/heyarr-core/internal/domain/transfer"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/pieces"
 )
 
 // ErrNoPieceSource means no source offered a piece this node still needs.

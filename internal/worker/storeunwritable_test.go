@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 )
 
 // TestStoreUnwritableIsRaisedOnce holds the judgement made in #151: twelve jobs

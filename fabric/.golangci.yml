@@ -1,0 +1,113 @@
+version: "2"
+
+# The fabric module's lint configuration (#757, ADR-0107 Phase 4). The linter
+# set is the root module's (../.golangci.yml); only the depguard rules differ,
+# because they are about what this module may reach, and the answer here is:
+# nothing of heyarr's or Mnemosyne's.
+
+linters:
+  enable:
+    - bodyclose
+    - copyloopvar
+    - depguard
+    - errcheck
+    - errorlint
+    - gosec
+    - govet
+    - misspell
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - staticcheck
+    - unparam
+    - unused
+
+  settings:
+    govet:
+      disable:
+        # Reports that a third-party constructor "should be inlined". It is a
+        # performance hint about code we do not own, not a correctness finding.
+        - inline
+
+    errcheck:
+      # Writes to an already-open stdout/stderr: there is no useful recovery.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+
+    depguard:
+      rules:
+        # The fabric is shared by heyarr and Mnemosyne, so it may depend on
+        # neither: a fabric package that imported a service's code would hand
+        # that service to the other binary, and would make the module graph
+        # circular (heyarr-core requires fabric). This is Invariant 3 — the
+        # Storage Fabric stays extractable (spec §18, ADR-0007) — widened to the
+        # whole module now that it has been extracted. The module system already
+        # refuses the import (fabric/go.mod requires neither service);
+        # scripts/fabric-guard.sh asserts that it stays that way.
+        fabric-imports-no-service:
+          files:
+            - "$all"
+          deny:
+            - pkg: github.com/rarebit-one/heyarr-core/internal
+              desc: "the fabric module is shared by both services and may not import heyarr-core's internal tree — define an interface here instead (#757, ADR-0007)"
+            - pkg: github.com/rarebit-one/heyarr-core/cmd
+              desc: "the fabric module may not import a binary (#757)"
+            - pkg: github.com/rarebit-one/heyarr-core/api
+              desc: "the fabric module may not import heyarr's API definitions (#757, ADR-0007)"
+            - pkg: github.com/rarebit-one/mnemosyne-core
+              desc: "the fabric module is shared by both services and may not import Mnemosyne's (#757, ADR-0107)"
+
+        # Chunking is arithmetic over a byte stream and nothing else (spec §15,
+        # ADR-0005). It is the one package in the fabric that can be verified as
+        # mathematics rather than as a system, and only because it reaches
+        # nowhere: no disk, no database, no catalog, no peer. Purity is not a
+        # style preference here, it is what makes the golden boundaries, the
+        # measured shift property and the flat-memory assertion mean anything —
+        # and a boundary enforced by review is not enforced.
+        chunking-is-pure:
+          files:
+            - "**/storagefabric/chunking/**"
+          deny:
+            - pkg: os
+              desc: "chunking is a pure function from a byte stream to cut points — it takes an io.Reader, it does not open files (spec §15)"
+            - pkg: path/filepath
+              desc: "chunking never sees a path; a chunk is an offset, a length and a digest and nothing else (spec §15)"
+            - pkg: database/sql
+              desc: "chunking does not persist anything — manifests are M5-03's job, in another package"
+            - pkg: github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas
+              desc: "chunking does not read or write blobs; the caller hands it a reader (spec §15, ADR-0006)"
+            - pkg: github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests
+              desc: "chunking produces chunks, it does not know what a manifest is — the dependency runs the other way"
+
+    revive:
+      rules:
+        - name: package-comments
+        - name: exported
+
+  exclusions:
+    rules:
+      - path: _test\.go$
+        linters: [gosec]
+
+      # As in ../.golangci.yml: a test helper names its inputs so the call
+      # site reads as the scenario. Only this class is excluded, only in tests.
+      - path: _test\.go$
+        text: "always receives"
+        linters: [unparam]
+
+      # On a platform without copy-on-write cloning, reflink() is an
+      # unconditional error by construction (see reflink_other.go), so
+      # staticcheck correctly reports the error check as always true — on that
+      # build only. The ladder degrading to hardlink and then copy is the
+      # intended design (ADR-0014), not a bug, and the same code is a real
+      # check on linux and darwin.
+      - path: storagefabric/cas/fs\.go$
+        text: "SA4023"
+        linters: [staticcheck]
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports

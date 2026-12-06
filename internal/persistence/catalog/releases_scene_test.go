@@ -9,8 +9,8 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 )
 
 // The two-node scene for #779 (ADR-0114): north holds a vault blob and south

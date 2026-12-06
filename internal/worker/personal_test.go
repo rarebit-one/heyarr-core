@@ -17,6 +17,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
 	"github.com/rarebit-one/heyarr-core/internal/domain/ingest"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
@@ -24,8 +26,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/media/probe"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
 	"github.com/rarebit-one/heyarr-core/internal/scanner"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
 )
 
 // stub is a no-op HandlerFunc that satisfies the Registration.Handler field

@@ -83,7 +83,7 @@ swarm_demo() {
   # THIRTY-TWO megabytes, and the size is load-bearing rather than generous.
   #
   # A piece is fixed-length and derived from the blob's size, clamped at 256 KiB
-  # below (internal/storagefabric/pieces), so this is 128 pieces — enough that
+  # below (fabric/storagefabric/pieces), so this is 128 pieces — enough that
   # the work divides between three sources many times over and one piece is
   # under a per cent of the transfer.
   #

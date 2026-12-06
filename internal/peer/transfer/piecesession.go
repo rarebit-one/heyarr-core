@@ -8,9 +8,9 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/pieces"
 	domaintransfer "github.com/rarebit-one/heyarr-core/internal/domain/transfer"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/pieces"
 )
 
 // maxConcurrentSources bounds how many sources one session drives at once.

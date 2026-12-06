@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // M4-03, ADR-0010, ADR-0012.

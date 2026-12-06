@@ -17,9 +17,9 @@ import (
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // register WebP decoder
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/media/thumbnail"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/worker"
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 )

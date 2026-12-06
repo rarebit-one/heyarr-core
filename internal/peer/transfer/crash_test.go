@@ -14,10 +14,10 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/peer/transfer"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // Crash, not cancel (§84, ADR-0035, M5-06).

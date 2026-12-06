@@ -11,6 +11,8 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/durability"
@@ -20,8 +22,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/peer/transfer"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
 )
 
 // withIntegrity opens the database and the content store and hands both to fn.

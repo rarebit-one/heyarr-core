@@ -11,11 +11,11 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/peer/endpoint"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
 )
 
 // Reading a source's chunk manifest (§20, ADR-0030, ADR-0034, M5-05).

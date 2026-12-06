@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 )
 
 // The startup guard, at the level an operator meets it.

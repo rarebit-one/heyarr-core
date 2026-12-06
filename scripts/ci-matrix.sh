@@ -121,7 +121,7 @@ platform_dir() {
 while IFS=$'\t' read -r path patch; do
 	[ -n "$path" ] || continue
 	case "$path" in
-	go.mod | go.sum | Makefile | .github/workflows/ci.yml | .github/actions/* | scripts/* | internal/storagefabric/chunking/*)
+	go.mod | go.sum | fabric/go.mod | fabric/go.sum | Makefile | .github/workflows/ci.yml | .github/actions/* | scripts/* | fabric/storagefabric/chunking/*)
 		decide true "$path is build-, CI- or platform-contract-level"
 		;;
 	esac

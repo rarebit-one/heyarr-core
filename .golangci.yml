@@ -59,47 +59,12 @@ linters:
               desc: "the domain layer must not know how it is persisted — go through a repository interface"
             - pkg: github.com/rarebit-one/heyarr-core/internal/persistence
               desc: "the domain layer must not import persistence (spec §18, ADR-0007)"
-            - pkg: github.com/rarebit-one/heyarr-core/internal/storagefabric/cas
+            - pkg: github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas
               desc: "the domain layer must not import the CAS implementation — depend on an interface it defines (spec §18, ADR-0007)"
 
-        # The Storage Fabric is a self-contained subsystem that may one day be
-        # extracted as its own module (spec §18). It must not reach back up.
-        fabric-does-not-depend-on-domain:
-          files:
-            - "**/internal/storagefabric/**"
-          deny:
-            - pkg: github.com/rarebit-one/heyarr-core/internal/domain
-              desc: "the Storage Fabric must stay extractable — it may not depend on Heyarr's content domain (spec §18, ADR-0007)"
-            - pkg: github.com/rarebit-one/heyarr-core/internal/api
-              desc: "the Storage Fabric must stay extractable — it may not depend on Heyarr's API layer (spec §18, ADR-0007)"
-
-        # Chunking is arithmetic over a byte stream and nothing else (spec §15,
-        # ADR-0005). It is the one package in the fabric that can be verified as
-        # mathematics rather than as a system, and only because it reaches
-        # nowhere: no disk, no database, no catalog, no peer. Purity is not a
-        # style preference here, it is what makes the golden boundaries, the
-        # measured shift property and the flat-memory assertion mean anything —
-        # and a boundary enforced by review is not enforced.
-        chunking-is-pure:
-          files:
-            - "**/internal/storagefabric/chunking/**"
-          deny:
-            - pkg: os
-              desc: "chunking is a pure function from a byte stream to cut points — it takes an io.Reader, it does not open files (spec §15)"
-            - pkg: path/filepath
-              desc: "chunking never sees a path; a chunk is an offset, a length and a digest and nothing else (spec §15)"
-            - pkg: database/sql
-              desc: "chunking does not persist anything — manifests are M5-03's job, in another package"
-            - pkg: github.com/rarebit-one/heyarr-core/internal/persistence
-              desc: "chunking does not persist anything — manifests are M5-03's job, in another package"
-            - pkg: github.com/rarebit-one/heyarr-core/internal/storagefabric/cas
-              desc: "chunking does not read or write blobs; the caller hands it a reader (spec §15, ADR-0006)"
-            - pkg: github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests
-              desc: "chunking produces chunks, it does not know what a manifest is — the dependency runs the other way"
-            - pkg: github.com/rarebit-one/heyarr-core/internal/domain
-              desc: "chunking must not know Heyarr's content domain (spec §18, ADR-0007)"
-            - pkg: github.com/rarebit-one/heyarr-core/internal/api
-              desc: "chunking must not know Heyarr's API layer (spec §18, ADR-0007)"
+        # The Storage Fabric's own rules — that it reaches back into no service,
+        # and that chunking is pure — live with it in fabric/.golangci.yml, since
+        # it is a separate module (fabric/, #757). This run does not lint it.
 
         # Invariant 6, §38, §42, ADR-0049: the peer moves opaque encrypted
         # changes and NEVER decrypts or merges one — the semantic merge is
@@ -193,16 +158,6 @@ linters:
       - path: _test\.go$
         text: "always receives"
         linters: [unparam]
-
-      # On a platform without copy-on-write cloning, reflink() is an
-      # unconditional error by construction (see reflink_other.go), so
-      # staticcheck correctly reports the error check as always true — on that
-      # build only. The ladder degrading to hardlink and then copy is the
-      # intended design (ADR-0014), not a bug, and the same code is a real
-      # check on linux and darwin.
-      - path: internal/storagefabric/cas/fs\.go$
-        text: "SA4023"
-        linters: [staticcheck]
 
       # rowserrcheck (jingyugao/rowserrcheck) misfires under Go 1.27.1's SSA:
       # it reports "rows.Err must be checked" at a bogus position — first seen

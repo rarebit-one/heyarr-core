@@ -9,7 +9,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 )
 
 // The baseline, and it comes first deliberately. Without it every assertion

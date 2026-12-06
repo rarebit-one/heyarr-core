@@ -67,8 +67,8 @@ follows from keeping them separate.
 | §7 controller | `internal/controller` (the profile-neutral core), `internal/app/heyarr/mediasvc` (heyarr's routes and beats), `internal/app/mnemosyne/personalsvc` (Mnemosyne's) |
 | §9 worker | `internal/worker` (the job runtime, fabric handlers and Mnemosyne's personal worker), `internal/app/heyarr/mediaworker` (heyarr's worker and media handlers) |
 | §11–12 content model | `internal/domain/content` |
-| §13–16 hashing, chunking | `void-which-binds-go/hashing` (external), `internal/storagefabric/chunking` |
-| §17–22 storage fabric | `internal/storagefabric/**` |
+| §13–16 hashing, chunking | `void-which-binds-go/hashing` (external), `fabric/storagefabric/chunking` |
+| §17–22 storage fabric | `fabric/storagefabric/**` — its own Go module, shared by both binaries (#757, [fabric/README.md](../fabric/README.md)) |
 | §28–29 range serving, remote probe | `internal/api/http`, `internal/media/probe` |
 | §37–47 personal state | `internal/personalstate/**` |
 | §49–54 controller DB, degraded mode | `internal/persistence/sqlite`, `internal/peer/degraded` |

@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
 )
 
 // The control plane's half of ADR-0018's placement precondition (M4-12).

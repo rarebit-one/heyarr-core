@@ -2,7 +2,7 @@
 
 **Layout version 1.**
 
-This is private to `internal/storagefabric/cas`. Nothing outside that package may
+This is private to `fabric/storagefabric/cas`. Nothing outside that package may
 assume any of it — the content domain cannot even import the package
 (ADR-0006, ADR-0007), enforced by `depguard`. It is documented so that an
 operator can reason about a directory on their disk, and so a layout change is

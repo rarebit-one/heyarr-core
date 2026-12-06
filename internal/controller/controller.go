@@ -14,6 +14,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/notify"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
 	"github.com/rarebit-one/heyarr-core/internal/api/enrol"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
@@ -40,7 +41,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/replication"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // Controller is the control-plane role.

@@ -9,8 +9,8 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // The peer half: what this node HOLDS, derived from the store.

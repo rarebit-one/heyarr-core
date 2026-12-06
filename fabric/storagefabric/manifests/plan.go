@@ -5,7 +5,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/chunking"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
 )
 
 // The destination's reuse decision (§20, M5-06, M5-07, ADR-0034, ADR-0035).

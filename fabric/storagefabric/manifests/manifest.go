@@ -8,7 +8,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/chunking"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
 )
 
 // AlgorithmFastCDC names the chunker that produced a manifest.

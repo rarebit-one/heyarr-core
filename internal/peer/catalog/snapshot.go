@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 )
 
 // Kind names how a snapshot payload was produced.

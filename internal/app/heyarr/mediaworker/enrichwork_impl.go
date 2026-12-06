@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/domain/secret"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // CASArtworkStore adopts fetched cover bytes into the content-addressed store,

@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/media/thumbnail"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // --- fakes ---
