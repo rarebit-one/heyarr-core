@@ -106,8 +106,8 @@ func CompositeFromSnapshot(b []byte) (Composite, error) {
 	return c, nil
 }
 
-// refuseComposite is the guard each single-kind FromSnapshot runs first.
-func refuseComposite(b []byte) error {
+// RefuseComposite is the guard each single-kind FromSnapshot runs first.
+func RefuseComposite(b []byte) error {
 	if IsCompositeSnapshot(b) {
 		return ErrCompositeSnapshot
 	}

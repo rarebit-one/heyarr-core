@@ -18,7 +18,9 @@ import (
 
 // Snapshotter is any materialised CRDT state that serialises to canonical snapshot
 // bytes. Every personal-state CRDT satisfies it — the playlist [crdt.State], and
-// (issue #538) the vault [crdt.Drive] — so one snapshot bridge carries them all,
+// (issue #538) the vault drive and its albums (vaultcrdt.Drive, vaultcrdt.Albums,
+// which ride [EncodeSnapshotOf] and [DecodeSnapshotWith] directly) — so one
+// snapshot bridge carries them all,
 // exactly as [EncodeChange] carries every change type. The interface is the only
 // thing this package needs to know about a state to make it opaque and shippable.
 type Snapshotter interface {
@@ -49,7 +51,7 @@ func EncodeSnapshotOf[T Snapshotter](m *client.Manager, spaceID string, frontier
 // against the snapshot's space and frontier, and reconstructs the CRDT state via
 // the caller-supplied reconstructor — the starting point a joining device resumes
 // from before applying the tail of changes after the snapshot's frontier. The
-// reconstructor (crdt.FromSnapshot, crdt.DriveFromSnapshot, …) is what pins the
+// reconstructor (crdt.FromSnapshot, vaultcrdt.DriveFromSnapshot, …) is what pins the
 // kind; a device without the key cannot decrypt and never reaches it.
 //
 // A relabelled snapshot — valid ciphertext presented under a frontier or space it
@@ -122,31 +124,4 @@ func EncodeSnapshot(m *client.Manager, spaceID string, frontier []string, st *cr
 // It is [DecodeSnapshotWith] pinned to [crdt.FromSnapshot].
 func DecodeSnapshot(m *client.Manager, snap protocol.EncryptedSnapshot) (*crdt.State, error) {
 	return DecodeSnapshotWith(m, snap, crdt.FromSnapshot)
-}
-
-// EncodeDriveSnapshot is the vault-drive snapshot bridge (issue #538): it is
-// [EncodeSnapshotOf] pinned to [crdt.Drive], the drive counterpart of the playlist
-// [EncodeSnapshot], so a drive snapshot ships on the same opaque, encrypted path.
-func EncodeDriveSnapshot(m *client.Manager, spaceID string, frontier []string, d *crdt.Drive) (protocol.EncryptedSnapshot, error) {
-	return EncodeSnapshotOf(m, spaceID, frontier, d)
-}
-
-// DecodeDriveSnapshot is the vault-drive snapshot bridge: [DecodeSnapshotWith]
-// pinned to [crdt.DriveFromSnapshot], the drive counterpart of [DecodeSnapshot].
-func DecodeDriveSnapshot(m *client.Manager, snap protocol.EncryptedSnapshot) (*crdt.Drive, error) {
-	return DecodeSnapshotWith(m, snap, crdt.DriveFromSnapshot)
-}
-
-// EncodeAlbumSnapshot is the album snapshot bridge (Mnemosyne Phase 3, #756):
-// [EncodeSnapshotOf] pinned to [crdt.Albums]. Album changes ride the generic
-// [EncodeChange] / [DecodeChange] as every other kind does; nothing server-side
-// learns that a space holds albums.
-func EncodeAlbumSnapshot(m *client.Manager, spaceID string, frontier []string, a *crdt.Albums) (protocol.EncryptedSnapshot, error) {
-	return EncodeSnapshotOf(m, spaceID, frontier, a)
-}
-
-// DecodeAlbumSnapshot is the album snapshot bridge: [DecodeSnapshotWith] pinned
-// to [crdt.AlbumsFromSnapshot].
-func DecodeAlbumSnapshot(m *client.Manager, snap protocol.EncryptedSnapshot) (*crdt.Albums, error) {
-	return DecodeSnapshotWith(m, snap, crdt.AlbumsFromSnapshot)
 }

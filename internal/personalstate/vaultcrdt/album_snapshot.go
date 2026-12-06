@@ -1,4 +1,4 @@
-package crdt
+package vaultcrdt
 
 // album_snapshot.go serialises a materialised [Albums] set and reconstructs it
 // (§44): every album's accumulated write set — lifecycle keys, registers, item
@@ -16,35 +16,37 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 )
 
 type albumRegSnapshot struct {
-	Value  string `json:"value"`
-	At     uint64 `json:"at"`
-	Writer PosTag `json:"writer"`
+	Value  string      `json:"value"`
+	At     uint64      `json:"at"`
+	Writer crdt.PosTag `json:"writer"`
 }
 
 type albumItemSnapshot struct {
 	At     uint64        `json:"at"`
-	Writer PosTag        `json:"writer"`
+	Writer crdt.PosTag   `json:"writer"`
 	Pos    uint64        `json:"pos"`
 	Item   PhotoManifest `json:"item"`
 }
 
 type albumMoveSnapshot struct {
-	ItemAt uint64 `json:"item_at"`
-	ItemBy PosTag `json:"item_by"`
-	Pos    uint64 `json:"pos"`
-	At     uint64 `json:"at"`
-	Writer PosTag `json:"writer"`
+	ItemAt uint64      `json:"item_at"`
+	ItemBy crdt.PosTag `json:"item_by"`
+	Pos    uint64      `json:"pos"`
+	At     uint64      `json:"at"`
+	Writer crdt.PosTag `json:"writer"`
 }
 
 type albumRecordSnapshot struct {
 	AlbumID   string              `json:"album_id"`
 	CreatedAt uint64              `json:"created_at,omitempty"`
-	CreatedBy PosTag              `json:"created_by,omitempty"`
+	CreatedBy crdt.PosTag         `json:"created_by,omitempty"`
 	DelAt     uint64              `json:"del_at,omitempty"`
-	DelBy     PosTag              `json:"del_by,omitempty"`
+	DelBy     crdt.PosTag         `json:"del_by,omitempty"`
 	Title     *albumRegSnapshot   `json:"title,omitempty"`
 	Caption   *albumRegSnapshot   `json:"caption,omitempty"`
 	Cover     *albumRegSnapshot   `json:"cover,omitempty"`
@@ -69,10 +71,10 @@ func regFromSnapshot(s *albumRegSnapshot) albumReg {
 	if s == nil {
 		return albumReg{}
 	}
-	return albumReg{set: true, value: s.Value, key: posKey{At: s.At, Writer: s.Writer}}
+	return albumReg{set: true, value: s.Value, key: crdt.PosKey{At: s.At, Writer: s.Writer}}
 }
 
-func lessKey(a, b posKey) bool { return b.greater(a) }
+func lessKey(a, b crdt.PosKey) bool { return b.Greater(a) }
 
 // Snapshot serialises the entire set deterministically. Two converged sets
 // produce identical bytes, so the result is safe to content-address.
@@ -94,7 +96,7 @@ func (a *Albums) Snapshot() ([]byte, error) {
 			rs.Items = append(rs.Items, albumItemSnapshot{At: k.At, Writer: k.Writer, Pos: it.pos, Item: it.photo})
 		}
 		sort.Slice(rs.Items, func(i, j int) bool {
-			return lessKey(posKey{At: rs.Items[i].At, Writer: rs.Items[i].Writer}, posKey{At: rs.Items[j].At, Writer: rs.Items[j].Writer})
+			return lessKey(crdt.PosKey{At: rs.Items[i].At, Writer: rs.Items[i].Writer}, crdt.PosKey{At: rs.Items[j].At, Writer: rs.Items[j].Writer})
 		})
 		for k := range rec.removed {
 			rs.Removed = append(rs.Removed, keyOf(k))
@@ -104,7 +106,7 @@ func (a *Albums) Snapshot() ([]byte, error) {
 			rs.Moves = append(rs.Moves, albumMoveSnapshot{ItemAt: k.At, ItemBy: k.Writer, Pos: mv.pos, At: mv.key.At, Writer: mv.key.Writer})
 		}
 		sort.Slice(rs.Moves, func(i, j int) bool {
-			return lessKey(posKey{At: rs.Moves[i].ItemAt, Writer: rs.Moves[i].ItemBy}, posKey{At: rs.Moves[j].ItemAt, Writer: rs.Moves[j].ItemBy})
+			return lessKey(crdt.PosKey{At: rs.Moves[i].ItemAt, Writer: rs.Moves[i].ItemBy}, crdt.PosKey{At: rs.Moves[j].ItemAt, Writer: rs.Moves[j].ItemBy})
 		})
 		snap.Albums = append(snap.Albums, rs)
 	}
@@ -116,7 +118,7 @@ func (a *Albums) Snapshot() ([]byte, error) {
 // AFTER the snapshot's causal point yields the same set as replaying the whole
 // log, because the map is a semilattice and a snapshot is a partial fold.
 func AlbumsFromSnapshot(b []byte) (*Albums, error) {
-	if err := refuseComposite(b); err != nil {
+	if err := crdt.RefuseComposite(b); err != nil {
 		return nil, err
 	}
 	var snap albumsSnapshot
@@ -126,19 +128,19 @@ func AlbumsFromSnapshot(b []byte) (*Albums, error) {
 	a := NewAlbums()
 	for _, rs := range snap.Albums {
 		rec := newAlbumRecord()
-		rec.createKey = posKey{At: rs.CreatedAt, Writer: rs.CreatedBy}
-		rec.delKey = posKey{At: rs.DelAt, Writer: rs.DelBy}
+		rec.createKey = crdt.PosKey{At: rs.CreatedAt, Writer: rs.CreatedBy}
+		rec.delKey = crdt.PosKey{At: rs.DelAt, Writer: rs.DelBy}
 		rec.title = regFromSnapshot(rs.Title)
 		rec.caption = regFromSnapshot(rs.Caption)
 		rec.cover = regFromSnapshot(rs.Cover)
 		for _, it := range rs.Items {
-			rec.items[posKey{At: it.At, Writer: it.Writer}] = albumItem{photo: it.Item, pos: it.Pos}
+			rec.items[crdt.PosKey{At: it.At, Writer: it.Writer}] = albumItem{photo: it.Item, pos: it.Pos}
 		}
 		for _, k := range rs.Removed {
 			rec.removed[k.key()] = struct{}{}
 		}
 		for _, mv := range rs.Moves {
-			rec.moves[posKey{At: mv.ItemAt, Writer: mv.ItemBy}] = albumMove{pos: mv.Pos, key: posKey{At: mv.At, Writer: mv.Writer}}
+			rec.moves[crdt.PosKey{At: mv.ItemAt, Writer: mv.ItemBy}] = albumMove{pos: mv.Pos, key: crdt.PosKey{At: mv.At, Writer: mv.Writer}}
 		}
 		a.albums[rs.AlbumID] = rec
 	}

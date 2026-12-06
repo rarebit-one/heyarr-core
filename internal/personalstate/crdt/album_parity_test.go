@@ -15,12 +15,13 @@ import (
 	"testing"
 
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultcrdt"
 )
 
 func vecBlob(pair string) string { return "blake3:" + strings.Repeat(pair, 32) }
 
-func vecPhoto(manifestPair, hashPair string) *crdt.PhotoManifest {
-	return &crdt.PhotoManifest{
+func vecPhoto(manifestPair, hashPair string) *vaultcrdt.PhotoManifest {
+	return &vaultcrdt.PhotoManifest{
 		Manifest: vecBlob(manifestPair), Thumbnail: vecBlob("e" + manifestPair[:1]),
 		Sidecar: vecBlob("f" + manifestPair[:1]), PlaintextHash: vecBlob(hashPair),
 		Width: 4000, Height: 3000, TakenAt: 1_700_000_000,
@@ -29,44 +30,44 @@ func vecPhoto(manifestPair, hashPair string) *crdt.PhotoManifest {
 
 func albumVectors(t *testing.T) vectorFile {
 	t.Helper()
-	const step = crdt.AlbumPosStep
+	const step = vaultcrdt.AlbumPosStep
 	w := func(at uint64, writer string) (uint64, crdt.PosTag) { return at, crdt.PosTag(writer) }
-	ch := func(op crdt.AlbumOp, album string, at uint64, writer string) crdt.AlbumChange {
+	ch := func(op vaultcrdt.AlbumOp, album string, at uint64, writer string) vaultcrdt.AlbumChange {
 		a, wr := w(at, writer)
-		return crdt.AlbumChange{Op: op, AlbumID: album, At: a, Writer: wr}
+		return vaultcrdt.AlbumChange{Op: op, AlbumID: album, At: a, Writer: wr}
 	}
-	create := func(album, title string, at uint64, writer string) crdt.AlbumChange {
-		c := ch(crdt.AlbumOpCreate, album, at, writer)
+	create := func(album, title string, at uint64, writer string) vaultcrdt.AlbumChange {
+		c := ch(vaultcrdt.AlbumOpCreate, album, at, writer)
 		c.Title = title
 		return c
 	}
-	add := func(album string, p *crdt.PhotoManifest, pos, at uint64, writer string) crdt.AlbumChange {
-		c := ch(crdt.AlbumOpAddItem, album, at, writer)
+	add := func(album string, p *vaultcrdt.PhotoManifest, pos, at uint64, writer string) vaultcrdt.AlbumChange {
+		c := ch(vaultcrdt.AlbumOpAddItem, album, at, writer)
 		c.Item, c.Pos = p, pos
 		return c
 	}
-	remove := func(album string, itemAt uint64, itemBy string, at uint64, writer string) crdt.AlbumChange {
-		c := ch(crdt.AlbumOpRemoveItem, album, at, writer)
-		c.Base = crdt.WriteKey{At: itemAt, Writer: crdt.PosTag(itemBy)}
+	remove := func(album string, itemAt uint64, itemBy string, at uint64, writer string) vaultcrdt.AlbumChange {
+		c := ch(vaultcrdt.AlbumOpRemoveItem, album, at, writer)
+		c.Base = vaultcrdt.WriteKey{At: itemAt, Writer: crdt.PosTag(itemBy)}
 		return c
 	}
-	move := func(album string, itemAt uint64, itemBy string, pos, at uint64, writer string) crdt.AlbumChange {
-		c := ch(crdt.AlbumOpMoveItem, album, at, writer)
-		c.Base, c.Pos = crdt.WriteKey{At: itemAt, Writer: crdt.PosTag(itemBy)}, pos
+	move := func(album string, itemAt uint64, itemBy string, pos, at uint64, writer string) vaultcrdt.AlbumChange {
+		c := ch(vaultcrdt.AlbumOpMoveItem, album, at, writer)
+		c.Base, c.Pos = vaultcrdt.WriteKey{At: itemAt, Writer: crdt.PosTag(itemBy)}, pos
 		return c
 	}
-	title := func(album, v string, at uint64, writer string) crdt.AlbumChange {
-		c := ch(crdt.AlbumOpSetTitle, album, at, writer)
+	title := func(album, v string, at uint64, writer string) vaultcrdt.AlbumChange {
+		c := ch(vaultcrdt.AlbumOpSetTitle, album, at, writer)
 		c.Title = v
 		return c
 	}
-	caption := func(album, v string, at uint64, writer string) crdt.AlbumChange {
-		c := ch(crdt.AlbumOpSetCaption, album, at, writer)
+	caption := func(album, v string, at uint64, writer string) vaultcrdt.AlbumChange {
+		c := ch(vaultcrdt.AlbumOpSetCaption, album, at, writer)
 		c.Caption = v
 		return c
 	}
-	cover := func(album, manifest string, at uint64, writer string) crdt.AlbumChange {
-		c := ch(crdt.AlbumOpSetCover, album, at, writer)
+	cover := func(album, manifest string, at uint64, writer string) vaultcrdt.AlbumChange {
+		c := ch(vaultcrdt.AlbumOpSetCover, album, at, writer)
 		c.Cover = manifest
 		return c
 	}
@@ -75,99 +76,99 @@ func albumVectors(t *testing.T) vectorFile {
 
 	scenarios := []struct {
 		name    string
-		changes []crdt.AlbumChange
+		changes []vaultcrdt.AlbumChange
 	}{
 		{"empty", nil},
-		{"create-then-add-in-order", []crdt.AlbumChange{
+		{"create-then-add-in-order", []vaultcrdt.AlbumChange{
 			create("alb", "Trip", 1, "w1"),
 			add("alb", pA, step, 2, "w1"), add("alb", pB, 2*step, 3, "w1"), add("alb", pC, 3*step, 4, "w1"),
 		}},
-		{"concurrent-adds-tie-by-writer", []crdt.AlbumChange{
+		{"concurrent-adds-tie-by-writer", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			add("alb", pB, step, 2, "w2"), add("alb", pA, step, 2, "w1"), // same pos, same At → w1 before w2
 		}},
-		{"add-wins-over-concurrent-remove", []crdt.AlbumChange{
+		{"add-wins-over-concurrent-remove", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			add("alb", pA, step, 2, "w1"),
 			remove("alb", 2, "w1", 3, "w1"), // observed the first add only
 			add("alb", pA, step, 3, "w2"),   // concurrent re-add → survives
 		}},
-		{"remove-tombstones-observed-add", []crdt.AlbumChange{
+		{"remove-tombstones-observed-add", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"), add("alb", pA, step, 2, "w1"), remove("alb", 2, "w1", 3, "w1"),
 		}},
-		{"move-to-front", []crdt.AlbumChange{
+		{"move-to-front", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			add("alb", pA, step, 2, "w1"), add("alb", pB, 2*step, 3, "w1"), add("alb", pC, 3*step, 4, "w1"),
 			move("alb", 4, "w1", step/2, 5, "w1"),
 		}},
-		{"move-to-position-zero-omits-pos", []crdt.AlbumChange{
+		{"move-to-position-zero-omits-pos", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			add("alb", pA, step, 2, "w1"), add("alb", pB, 2*step, 3, "w1"),
 			move("alb", 3, "w1", 0, 4, "w1"), // pos 0 is omitted on the wire and still means 0
 		}},
-		{"concurrent-moves-greater-key-wins", []crdt.AlbumChange{
+		{"concurrent-moves-greater-key-wins", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			add("alb", pA, step, 2, "w1"), add("alb", pB, 2*step, 3, "w1"),
 			move("alb", 3, "w1", 1, 4, "w1"), move("alb", 3, "w1", 5*step, 4, "w2"), // w2 > w1 → b stays last
 		}},
-		{"stale-move-before-add-is-ignored", []crdt.AlbumChange{
+		{"stale-move-before-add-is-ignored", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			move("alb", 3, "w1", 1, 2, "w1"), // targets an add with a greater key
 			add("alb", pA, step, 3, "w1"),
 		}},
-		{"cover-set", []crdt.AlbumChange{
+		{"cover-set", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			add("alb", pA, step, 2, "w1"), add("alb", pB, 2*step, 3, "w1"),
 			cover("alb", pB.Manifest, 4, "w1"),
 		}},
-		{"cover-falls-back-to-first-item", []crdt.AlbumChange{
+		{"cover-falls-back-to-first-item", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			add("alb", pA, step, 2, "w1"), add("alb", pB, 2*step, 3, "w1"),
 			cover("alb", pA.Manifest, 4, "w1"),
 			remove("alb", 2, "w1", 5, "w1"), // the cover photo leaves → first item (b)
 		}},
-		{"title-and-caption-lww-tie-by-writer", []crdt.AlbumChange{
+		{"title-and-caption-lww-tie-by-writer", []vaultcrdt.AlbumChange{
 			create("alb", "Draft", 1, "w1"),
 			title("alb", "From w2", 2, "w2"), title("alb", "From w1", 2, "w1"),
 			caption("alb", "k1", 3, "w1"), caption("alb", "k2", 2, "w9"), // At 3 beats At 2 whatever the writer
 		}},
-		{"delete-album", []crdt.AlbumChange{
-			create("alb", "Gone", 1, "w1"), add("alb", pA, step, 2, "w1"), ch(crdt.AlbumOpDelete, "alb", 3, "w1"),
+		{"delete-album", []vaultcrdt.AlbumChange{
+			create("alb", "Gone", 1, "w1"), add("alb", pA, step, 2, "w1"), ch(vaultcrdt.AlbumOpDelete, "alb", 3, "w1"),
 		}},
-		{"recreate-after-delete-starts-clean", []crdt.AlbumChange{
-			create("alb", "Old", 1, "w1"), add("alb", pA, step, 2, "w1"), ch(crdt.AlbumOpDelete, "alb", 3, "w1"),
+		{"recreate-after-delete-starts-clean", []vaultcrdt.AlbumChange{
+			create("alb", "Old", 1, "w1"), add("alb", pA, step, 2, "w1"), ch(vaultcrdt.AlbumOpDelete, "alb", 3, "w1"),
 			create("alb", "", 4, "w1"), add("alb", pB, step, 5, "w1"),
 		}},
-		{"add-racing-delete-survives", []crdt.AlbumChange{
-			create("alb", "", 1, "w1"), ch(crdt.AlbumOpDelete, "alb", 2, "w1"),
+		{"add-racing-delete-survives", []vaultcrdt.AlbumChange{
+			create("alb", "", 1, "w1"), ch(vaultcrdt.AlbumOpDelete, "alb", 2, "w1"),
 			add("alb", pA, step, 2, "w2"), // same At, greater writer → the delete does not cover it
 			create("alb", "", 2, "w3"),    // a re-create at the same At with a greater writer beats the delete → live, with a
 		}},
-		{"dedupe-by-plaintext-hash", []crdt.AlbumChange{
+		{"dedupe-by-plaintext-hash", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			add("alb", pA, step, 2, "w1"), add("alb", pDup, 2*step, 3, "w2"), add("alb", pB, 3*step, 4, "w1"),
 		}},
-		{"two-albums-sorted", []crdt.AlbumChange{
+		{"two-albums-sorted", []vaultcrdt.AlbumChange{
 			create("zeta", "Z", 1, "w1"), create("alpha", "A", 2, "w1"), add("zeta", pC, step, 3, "w1"),
 		}},
-		{"malformed-changes-are-skipped", []crdt.AlbumChange{
+		{"malformed-changes-are-skipped", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"),
 			add("alb", pA, step, 2, "w1"),
-			{Op: crdt.AlbumOpAddItem, AlbumID: "alb", At: 3, Writer: "w1"}, // no item
-			{Op: crdt.AlbumOpAddItem, AlbumID: "alb", Item: &crdt.PhotoManifest{Manifest: "x", PlaintextHash: "y"}, At: 4, Writer: "w1"},
-			{Op: crdt.AlbumOpRemoveItem, AlbumID: "alb", At: 5, Writer: "w1"},         // no base
-			{Op: crdt.AlbumOpDelete, AlbumID: "alb", Title: "x", At: 6, Writer: "w1"}, // delete carries a title
-			{Op: crdt.AlbumOp(200), AlbumID: "alb", At: 50, Writer: "w1"},             // unknown op
-			{Op: crdt.AlbumOpCreate, AlbumID: "", At: 60, Writer: "w1"},               // no album id
-			{Op: crdt.AlbumOpCreate, AlbumID: "alb", At: 70},                          // no writer
+			{Op: vaultcrdt.AlbumOpAddItem, AlbumID: "alb", At: 3, Writer: "w1"}, // no item
+			{Op: vaultcrdt.AlbumOpAddItem, AlbumID: "alb", Item: &vaultcrdt.PhotoManifest{Manifest: "x", PlaintextHash: "y"}, At: 4, Writer: "w1"},
+			{Op: vaultcrdt.AlbumOpRemoveItem, AlbumID: "alb", At: 5, Writer: "w1"},         // no base
+			{Op: vaultcrdt.AlbumOpDelete, AlbumID: "alb", Title: "x", At: 6, Writer: "w1"}, // delete carries a title
+			{Op: vaultcrdt.AlbumOp(200), AlbumID: "alb", At: 50, Writer: "w1"},             // unknown op
+			{Op: vaultcrdt.AlbumOpCreate, AlbumID: "", At: 60, Writer: "w1"},               // no album id
+			{Op: vaultcrdt.AlbumOpCreate, AlbumID: "alb", At: 70},                          // no writer
 		}},
-		{"counter-poison-saturates-at-maxuint64", []crdt.AlbumChange{
+		{"counter-poison-saturates-at-maxuint64", []vaultcrdt.AlbumChange{
 			create("alb", "", 1, "w1"), add("alb", pA, maxU64, maxU64, "w1"),
 		}},
 	}
 	vf := vectorFile{Kind: "album", Note: vectorNote}
 	for _, sc := range scenarios {
-		a := crdt.NewAlbums()
+		a := vaultcrdt.NewAlbums()
 		raw := make([]json.RawMessage, 0, len(sc.changes))
 		for _, c := range sc.changes {
 			raw = append(raw, mustMarshal(t, c))
@@ -182,9 +183,9 @@ func albumVectors(t *testing.T) vectorFile {
 
 func foldAlbum(t *testing.T, v wireVector) (string, string) {
 	t.Helper()
-	a := crdt.NewAlbums()
+	a := vaultcrdt.NewAlbums()
 	for _, r := range v.Changes {
-		var c crdt.AlbumChange
+		var c vaultcrdt.AlbumChange
 		mustUnmarshal(t, r, &c)
 		a.Apply(c)
 	}

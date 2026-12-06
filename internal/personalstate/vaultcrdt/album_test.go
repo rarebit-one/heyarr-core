@@ -1,10 +1,12 @@
-package crdt
+package vaultcrdt
 
 import (
 	"encoding/json"
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 )
 
 // Deterministic photo manifests for the album tests: distinct canonical blake3
@@ -374,7 +376,7 @@ func TestAlbumConvergesUnderHostileOrdering(t *testing.T) {
 		p := photos[i%len(photos)]
 		changes = append(changes, AlbumChange{
 			Op: AlbumOpAddItem, AlbumID: "alb-" + string(rune('a'+i%2)), Item: &p,
-			Pos: uint64(i % 5), At: uint64(i % 7), Writer: PosTag(string(rune('a' + i%6))),
+			Pos: uint64(i % 5), At: uint64(i % 7), Writer: crdt.PosTag(string(rune('a' + i%6))),
 		})
 	}
 	changes = append(changes,
