@@ -187,3 +187,23 @@ func TestHeyarrDeviceCarriesMCPAndGateway(t *testing.T) {
 		}
 	}
 }
+
+// TestHeyarrCarriesRenderersAndPlay: renderer discovery and control and `play`
+// are heyarr's (internal/app/heyarr/mediacmd, #955), wired into its root.
+func TestHeyarrCarriesRenderersAndPlay(t *testing.T) {
+	root := NewRootCommand(cli.Options{})
+	for _, path := range [][]string{
+		{"play"},
+		{"renderers", "discover"},
+		{"renderers", "pause"},
+		{"renderers", "resume"},
+		{"renderers", "stop"},
+		{"renderers", "seek"},
+		{"renderers", "status"},
+	} {
+		cmd, _, err := root.Find(path)
+		if err != nil || cmd.Name() != path[len(path)-1] {
+			t.Errorf("heyarr %s: found %q (err %v), want the command", strings.Join(path, " "), cmd.CommandPath(), err)
+		}
+	}
+}

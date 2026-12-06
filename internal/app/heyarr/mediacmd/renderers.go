@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"fmt"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/domain/playback"
 	"github.com/rarebit-one/heyarr-core/internal/renderer"
 )
@@ -33,7 +34,7 @@ import (
 // an operator to run it from a laptop in the living room, and it also means a
 // result here is not what the peer would see if the peer is somewhere else.
 // The command says so rather than letting someone discover it the hard way.
-func newRenderersCommand(opts Options, configPath *string) *cobra.Command {
+func newRenderersCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "renderers",
 		Short: "Find media renderers on the local network (§68)",
@@ -55,7 +56,7 @@ network as the screen you are looking for.`,
 	return cmd
 }
 
-func newRenderersDiscoverCommand(_ Options) *cobra.Command {
+func newRenderersDiscoverCommand(_ cli.Options) *cobra.Command {
 	var (
 		timeout     time.Duration
 		withProfile bool
@@ -114,7 +115,7 @@ one extra round trip per device.`,
 
 			w := cmd.OutOrStdout()
 			if asJSON {
-				return emitJSON(w, views)
+				return cli.EmitJSON(w, views)
 			}
 			printRenderers(w, views, withProfile)
 			return nil

@@ -45,7 +45,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
 		echo "link-guard self-test: refused $name"
 	}
 	# A media package Mnemosyne links, no longer allowlisted: a leak.
-	expect_refused leak-into-mnemosyne '/^allow-mnemosyne internal\/renderer$/d'
+	expect_refused leak-into-mnemosyne '/^allow-mnemosyne internal\/providers$/d'
 	# A personal package heyarr links, not allowlisted: a leak. heyarr has no
 	# allow entries left (#957, #958), so classify one it links as personal.
 	expect_refused leak-into-heyarr '$a\

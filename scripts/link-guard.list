@@ -61,13 +61,6 @@ media internal/device/personalmcp
 
 # --- media packages Mnemosyne still links ----------------------------------
 
-# renderer and playback reach Mnemosyne through the shared CLI
-# (internal/cli/renderers_cmd.go: `heyarr renderers`).
-# TODO(#757 follow-up): move heyarr's media commands (MediaCommands) out of
-# internal/cli into internal/app/heyarr.
-allow-mnemosyne internal/renderer
-allow-mnemosyne internal/domain/playback
-
 # persistence/catalog is one store for both services, and it still holds the
 # provider-health and acquisition rows, which name the provider registry's
 # types: that is the one path left that links the registry into Mnemosyne.
