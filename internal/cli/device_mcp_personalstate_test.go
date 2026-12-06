@@ -13,41 +13,23 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"sync"
 	"testing"
-	"time"
 
-	"github.com/rarebit-one/void-which-binds-go/device"
-	"github.com/rarebit-one/void-which-binds-go/encryption"
-
-	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
-	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
-	psapi "github.com/rarebit-one/heyarr-core/internal/api/personalstate"
-	"github.com/rarebit-one/heyarr-core/internal/api/vaultblob"
 	"github.com/rarebit-one/heyarr-core/internal/auth"
-	"github.com/rarebit-one/heyarr-core/internal/buildinfo"
 	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
-	"github.com/rarebit-one/heyarr-core/internal/config"
-	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	psclient "github.com/rarebit-one/heyarr-core/internal/personalstate/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/custody"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaces"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/statesync"
-	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
-	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/psharness"
 )
 
 // psHarness is a running controller with the encrypted personal-state API, a
 // real device, and an authenticated client — everything the read verbs need.
+// It is the shared fixture (internal/testutil/psharness, which Mnemosyne's
+// vault command tests drive too) under the names this package's tests use.
 type psHarness struct {
+	shared    *psharness.Harness
 	t         *testing.T
 	ctx       context.Context
 	client    *apiclient.Client
@@ -56,152 +38,24 @@ type psHarness struct {
 	// config, addr and token let a test drive the real cobra commands (h.cli)
 	// against the same controller.
 	config, addr, token string
-	// pins is what the vault upload route recorded and was asked to confirm.
-	pins *noPin
 }
 
 // newPSHarness's device token carries read and write; pass extra scopes (admin,
 // which the rotate route requires) when a test needs them.
 func newPSHarness(t *testing.T, extra ...auth.Scope) *psHarness {
 	t.Helper()
-	ctx := context.Background()
-	dir := t.TempDir()
-
-	dbPath := filepath.Join(dir, "heyarr.db")
-	testdb.WriteMigrated(t, dbPath)
-	db, err := sqlite.Open(ctx, sqlite.Options{Path: dbPath})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	authStore, err := auth.NewStore(auth.StoreOptions{Writer: db.Writer(), Reader: db.Reader()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := auth.NewVerifier(auth.VerifierOptions{Store: authStore})
-	if err != nil {
-		t.Fatal(err)
-	}
-	eventLog, err := events.New(events.Options{Writer: db.Writer(), Reader: db.Reader()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	psStore, err := psstore.New(psstore.Options{Writer: db.Writer(), Reader: db.Reader(), Events: eventLog})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ps, err := psapi.New(psapi.Options{Store: psStore, Logger: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The vault's byte path: ciphertext uploads into a real CAS, read back over
-	// the shared blob-content route (ADR-0096). The pin is recorded nowhere —
-	// there is no catalogue here, and nothing in these tests collects garbage.
-	casStore, err := cas.OpenFS(filepath.Join(dir, "cas"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pins := &noPin{}
-	vaultBlobs, err := vaultblob.New(vaultblob.Options{Store: casStore, Pinner: pins, SelfPeer: "peer-self"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	blobContent, err := blobs.New(blobs.Options{Store: casStore, Logger: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := config.Defaults()
-	cfg.DataDir = dir
-	cfg.HTTP.Auth.Enabled = true
-	cfg.HTTP.Addr = "127.0.0.1:0"
-	cfg.HTTP.UnixSocket = ""
-
-	srv, err := httpapi.New(httpapi.Options{
-		Config: cfg, Logger: slog.New(slog.DiscardHandler), DB: db, Verifier: verifier, Events: eventLog,
-		Build:              buildinfo.Info{Version: "test", Commit: "abc", Date: "2026-08-01T00:00:00Z"},
-		SchemaVersion:      4,
-		KnownSchemaVersion: 4,
-		Mount:              []httpapi.MountFunc{ps.Mount, vaultBlobs.Mount, blobContent.Mount},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	controller := httptest.NewServer(srv.Handler())
-	t.Cleanup(controller.Close)
-
-	created, err := authStore.Create(ctx, "device", append([]auth.Scope{auth.ScopeRead, auth.ScopeWrite}, extra...), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := apiclient.New(apiclient.Options{Addr: controller.URL, Token: created.Secret})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	deviceDir := filepath.Join(dir, "device")
-	ds, err := device.NewStore(device.StoreOptions{Dir: deviceDir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ds.Generate("test-device", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ds.LoadEncryptionKey(); err != nil {
-		t.Fatal(err)
-	}
-	mgr := psclient.New()
-
-	cfgPath := filepath.Join(dir, "cli.yaml")
-	if err := os.WriteFile(cfgPath, []byte("data_dir: "+dir+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	s := psharness.New(t, extra...)
 	return &psHarness{
-		t: t, ctx: ctx, client: c, mgr: mgr, deviceDir: deviceDir,
-		config: cfgPath, addr: controller.URL, token: created.Secret, pins: pins,
+		shared: s, t: t, ctx: s.Ctx, client: s.Client, mgr: s.Mgr, deviceDir: s.DeviceDir,
+		config: s.Config, addr: s.Addr, token: s.Token,
 	}
 }
 
-// noPin is a vaultblob.Pinner that keeps no pins — there is no catalogue
-// here, and nothing in these tests collects garbage — but remembers what it
-// was asked to confirm, so a test can prove a write confirms its uploads.
-type noPin struct {
-	mu        sync.Mutex
-	confirmed []string
-}
-
-func (*noPin) RecordVaultUpload(context.Context, string, int64, string, catalog.UploadPin, func(context.Context) error) error {
-	return nil
-}
-
-// ConfirmUploadPins answers every blob as confirmed.
-func (p *noPin) ConfirmUploadPins(_ context.Context, _ string, blobs []string, _ string, _ bool) ([]catalog.ConfirmResult, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	out := make([]catalog.ConfirmResult, len(blobs))
-	for i, b := range blobs {
-		p.confirmed = append(p.confirmed, b)
-		out[i] = catalog.ConfirmResult{BlobHash: b, Status: catalog.ConfirmConfirmed}
-	}
-	return out, nil
-}
-
-func (p *noPin) confirmedBlobs() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]string(nil), p.confirmed...)
-}
-
-// cli runs one `space`/`vault`-style command through the real cobra tree against
-// the harness controller, as this harness device. The group's --device-dir is
-// added after the group name; the client flags after the verb.
+// cli runs one `space`-style command through the real cobra tree against the
+// harness controller, as this harness device.
 func (h *psHarness) cli(group, verb string, args ...string) (string, error) {
 	h.t.Helper()
-	full := append([]string{
-		"--config", h.config, group, "--device-dir", h.deviceDir, verb,
-		"--addr", h.addr, "--token", h.token,
-	}, args...)
-	out, stderr, err := run(h.t, h.ctx, full...)
+	out, stderr, err := run(h.t, h.ctx, h.shared.CLIArgs(group, verb, args...)...)
 	if err != nil {
 		return out, fmt.Errorf("%w (stderr: %s)", err, stderr)
 	}
@@ -212,30 +66,7 @@ func (h *psHarness) cli(group, verb string, args ...string) (string, error) {
 // controller, returning its id. The manager is left open on the space.
 func (h *psHarness) createSpace() string {
 	h.t.Helper()
-	priv, err := device.NewStore(device.StoreOptions{Dir: h.deviceDir})
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	pk, err := priv.LoadEncryptionKey()
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	recip, err := psclient.ParseRecipient(encryption.FormatPublicKey(pk.PublicKey().Bytes()))
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	sp, wrapped, err := h.mgr.Create(spaces.KindPersonal, time.Now().UTC(), []psclient.Recipient{recip})
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	req := apiclient.CreateSpaceRequest{ID: sp.ID, Kind: string(sp.Kind)}
-	for _, w := range wrapped {
-		req.WrappedKeys = append(req.WrappedKeys, apiclient.WrappedKeyInput{Recipient: w.Recipient, Wrapped: w.Wrapped})
-	}
-	if _, err := h.client.CreateSpace(h.ctx, req); err != nil {
-		h.t.Fatal(err)
-	}
-	return sp.ID
+	return h.shared.CreateSpace()
 }
 
 // pushChanges encrypts a batch of CRDT changes under the space key and pushes
