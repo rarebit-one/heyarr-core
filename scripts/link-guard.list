@@ -70,7 +70,9 @@ allow-mnemosyne internal/domain/playback
 
 # persistence/catalog is one store for both services, and it still holds the
 # provider-health and acquisition rows, which name the provider registry's
-# types; internal/config imports the registry for the providers block too.
+# types: that is the one path left that links the registry into Mnemosyne.
+# internal/config no longer does — it carries the providers block's neutral
+# shape (internal/providerconfig), and heyarr's loader validates it (#959).
 # The scan store (scan runs and the fingerprint cache) left the catalog for
 # internal/persistence/scanstore, so the scanner is heyarr's alone (#959).
 # TODO(#959): split the remaining media tables out of persistence/catalog.

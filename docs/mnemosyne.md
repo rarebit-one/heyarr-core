@@ -168,8 +168,10 @@ All settings can be overridden via the config file or `MNEMOSYNE_*` environment
 variables. The config file format is identical to heyarr's; unused fields are
 silently ignored, except the media-only blocks that would make Mnemosyne queue
 work it never runs: a `libraries:` block is refused at startup (#961), as are
-`acquisition.fan_out` and `acquisition.peer_pull`. Mnemosyne reconciles no
-library and seeds no quality profile.
+provider entries under `providers:` (#959; an explicitly empty `providers: []`
+is accepted), `acquisition.fan_out` and `acquisition.peer_pull`. Mnemosyne
+reconciles no library, seeds no quality profile and runs no indexer, download
+client or metadata provider.
 
 ## Running
 

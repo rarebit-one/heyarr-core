@@ -403,6 +403,15 @@ stable.
   profile with `vault.enabled=false`.
 
 ### Upgrading
+- **Mnemosyne refuses provider entries under `providers:`** (#959). Indexers,
+  download clients and metadata providers are heyarr's acquisition plane;
+  nothing on Mnemosyne reads them. A Mnemosyne config with provider entries now
+  fails at startup naming the block; an explicitly empty `providers: []` (as
+  bootstrap tooling writes) is accepted. Remove any entries **before**
+  upgrading. heyarr is unchanged: it still refuses a bad providers block before
+  starting, now from its own loader rather than from the shared config
+  validation. Provider rows already in a Mnemosyne database are left in place,
+  inert. This continues #961 on the director's decision, pending owner review.
 - **Mnemosyne refuses a `libraries:` block, and no longer seeds quality
   profiles** (#961, #757). Library reconcile and quality-profile seeding are
   heyarr's media control plane: on Mnemosyne a library became rows and scan
