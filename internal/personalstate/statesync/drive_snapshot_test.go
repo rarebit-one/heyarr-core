@@ -9,15 +9,15 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/encryption"
 
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/client"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaces"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/statesync"
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultcrdt"
 )
 
 func validBlob(pair string) string { return "blake3:" + strings.Repeat(pair, 32) }
 
 // TestDriveSnapshotBridgeRoundTrips is the W2 (#538) proof that a vault drive rides
-// the generalised snapshot bridge: a materialised [crdt.Drive] encodes to an opaque
+// the generalised snapshot bridge: a materialised [vaultcrdt.Drive] encodes to an opaque
 // encrypted snapshot and a device holding the key reconstructs the byte-identical
 // drive, while the snapshot at rest leaks no path.
 func TestDriveSnapshotBridgeRoundTrips(t *testing.T) {
@@ -33,18 +33,18 @@ func TestDriveSnapshotBridgeRoundTrips(t *testing.T) {
 	}
 
 	// Build a drive with an edit (version history) and a concurrent conflict.
-	d := crdt.NewDrive()
+	d := vaultcrdt.NewDrive()
 	if _, err := d.Put("Secret Plans/roadmap.md", validBlob("a1"), 10, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Put("Secret Plans/roadmap.md", validBlob("b2"), 20, 2); err != nil {
 		t.Fatal(err)
 	}
-	x, _ := crdt.NewDrive().Put("photo.jpg", validBlob("c3"), 30, 3)
-	y, _ := crdt.NewDrive().Put("photo.jpg", validBlob("d4"), 40, 4)
+	x, _ := vaultcrdt.NewDrive().Put("photo.jpg", validBlob("c3"), 30, 3)
+	y, _ := vaultcrdt.NewDrive().Put("photo.jpg", validBlob("d4"), 40, 4)
 	d.Apply(x, y)
 
-	snap, err := statesync.EncodeDriveSnapshot(m, sp.ID, nil, d)
+	snap, err := statesync.EncodeSnapshotOf(m, sp.ID, nil, d)
 	if err != nil {
 		t.Fatalf("encode drive snapshot: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestDriveSnapshotBridgeRoundTrips(t *testing.T) {
 	if err := fresh.Open(sp.ID, wrapped[0].Wrapped, client.NewKeyUnwrapper(dev)); err != nil {
 		t.Fatal(err)
 	}
-	got, err := statesync.DecodeDriveSnapshot(fresh, snap)
+	got, err := statesync.DecodeSnapshotWith(fresh, snap, vaultcrdt.DriveFromSnapshot)
 	if err != nil {
 		t.Fatalf("decode drive snapshot: %v", err)
 	}

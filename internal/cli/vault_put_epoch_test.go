@@ -9,8 +9,8 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/auth"
 	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
 	psclient "github.com/rarebit-one/heyarr-core/internal/personalstate/client"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/statesync"
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultcrdt"
 )
 
 // rotatingOpen opens the space for vaultPutFresh and, on each of the first
@@ -61,7 +61,7 @@ func TestVaultPutReSealsAfterARotation(t *testing.T) {
 		t.Fatalf("changes = %d, want only the re-sealed write", len(changes))
 	}
 	// h.mgr holds only the epoch-0 key it created the space with.
-	if _, err := statesync.DecodeAllChanges[crdt.DriveChange](h.mgr, changes); err == nil {
+	if _, err := statesync.DecodeAllChanges[vaultcrdt.DriveChange](h.mgr, changes); err == nil {
 		t.Fatal("the recorded change opens under the superseded epoch-0 key")
 	}
 	if got := h.vaultPull(spaceID, "docs/a.txt"); !bytes.Equal(got, data) {

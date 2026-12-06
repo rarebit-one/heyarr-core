@@ -1,4 +1,4 @@
-package crdt
+package vaultcrdt
 
 import (
 	"errors"
@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 )
 
 // --- Task 1: blob-id validation ---------------------------------------------
@@ -124,7 +126,7 @@ func threeWayConflict(t *testing.T) (changes []DriveChange, winnerBlob string) {
 	// The winner is the greatest (At, Writer); compute it the same way the drive does.
 	best := x
 	for _, c := range []DriveChange{y, z} {
-		if (posKey{At: c.At, Writer: c.Writer}).greater(posKey{At: best.At, Writer: best.Writer}) {
+		if (crdt.PosKey{At: c.At, Writer: c.Writer}).Greater(crdt.PosKey{At: best.At, Writer: best.Writer}) {
 			best = c
 		}
 	}

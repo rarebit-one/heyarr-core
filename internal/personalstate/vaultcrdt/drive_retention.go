@@ -1,4 +1,4 @@
-package crdt
+package vaultcrdt
 
 // drive_retention.go is the client-side RETENTION / GC reference view (ADR-0095,
 // ADR-0018, task W2/#538). Version history and trash are references to immutable

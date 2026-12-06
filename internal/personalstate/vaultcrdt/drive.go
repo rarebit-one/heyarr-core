@@ -1,4 +1,4 @@
-package crdt
+package vaultcrdt
 
 // drive.go is the client-side, plaintext merge logic for a VAULT DRIVE — a
 // person's files as a mutable, path-addressed filesystem (ADR-0095), the fifth
@@ -41,7 +41,7 @@ package crdt
 //
 // # Ordering without a coordinator
 //
-// Precedence uses the SAME total order [posKey] = (At, Writer) that
+// Precedence uses the SAME total order [crdt.PosKey] = (At, Writer) that
 // [ReadingPositions] uses: a Lamport counter dominates and a per-write UUIDv7 tag
 // breaks a tie identically on every replica (ADR-0095).
 //
@@ -70,6 +70,8 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 )
 
 // ErrInvalidChange rejects a [DriveChange] that is not well-formed BEFORE it can
@@ -82,15 +84,15 @@ var ErrInvalidChange = fmt.Errorf("crdt: invalid drive change")
 
 // driveValue is one blob placed at one path by one write: the ciphertext blob id
 // (ADR-0021), its plaintext size and content mtime, the write's own total-order
-// key, and the key of the head it observed (base). It reuses [posKey]/[PosTag]
+// key, and the key of the head it observed (base). It reuses [crdt.PosKey]/[PosTag]
 // from readingpos.go — same package, same coordinator-free total order.
 type driveValue struct {
-	Blob  string    // ciphertext blob id (BLAKE3 of ciphertext, ADR-0021)
-	Size  int64     // plaintext size, a client-side hint the peer never sees
-	MTime int64     // content modification time (unix seconds), display only
-	Meta  DriveMeta // this write's optional metadata (ADR-0113)
-	key   posKey    // this write's own precedence key
-	base  posKey    // the head this write observed (zero == observed nothing live)
+	Blob  string      // ciphertext blob id (BLAKE3 of ciphertext, ADR-0021)
+	Size  int64       // plaintext size, a client-side hint the peer never sees
+	MTime int64       // content modification time (unix seconds), display only
+	Meta  DriveMeta   // this write's optional metadata (ADR-0113)
+	key   crdt.PosKey // this write's own precedence key
+	base  crdt.PosKey // the head this write observed (zero == observed nothing live)
 }
 
 // refs are the blob ids this write references: its content and its metadata's.
@@ -129,14 +131,14 @@ type DriveChange struct {
 	Size  int64  `json:"size,omitempty"`  // OpPut only
 	MTime int64  `json:"mtime,omitempty"` // OpPut only
 	DriveMeta
-	At     uint64 `json:"at"`     // this write's Lamport counter
-	Writer PosTag `json:"writer"` // this write's unique tie-break identity
+	At     uint64      `json:"at"`     // this write's Lamport counter
+	Writer crdt.PosTag `json:"writer"` // this write's unique tie-break identity
 	// Base is the total-order key of the head this write observed and means to
 	// replace (zero value == the writer saw no live head). A write whose key is
 	// some other write's Base is thereby a prior version. TODO(#538): promote this
 	// single-parent hint to a dotted version vector for faithful multi-way and
 	// put-vs-delete concurrency (ADR-0095).
-	Base posKey `json:"base"`
+	Base crdt.PosKey `json:"base"`
 }
 
 // Validate reports whether the change is well-formed enough to enter the CRDT
@@ -221,8 +223,8 @@ func (c DriveChange) Foreign() bool {
 // (keyed by their own key) and the greatest tombstone. Heads and history are
 // derived from this set, never stored, so two converged records are equal.
 type driveRecord struct {
-	values map[posKey]driveValue
-	delKey posKey // greatest OpDelete key seen (zero == never deleted)
+	values map[crdt.PosKey]driveValue
+	delKey crdt.PosKey // greatest OpDelete key seen (zero == never deleted)
 }
 
 // Drive is the materialised path->record map plus the Lamport clock. Both fields
@@ -274,9 +276,9 @@ func (d *Drive) nextAt() uint64 {
 // the writes nobody built on, minus any the tombstone covers. Pure over the set
 // and returned sorted by key, so the result is order-independent and deterministic.
 func (r driveRecord) liveHeads() []driveValue {
-	built := make(map[posKey]bool, len(r.values))
+	built := make(map[crdt.PosKey]bool, len(r.values))
 	for _, v := range r.values {
-		if v.base != (posKey{}) {
+		if v.base != (crdt.PosKey{}) {
 			built[v.base] = true
 		}
 	}
@@ -285,12 +287,12 @@ func (r driveRecord) liveHeads() []driveValue {
 		if built[k] {
 			continue // some later write superseded this one -> it is a prior version
 		}
-		if r.delKey != (posKey{}) && r.delKey.greater(k) {
+		if r.delKey != (crdt.PosKey{}) && r.delKey.Greater(k) {
 			continue // the tombstone is newer than this write (skeleton: LWW put-vs-delete)
 		}
 		live = append(live, v)
 	}
-	sort.Slice(live, func(i, j int) bool { return live[j].key.greater(live[i].key) })
+	sort.Slice(live, func(i, j int) bool { return live[j].key.Greater(live[i].key) })
 	return live
 }
 
@@ -323,11 +325,11 @@ func (d *Drive) Put(p, blob string, size, mtime int64) (DriveChange, error) {
 // Malformed metadata is rejected with [ErrInvalidChange] and nothing is written.
 func (d *Drive) PutMeta(p, blob string, size, mtime int64, meta DriveMeta) (DriveChange, error) {
 	np := normalisePath(p)
-	var base posKey
+	var base crdt.PosKey
 	if head, ok, _ := d.entries[np].currentHead(); ok {
 		base = head.key
 	}
-	c := DriveChange{Kind: KindDrive, Op: OpPut, Path: np, Blob: blob, Size: size, MTime: mtime, DriveMeta: meta, Writer: newPosTag(), Base: base}
+	c := DriveChange{Kind: KindDrive, Op: OpPut, Path: np, Blob: blob, Size: size, MTime: mtime, DriveMeta: meta, Writer: crdt.NewPosTag(), Base: base}
 	if err := c.Validate(); err != nil {
 		return DriveChange{}, err
 	}
@@ -341,7 +343,7 @@ func (d *Drive) PutMeta(p, blob string, size, mtime int64, meta DriveMeta) (Driv
 // so a local delete can never record a tombstone its peers would refuse.
 func (d *Drive) Delete(p string) (DriveChange, error) {
 	np := normalisePath(p)
-	c := DriveChange{Kind: KindDrive, Op: OpDelete, Path: np, Writer: newPosTag()}
+	c := DriveChange{Kind: KindDrive, Op: OpDelete, Path: np, Writer: crdt.NewPosTag()}
 	if err := c.Validate(); err != nil {
 		return DriveChange{}, err
 	}
@@ -389,12 +391,12 @@ func (d *Drive) applyOne(c DriveChange) {
 	np := normalisePath(c.Path)
 	rec := d.entries[np]
 	if rec.values == nil {
-		rec.values = make(map[posKey]driveValue)
+		rec.values = make(map[crdt.PosKey]driveValue)
 	}
-	key := posKey{At: c.At, Writer: c.Writer}
+	key := crdt.PosKey{At: c.At, Writer: c.Writer}
 	switch c.Op {
 	case OpDelete:
-		if key.greater(rec.delKey) {
+		if key.Greater(rec.delKey) {
 			rec.delKey = key
 		}
 	case OpPut:
@@ -416,12 +418,12 @@ func MergeDrives(drives ...*Drive) *Drive {
 		for p, rec := range d.entries {
 			cur := out.entries[p]
 			if cur.values == nil {
-				cur.values = make(map[posKey]driveValue)
+				cur.values = make(map[crdt.PosKey]driveValue)
 			}
 			for k, v := range rec.values {
 				cur.values[k] = v
 			}
-			if rec.delKey.greater(cur.delKey) {
+			if rec.delKey.Greater(cur.delKey) {
 				cur.delKey = rec.delKey
 			}
 			out.entries[p] = cur
@@ -485,7 +487,7 @@ func (d *Drive) Versions(p string) []string {
 // rewrite (ADR-0113) re-puts a blob, so a blob counts once, at its newest write.
 func (r driveRecord) priorVersions() []driveValue {
 	live := r.liveHeads()
-	liveKeys := make(map[posKey]bool, len(live))
+	liveKeys := make(map[crdt.PosKey]bool, len(live))
 	liveBlobs := make(map[string]bool, len(live))
 	for _, h := range live {
 		liveKeys[h.key] = true
@@ -497,7 +499,7 @@ func (r driveRecord) priorVersions() []driveValue {
 			prior = append(prior, v)
 		}
 	}
-	sort.Slice(prior, func(i, j int) bool { return prior[i].key.greater(prior[j].key) })
+	sort.Slice(prior, func(i, j int) bool { return prior[i].key.Greater(prior[j].key) })
 	seen := make(map[string]bool, len(prior))
 	out := prior[:0]
 	for _, v := range prior {

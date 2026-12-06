@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/rarebit-one/heyarr-core/internal/auth"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/statesync"
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultcrdt"
 )
 
 // `space snapshot` folds only the playlist CRDT, but a snapshot's frontier covers
@@ -17,12 +17,12 @@ import (
 func TestSpaceSnapshotRefusesASpaceHoldingAnotherKind(t *testing.T) {
 	h := newPSHarness(t, auth.ScopeAdmin)
 	spaceID := h.createSpace()
-	d := crdt.NewDrive()
+	d := vaultcrdt.NewDrive()
 	ch, err := d.Put("docs/policy.pdf", "blake3:"+strings.Repeat("ab", 32), 42, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pushChanges(h, spaceID, []crdt.DriveChange{ch})
+	pushChanges(h, spaceID, []vaultcrdt.DriveChange{ch})
 
 	out, err := h.cli("space", "snapshot", spaceID)
 	if err == nil || !strings.Contains(err.Error()+out, "snapshots only a playlist space") {
@@ -39,11 +39,11 @@ func TestSpaceSnapshotRefusesASpaceHoldingAnotherKind(t *testing.T) {
 func TestSpaceSnapshotRefusesASpaceWhoseSnapshotIsAnotherKind(t *testing.T) {
 	h := newPSHarness(t, auth.ScopeAdmin)
 	spaceID := h.createSpace()
-	d := crdt.NewDrive()
+	d := vaultcrdt.NewDrive()
 	if _, err := d.Put("docs/a.txt", "blake3:"+strings.Repeat("cd", 32), 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := statesync.EncodeDriveSnapshot(h.mgr, spaceID, nil, d)
+	snap, err := statesync.EncodeSnapshotOf(h.mgr, spaceID, nil, d)
 	if err != nil {
 		t.Fatal(err)
 	}
