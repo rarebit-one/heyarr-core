@@ -10,10 +10,10 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	peercatalog "github.com/rarebit-one/heyarr-core/fabric/peer/catalog"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	peercatalog "github.com/rarebit-one/heyarr-core/internal/peer/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 )
 

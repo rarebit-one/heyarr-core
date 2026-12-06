@@ -205,7 +205,7 @@ func (s *FS) MarkerPeerID() (string, error) {
 //
 // It writes what it is given, unconditionally. Deciding whether writing is the
 // right thing to do requires knowing what the database says, which is the
-// caller's job — see internal/peer/identity.
+// caller's job — see fabric/peer/identity.
 func (s *FS) BindPeer(peerID string) error {
 	if peerID == "" {
 		return errors.New("cas: refusing to bind the root to an empty peer id")

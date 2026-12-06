@@ -13,9 +13,9 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/deviceauth"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )

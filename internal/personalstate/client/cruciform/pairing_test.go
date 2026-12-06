@@ -18,7 +18,7 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/encryption"
 	"github.com/rarebit-one/void-which-binds-go/pairing"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 )
 
 // memRelay is an in-memory two-role relay for the pairing handshake: each

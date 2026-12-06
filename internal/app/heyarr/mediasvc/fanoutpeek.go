@@ -11,9 +11,9 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/api/resources"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/peer/siblingfanout"
 )
 

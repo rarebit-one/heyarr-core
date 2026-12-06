@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/peer/health"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 )
 
 // The probe, over the fabric it is probing (#184).

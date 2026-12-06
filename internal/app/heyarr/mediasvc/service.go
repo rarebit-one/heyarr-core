@@ -16,6 +16,7 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 	vbrelay "github.com/rarebit-one/void-which-binds-go/relay"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/api/dlna"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
@@ -38,7 +39,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/media/hls"
 	"github.com/rarebit-one/heyarr-core/internal/media/probe"
 	"github.com/rarebit-one/heyarr-core/internal/peer/catalogsync"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/client/cruciform"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
 	"github.com/rarebit-one/heyarr-core/internal/providers/musicbrainz"

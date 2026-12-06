@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 )
 
 // These tests are about the refusals.
@@ -481,7 +481,7 @@ func TestTheConstructedConfigurationsPin(t *testing.T) {
 // else without the diff being obvious: a second occurrence of the field
 // anywhere in the tree fails this test by name.
 func TestInsecureSkipVerifyLivesInExactlyOnePlace(t *testing.T) {
-	const allowed = "internal/peer/mtls/pinning.go"
+	const allowed = "fabric/peer/mtls/pinning.go"
 	root := filepath.Join("..", "..", "..")
 	var found []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

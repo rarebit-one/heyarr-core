@@ -11,10 +11,10 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/auth"
 	"github.com/rarebit-one/heyarr-core/internal/config"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 )
 
 // The personal profile serves the device tombstone (#914).

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/catalogop"
 	"github.com/rarebit-one/heyarr-core/internal/api/resources"
-	"github.com/rarebit-one/heyarr-core/internal/catalogop"
 )
 
 // Fan-out on the HTTP surface (ADR-0119, #799): a want a sibling's choice

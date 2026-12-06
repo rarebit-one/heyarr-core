@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/internal/catalogop"
+	"github.com/rarebit-one/heyarr-core/fabric/catalogop"
 )
 
 func (p *peer) unsourced(ct, wk, acquire string, prev []string) string {

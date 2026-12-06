@@ -12,7 +12,7 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 	"github.com/rarebit-one/void-which-binds-go/useridentity"
 
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 )
 
 // identityDir is a config-directory-shaped temporary directory, never a data

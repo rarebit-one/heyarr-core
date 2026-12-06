@@ -14,11 +14,11 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
-	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
 )
 
 // The replicate_blob handler over a source that has a manifest (§16, §84,

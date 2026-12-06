@@ -31,9 +31,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/deviceauth"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 	"github.com/rarebit-one/void-which-binds-go/notify"
 	"github.com/rarebit-one/void-which-binds-go/rp"
 	"github.com/rarebit-one/void-which-binds-go/weblogin"

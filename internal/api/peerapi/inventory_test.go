@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
-	"github.com/rarebit-one/heyarr-core/internal/peer/inventory"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 )
 
 // M4-07's surface, and M4-06's rule applied to it (ADR-0033).

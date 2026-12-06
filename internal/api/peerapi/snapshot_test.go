@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	peercatalog "github.com/rarebit-one/heyarr-core/fabric/peer/catalog"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
-	peercatalog "github.com/rarebit-one/heyarr-core/internal/peer/catalog"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 )
 
 // The catalog snapshot over the authenticated peer link (§52, M4-06, M4-13).

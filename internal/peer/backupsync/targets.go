@@ -1,8 +1,8 @@
 package backupsync
 
 import (
+	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/peer/mtls"
 )
 
 // FullPeerTargets is the set a backup is pushed to: every trusted Full Peer, and

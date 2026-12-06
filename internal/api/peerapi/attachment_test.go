@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 )
 
 // This file is M4-06's acceptance: the peer → controller link (ADR-0033).

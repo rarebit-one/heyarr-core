@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/catalogop"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
+	"github.com/rarebit-one/heyarr-core/fabric/catalogop"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 )
 
 // The dead-swarm fallback (ADR-0119 #800 amendment) and #799: what a want that

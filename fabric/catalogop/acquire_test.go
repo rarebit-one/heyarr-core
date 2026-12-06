@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/catalogop"
+	"github.com/rarebit-one/heyarr-core/fabric/catalogop"
 )
 
 var selAt = time.Date(2026, 10, 20, 9, 30, 0, 0, time.UTC)

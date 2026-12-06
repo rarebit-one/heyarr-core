@@ -10,8 +10,8 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/enrolment"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/auth"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 )
 
 // `device revoke` is the admin's tombstone plus the ADR-0049 re-key for that

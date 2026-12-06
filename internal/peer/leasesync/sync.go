@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
-	"github.com/rarebit-one/heyarr-core/internal/peer/identity"
 )
 
 // Cache is where fetched leases land. *leases.CacheStore satisfies it: Refresh
