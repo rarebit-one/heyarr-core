@@ -5,7 +5,8 @@
 // nowhere else, so cmd/heyarr links none of them (scripts/link-guard.list).
 //
 // It is assembled only by internal/app/mnemosyne. heyarr's `vault` is the
-// legacy pin purge (internal/cli, #823), which needs none of this.
+// legacy pin purge (internal/app/heyarr/mediacmd, #823), which needs none of
+// this.
 package vaultcmd
 
 import (

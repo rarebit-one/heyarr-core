@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -10,10 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 )
 
-func newDesiredCommand(opts Options, configPath *string) *cobra.Command {
+func newDesiredCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "desired",
 		Aliases: []string{"want"},
@@ -41,8 +42,8 @@ Known media types use a starting quality profile when none is named. Pass
 	return cmd
 }
 
-func newDesiredReingestCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newDesiredReingestCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "reingest <id>",
 		Short: "Re-drive a wedged ingest — a finished download that never imported",
@@ -58,26 +59,26 @@ The stuck-ingest watchdog does this automatically once a want has been wedged
 past a grace window; this is the manual lever for doing it now.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				var out map[string]any
 				if err := c.Post(ctx, "/desired/"+args[0]+"/reingest", nil, &out); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), out)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), out)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "queued a re-ingest for %s (job %v)\n", args[0], out["job_id"])
 				return nil
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }
 
-func newDesiredAddCommand(_ Options, configPath *string) *cobra.Command {
+func newDesiredAddCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags       clientFlags
+		flags       cli.ClientFlags
 		contentType string
 		year        int
 		workID      string
@@ -118,7 +119,7 @@ content under the same profile twice is one want written twice, and is refused.`
 			if (comicSeries != "" || comicNumber != 0) && (workID != "" || contentType != "book" || comicSeries == "" || comicNumber <= 0 || year <= 0) {
 				return fmt.Errorf("comic issues require a title, --content-type book, --comic-series, --comic-issue and publication --year")
 			}
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				req := client.CreateDesiredRequest{
 					WorkID:         workID,
 					StoreRef:       storeRefFor(workID, storeRef),
@@ -146,8 +147,8 @@ content under the same profile twice is one want written twice, and is refused.`
 				if err := c.Post(ctx, "/desired", req, &item); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), item)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), item)
 				}
 				kind, target := "work", item.WorkID
 				if item.Scope == "edition" {
@@ -159,7 +160,7 @@ content under the same profile twice is one want written twice, and is refused.`
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&contentType, "content-type", "",
 		"what this is: "+contentTypeList()+" (required when wanting by title)")
 	cmd.Flags().IntVar(&year, "year", 0, "the year, when it is part of the identity")
@@ -180,10 +181,10 @@ content under the same profile twice is one want written twice, and is refused.`
 	return cmd
 }
 
-func newDesiredListCommand(_ Options, configPath *string) *cobra.Command {
+func newDesiredListCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags     clientFlags
-		list      listFlags
+		flags     cli.ClientFlags
+		list      cli.ListFlags
 		scope     string
 		workID    string
 		monitored string
@@ -194,7 +195,7 @@ func newDesiredListCommand(_ Options, configPath *string) *cobra.Command {
 		Short: "List what should exist",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				q := url.Values{}
 				if scope != "" {
 					q.Set("scope", scope)
@@ -208,16 +209,16 @@ func newDesiredListCommand(_ Options, configPath *string) *cobra.Command {
 				if origin != "" {
 					q.Set("origin_site", origin)
 				}
-				opts := list.options()
+				opts := list.Options()
 				opts.Query = q
 				items, err := client.List[client.DesiredItem](ctx, c, "/desired", opts)
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), items)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), items)
 				}
-				t := newTable("ID", "SCOPE", "TARGET", "PROFILE", "MONITOR", "STATE")
+				t := cli.NewTable("ID", "SCOPE", "TARGET", "PROFILE", "MONITOR", "STATE")
 				for _, d := range items {
 					target := d.WorkID
 					if d.Scope == "edition" {
@@ -230,16 +231,16 @@ func newDesiredListCommand(_ Options, configPath *string) *cobra.Command {
 					if d.Acquisition != nil {
 						state = d.Acquisition.State
 					}
-					t.add(d.ID, d.Scope, target, d.QualityProfileID,
+					t.Add(d.ID, d.Scope, target, d.QualityProfileID,
 						strconv.FormatBool(d.Monitor), state)
 				}
-				return t.render(cmd.OutOrStdout(),
+				return t.Render(cmd.OutOrStdout(),
 					"nothing is wanted — try `heyarr desired add \"A Title\" --content-type movie`")
 			})
 		},
 	}
-	flags.register(cmd)
-	list.register(cmd)
+	flags.Register(cmd)
+	list.Register(cmd)
 	cmd.Flags().StringVar(&scope, "scope", "", "only work-scoped or edition-scoped wants")
 	cmd.Flags().StringVar(&workID, "work-id", "", "only wants for this work")
 	cmd.Flags().StringVar(&monitored, "monitor", "",
@@ -249,9 +250,9 @@ func newDesiredListCommand(_ Options, configPath *string) *cobra.Command {
 	return cmd
 }
 
-func newDesiredSetCommand(_ Options, configPath *string) *cobra.Command {
+func newDesiredSetCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags     clientFlags
+		flags     cli.ClientFlags
 		profile   string
 		reason    string
 		monitor   bool
@@ -288,13 +289,13 @@ edit, it is a different want. Remove it and want the other thing.`,
 				return fmt.Errorf("nothing to change — pass --quality-profile, --reason, " +
 					"--monitor or --no-monitor")
 			}
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				var item client.DesiredItem
 				if err := c.Patch(ctx, "/desired/"+args[0], req, &item); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), item)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), item)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "updated %s (profile %s, monitor: %v)\n",
 					item.ID, item.QualityProfileID, item.Monitor)
@@ -302,7 +303,7 @@ edit, it is a different want. Remove it and want the other thing.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&profile, "quality-profile", "", "measure this want against a different profile, by name")
 	cmd.Flags().StringVar(&reason, "reason", "", "replace the note")
 	cmd.Flags().BoolVar(&monitor, "monitor", false, "keep looking for something better")
@@ -310,8 +311,8 @@ edit, it is a different want. Remove it and want the other thing.`,
 	return cmd
 }
 
-func newDesiredBlockedCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newDesiredBlockedCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "blocked <id>",
 		Short: "List the releases a want will not choose again, and why",
@@ -323,31 +324,31 @@ The want will not choose it again, so the next search moves on. Pair with
 ` + "`heyarr desired unblock`" + ` to lift a block that was wrong.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				var out client.BlockedReleases
 				if err := c.Get(ctx, "/desired/"+args[0]+"/blocked", nil, &out); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), out)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), out)
 				}
 				// DETAIL is the column that decides an unblock: one reason
 				// covers an empty file and a hash mismatch alike.
-				t := newTable("CANDIDATE", "PROVIDER", "REASON", "DETAIL", "TITLE")
+				t := cli.NewTable("CANDIDATE", "PROVIDER", "REASON", "DETAIL", "TITLE")
 				for _, b := range out.Blocked {
-					t.add(b.CandidateID, b.Provider, b.Reason, b.Detail, b.Title)
+					t.Add(b.CandidateID, b.Provider, b.Reason, b.Detail, b.Title)
 				}
-				return t.render(cmd.OutOrStdout(), "nothing is blocked for "+args[0])
+				return t.Render(cmd.OutOrStdout(), "nothing is blocked for "+args[0])
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }
 
-func newDesiredBlockCommand(_ Options, configPath *string) *cobra.Command {
+func newDesiredBlockCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags            clientFlags
+		flags            cli.ClientFlags
 		provider, detail string
 	)
 	cmd := &cobra.Command{
@@ -363,30 +364,30 @@ want's last search did not offer that candidate (a fanned-out release), or
 offered it from two providers. Pair with ` + "`heyarr desired unblock`" + ` to lift it.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				body := map[string]string{"candidate_id": args[1], "provider": provider, "detail": detail}
 				var out client.BlockedRelease
 				if err := c.Post(ctx, "/desired/"+args[0]+"/blocked", body, &out); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), out)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), out)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "blocked %s (%s) for %s\n", out.CandidateID, out.Provider, args[0])
 				return nil
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&provider, "provider", "",
 		"the provider whose candidate id this is, when the last search did not offer it or two providers did")
 	cmd.Flags().StringVar(&detail, "detail", "", "why, for whoever reads the block later")
 	return cmd
 }
 
-func newDesiredUnblockCommand(_ Options, configPath *string) *cobra.Command {
+func newDesiredUnblockCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags    clientFlags
+		flags    cli.ClientFlags
 		provider string
 	)
 	cmd := &cobra.Command{
@@ -403,7 +404,7 @@ fanned-out want is re-applied without one. The candidate is the id
 blocked the same id.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				path := "/desired/" + args[0] + "/blocked/" + url.PathEscape(args[1])
 				if provider != "" {
 					path += "?" + url.Values{"provider": {provider}}.Encode()
@@ -411,8 +412,8 @@ blocked the same id.`,
 				if err := c.Delete(ctx, path); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), map[string]string{
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), map[string]string{
 						"id": args[0], "candidate_id": args[1], "status": "unblocked",
 					})
 				}
@@ -421,26 +422,26 @@ blocked the same id.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&provider, "provider", "",
 		"the provider whose candidate id this is, when two providers blocked the same id")
 	return cmd
 }
 
-func newDesiredRemoveCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newDesiredRemoveCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:     "rm <id>",
 		Aliases: []string{"remove"},
 		Short:   "Stop wanting something",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				if err := c.Delete(ctx, "/desired/"+args[0]); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), map[string]string{
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), map[string]string{
 						"id": args[0], "status": "removed",
 					})
 				}
@@ -449,30 +450,30 @@ func newDesiredRemoveCommand(_ Options, configPath *string) *cobra.Command {
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }
 
-func newQualityProfileCommand(_ Options, configPath *string) *cobra.Command {
+func newQualityProfileCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags clientFlags
-		list  listFlags
+		flags cli.ClientFlags
+		list  cli.ListFlags
 	)
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List the quality profiles",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
-				opts := list.options()
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+				opts := list.Options()
 				profiles, err := client.List[client.QualityProfile](ctx, c, "/quality-profiles", opts)
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), profiles)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), profiles)
 				}
-				t := newTable("ID", "NAME", "SEEDED", "TERMINAL", "CONTENT TYPES", "DESCRIPTION")
+				t := cli.NewTable("ID", "NAME", "SEEDED", "TERMINAL", "CONTENT TYPES", "DESCRIPTION")
 				for _, p := range profiles {
 					// "never" is the honest rendering of no terminal rules: it
 					// means there is no condition under which this profile is
@@ -488,17 +489,17 @@ func newQualityProfileCommand(_ Options, configPath *string) *cobra.Command {
 					if len(p.ContentTypes) > 0 {
 						types = strings.Join(p.ContentTypes, ",")
 					}
-					t.add(p.ID, p.Name, strconv.FormatBool(p.Seeded), terminal, types, p.Description)
+					t.Add(p.ID, p.Name, strconv.FormatBool(p.Seeded), terminal, types, p.Description)
 				}
-				return t.render(cmd.OutOrStdout(), "no quality profiles")
+				return t.Render(cmd.OutOrStdout(), "no quality profiles")
 			})
 		},
 	}
-	flags.register(listCmd)
-	list.register(listCmd)
+	flags.Register(listCmd)
+	list.Register(listCmd)
 
 	var (
-		createFlags                           clientFlags
+		createFlags                           cli.ClientFlags
 		description, accept, prefer, terminal string
 		contentTypes                          []string
 	)
@@ -529,7 +530,7 @@ Authoring is deliberate: a name that already exists is reported as a conflict,
 never silently replaced.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return createFlags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return createFlags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				req := client.CreateQualityProfileRequest{Name: args[0], Description: description, ContentTypes: contentTypes}
 				// Reject malformed JSON here so a typo is a local error that
 				// names the flag, rather than a 400 the operator has to decode.
@@ -554,15 +555,15 @@ never silently replaced.`,
 				if err := c.Post(ctx, "/quality-profiles", req, &out); err != nil {
 					return err
 				}
-				if createFlags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), out)
+				if createFlags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), out)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "created quality profile %s (%s)\n", out.Name, out.ID)
 				return nil
 			})
 		},
 	}
-	createFlags.register(createCmd)
+	createFlags.Register(createCmd)
 	createCmd.Flags().StringVar(&description, "description", "", "a human description of what the profile is for")
 	createCmd.Flags().StringVar(&accept, "accept", "", "gate rules as a JSON array — a candidate failing any is rejected")
 	createCmd.Flags().StringVar(&prefer, "prefer", "", "scoring rules as a JSON array — weighted preferences, never gates")
@@ -570,7 +571,7 @@ never silently replaced.`,
 	createCmd.Flags().StringSliceVar(&contentTypes, "content-types", nil, "which content types this profile is for (e.g. movie,series); omitted means unrestricted")
 
 	var (
-		setFlags                                                   clientFlags
+		setFlags                                                   cli.ClientFlags
 		setName, setDescription, setAccept, setPrefer, setTerminal string
 		setContentTypes                                            []string
 	)
@@ -595,7 +596,7 @@ effect the next time each want is evaluated — its next search, upgrade scan or
 satisfaction read — not as an immediate mass re-judge.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return setFlags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return setFlags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				// Resolve name-or-id to an id the way an operator names it: the
 				// profile they see in "list", by either column. Profiles are
 				// few, so a list-and-match is cheaper to reason about than a
@@ -646,15 +647,15 @@ satisfaction read — not as an immediate mass re-judge.`,
 				if err := c.Put(ctx, "/quality-profiles/"+id, req, &out); err != nil {
 					return err
 				}
-				if setFlags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), out)
+				if setFlags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), out)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "updated quality profile %s (%s)\n", out.Name, out.ID)
 				return nil
 			})
 		},
 	}
-	setFlags.register(setCmd)
+	setFlags.Register(setCmd)
 	setCmd.Flags().StringVar(&setName, "name", "", "rename the profile")
 	setCmd.Flags().StringVar(&setDescription, "description", "", "replace the description")
 	setCmd.Flags().StringVar(&setAccept, "accept", "", "replace gate rules (JSON array; [] clears)")

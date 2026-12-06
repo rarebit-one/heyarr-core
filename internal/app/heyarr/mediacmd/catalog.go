@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -8,10 +8,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 )
 
-func newWorksCommand(opts Options, configPath *string) *cobra.Command {
+func newWorksCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "works",
 		Short: "Browse the catalog",
@@ -25,10 +26,10 @@ returns 40 000 works.`,
 	return cmd
 }
 
-func newWorksListCommand(_ Options, configPath *string) *cobra.Command {
+func newWorksListCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags       clientFlags
-		list        listFlags
+		flags       cli.ClientFlags
+		list        cli.ListFlags
 		contentType string
 		library     string
 		search      string
@@ -38,7 +39,7 @@ func newWorksListCommand(_ Options, configPath *string) *cobra.Command {
 		Short: "List works",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				q := url.Values{}
 				if contentType != "" {
 					q.Set("content_type", contentType)
@@ -53,50 +54,50 @@ func newWorksListCommand(_ Options, configPath *string) *cobra.Command {
 				if search != "" {
 					q.Set("q", search)
 				}
-				opts := list.options()
+				opts := list.Options()
 				opts.Query = q
 				works, err := client.List[client.Work](ctx, c, "/works", opts)
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), works)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), works)
 				}
-				t := newTable("ID", "TYPE", "YEAR", "TITLE")
+				t := cli.NewTable("ID", "TYPE", "YEAR", "TITLE")
 				for _, w := range works {
 					year := "-"
 					if w.Year != nil {
 						year = strconv.FormatInt(*w.Year, 10)
 					}
-					t.add(w.ID, w.ContentType, year, w.Title)
+					t.Add(w.ID, w.ContentType, year, w.Title)
 				}
-				return t.render(cmd.OutOrStdout(), "no works — scan a library with `heyarr scan <library>`")
+				return t.Render(cmd.OutOrStdout(), "no works — scan a library with `heyarr scan <library>`")
 			})
 		},
 	}
-	flags.register(cmd)
-	flags.registerPeer(cmd)
-	list.register(cmd)
+	flags.Register(cmd)
+	flags.RegisterPeer(cmd)
+	list.Register(cmd)
 	cmd.Flags().StringVar(&contentType, "content-type", "", "only works of this content type")
 	cmd.Flags().StringVar(&library, "library", "", "only works with an asset in this library (id or name)")
 	cmd.Flags().StringVar(&search, "q", "", "only works whose sort title contains this")
 	return cmd
 }
 
-func newWorksShowCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newWorksShowCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "show <id>",
 		Short: "Show one work",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				var w client.Work
 				if err := c.Get(ctx, "/works/"+url.PathEscape(args[0]), nil, &w); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), w)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), w)
 				}
 				out := cmd.OutOrStdout()
 				fmt.Fprintf(out, "  id            %s\n", w.ID)
@@ -107,8 +108,8 @@ func newWorksShowCommand(_ Options, configPath *string) *cobra.Command {
 				if w.Year != nil {
 					fmt.Fprintf(out, "  year          %d\n", *w.Year)
 				}
-				fmt.Fprintf(out, "  created       %s\n", stamp(w.CreatedAt))
-				fmt.Fprintf(out, "  updated       %s\n", stamp(w.UpdatedAt))
+				fmt.Fprintf(out, "  created       %s\n", cli.Stamp(w.CreatedAt))
+				fmt.Fprintf(out, "  updated       %s\n", cli.Stamp(w.UpdatedAt))
 				if len(w.Attributes) > 0 && string(w.Attributes) != "{}" {
 					fmt.Fprintf(out, "  attributes    %s\n", string(w.Attributes))
 				}
@@ -116,12 +117,12 @@ func newWorksShowCommand(_ Options, configPath *string) *cobra.Command {
 			})
 		},
 	}
-	flags.register(cmd)
-	flags.registerPeer(cmd)
+	flags.Register(cmd)
+	flags.RegisterPeer(cmd)
 	return cmd
 }
 
-func newAssetsCommand(opts Options, configPath *string) *cobra.Command {
+func newAssetsCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "assets",
 		Short: "Browse the files behind the catalog",
@@ -134,10 +135,10 @@ A managed asset has a blob; a linked asset has a path and no blob at all
 	return cmd
 }
 
-func newAssetsListCommand(_ Options, configPath *string) *cobra.Command {
+func newAssetsListCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags       clientFlags
-		list        listFlags
+		flags       cli.ClientFlags
+		list        cli.ListFlags
 		library     string
 		contentType string
 		state       string
@@ -147,7 +148,7 @@ func newAssetsListCommand(_ Options, configPath *string) *cobra.Command {
 		Short: "List assets",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				q := url.Values{}
 				if library != "" {
 					lib, err := resolveLibrary(ctx, c, library)
@@ -162,30 +163,30 @@ func newAssetsListCommand(_ Options, configPath *string) *cobra.Command {
 				if state != "" {
 					q.Set("state", state)
 				}
-				opts := list.options()
+				opts := list.Options()
 				opts.Query = q
 				assets, err := client.List[client.Asset](ctx, c, "/assets", opts)
 				if err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), assets)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), assets)
 				}
-				t := newTable("ID", "CLASS", "STATE", "BLOB", "PATH")
+				t := cli.NewTable("ID", "CLASS", "STATE", "BLOB", "PATH")
 				for _, a := range assets {
 					assetState := "present"
 					if a.MissingSince != nil {
 						assetState = "missing"
 					}
-					t.add(a.ID, a.SourceClass, assetState, dash(a.BlobHash), dash(a.SourcePath))
+					t.Add(a.ID, a.SourceClass, assetState, cli.Dash(a.BlobHash), cli.Dash(a.SourcePath))
 				}
-				return t.render(cmd.OutOrStdout(), "no assets")
+				return t.Render(cmd.OutOrStdout(), "no assets")
 			})
 		},
 	}
-	flags.register(cmd)
-	flags.registerPeer(cmd)
-	list.register(cmd)
+	flags.Register(cmd)
+	flags.RegisterPeer(cmd)
+	list.Register(cmd)
 	cmd.Flags().StringVar(&library, "library", "", "only assets in this library (id or name)")
 	cmd.Flags().StringVar(&contentType, "content-type", "", "only assets whose work is of this content type")
 	cmd.Flags().StringVar(&state, "state", "", "present or missing")

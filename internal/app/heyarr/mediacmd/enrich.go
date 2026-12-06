@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"context"
@@ -7,10 +7,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/client"
 )
 
-func newEnrichCommand(opts Options, configPath *string) *cobra.Command {
+func newEnrichCommand(opts cli.Options, configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "enrich",
 		Short: "Enrich held works with artwork, descriptions and canonical ids",
@@ -29,9 +30,9 @@ and Open Library are keyless; TMDB needs its API read-access token.`,
 	return cmd
 }
 
-func newEnrichBackfillCommand(_ Options, configPath *string) *cobra.Command {
+func newEnrichBackfillCommand(_ cli.Options, configPath *string) *cobra.Command {
 	var (
-		flags       clientFlags
+		flags       cli.ClientFlags
 		library     string
 		work        string
 		author      string
@@ -68,7 +69,7 @@ missing, and it dedupes per work — so a re-run is cheap and safe.`,
 			if library == "" && work == "" && author == "" && !all {
 				return fmt.Errorf("choose a scope: --work, --author, --library, or --all")
 			}
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				body := map[string]any{}
 				if library != "" {
 					body["library_id"] = library
@@ -92,8 +93,8 @@ missing, and it dedupes per work — so a re-run is cheap and safe.`,
 				if err := c.Post(ctx, "/enrich/backfill", body, &res); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), res)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), res)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(),
 					"queued %d enrich job(s) across %d under-enriched work(s)\n",
@@ -102,7 +103,7 @@ missing, and it dedupes per work — so a re-run is cheap and safe.`,
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	cmd.Flags().StringVar(&library, "library", "", "only works in this library id")
 	cmd.Flags().StringVar(&work, "work", "", "only this work id")
 	cmd.Flags().StringVar(&author, "author", "", "only works filed under this author/artist")
@@ -111,14 +112,14 @@ missing, and it dedupes per work — so a re-run is cheap and safe.`,
 	return cmd
 }
 
-func newEnrichStatusCommand(_ Options, configPath *string) *cobra.Command {
-	var flags clientFlags
+func newEnrichStatusCommand(_ cli.Options, configPath *string) *cobra.Command {
+	var flags cli.ClientFlags
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show how many held works still lack their artwork or id",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return flags.withClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
+			return flags.WithClient(cmd, configPath, func(ctx context.Context, c *client.Client) error {
 				type count struct {
 					UnderEnriched int `json:"under_enriched"`
 					Total         int `json:"total"`
@@ -132,8 +133,8 @@ func newEnrichStatusCommand(_ Options, configPath *string) *cobra.Command {
 				if err := c.Get(ctx, "/enrich/status", nil, &res); err != nil {
 					return err
 				}
-				if flags.asJSON {
-					return emitJSON(cmd.OutOrStdout(), res)
+				if flags.JSON() {
+					return cli.EmitJSON(cmd.OutOrStdout(), res)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(),
 					"%d of %d held works enriched, %d still to do\n",
@@ -152,6 +153,6 @@ func newEnrichStatusCommand(_ Options, configPath *string) *cobra.Command {
 			})
 		},
 	}
-	flags.register(cmd)
+	flags.Register(cmd)
 	return cmd
 }

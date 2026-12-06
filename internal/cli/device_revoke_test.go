@@ -12,6 +12,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/auth"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/apiharness"
 )
 
 // `device revoke` is the admin's tombstone plus the ADR-0049 re-key for that
@@ -19,9 +20,9 @@ import (
 // re-key, and the command says so — an empty list, never null — and the
 // device is refused from then on. A second revoke is idempotent.
 func TestDeviceRevokeTombstonesAndReportsRotation(t *testing.T) {
-	h := newAPIHarness(t, withAPIAuth)
+	h := newAPIHarness(t, apiharness.WithAPIAuth)
 	ctx := context.Background()
-	admin, err := h.tokens.Create(ctx, "admin", []auth.Scope{auth.ScopeAdmin}, nil)
+	admin, err := h.Tokens.Create(ctx, "admin", []auth.Scope{auth.ScopeAdmin}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,15 +30,15 @@ func TestDeviceRevokeTombstonesAndReportsRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.identities.EnrolUser(ctx, u.UserID(), "owner", ""); err != nil {
+	if _, err := h.Identities.EnrolUser(ctx, u.UserID(), "owner", ""); err != nil {
 		t.Fatal(err)
 	}
 	pub, _, _ := ed25519.GenerateKey(nil)
-	cert, err := enrolment.SignCert(userPriv, pub, "x25519:"+strings.Repeat("ab", 32), h.clock.Now(), 0)
+	cert, err := enrolment.SignCert(userPriv, pub, "x25519:"+strings.Repeat("ab", 32), h.Clock.Now(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.identities.EnrolDevice(ctx, cert, "phone"); err != nil {
+	if _, err := h.Identities.EnrolDevice(ctx, cert, "phone"); err != nil {
 		t.Fatal(err)
 	}
 	deviceKey := identity.FormatPublicKey(pub)
@@ -64,7 +65,7 @@ func TestDeviceRevokeTombstonesAndReportsRotation(t *testing.T) {
 	if view.Rotated == nil || view.Skipped == nil || len(view.Rotated) != 0 || len(view.Skipped) != 0 {
 		t.Fatalf("rotated/skipped = %v / %v, want [] / []", view.Rotated, view.Skipped)
 	}
-	d, err := h.identities.LookupDevice(ctx, deviceKey)
+	d, err := h.Identities.LookupDevice(ctx, deviceKey)
 	if err != nil || d.RevokedAt == nil {
 		t.Fatalf("device after revoke = %+v, %v", d, err)
 	}
@@ -91,8 +92,8 @@ func TestDeviceRevokeTombstonesAndReportsRotation(t *testing.T) {
 // key as bare hex, tombstone only.
 func TestMnemosyneDeviceRevokeOnThePersonalProfile(t *testing.T) {
 	ctx := context.Background()
-	h := newAPIHarness(t, withAPIAuth, withWrapAuthorizer, withDeviceCredentials, withPersonalProfile)
-	token, err := h.tokens.Create(ctx, "ops-admin", []auth.Scope{auth.ScopeRead, auth.ScopeWrite, auth.ScopeAdmin}, nil)
+	h := newAPIHarness(t, apiharness.WithAPIAuth, apiharness.WithWrapAuthorizer, apiharness.WithDeviceCredentials, apiharness.WithPersonalProfile)
+	token, err := h.Tokens.Create(ctx, "ops-admin", []auth.Scope{auth.ScopeRead, auth.ScopeWrite, auth.ScopeAdmin}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +126,7 @@ func TestMnemosyneDeviceRevokeOnThePersonalProfile(t *testing.T) {
 	if h.wrappedFor(t, created.ID, phone.encKey) || !h.wrappedFor(t, created.ID, alice.encKey) {
 		t.Fatal("after the revoke the space is still wrapped for the phone, or no longer for the laptop")
 	}
-	if d, err := h.identities.LookupDevice(ctx, phone.pinned.DeviceKey); err != nil || d.RevokedAt == nil {
+	if d, err := h.Identities.LookupDevice(ctx, phone.pinned.DeviceKey); err != nil || d.RevokedAt == nil {
 		t.Fatalf("the phone is not tombstoned: %+v, %v", d, err)
 	}
 	// The laptop still reads the space, across the rotation.
@@ -137,7 +138,7 @@ func TestMnemosyneDeviceRevokeOnThePersonalProfile(t *testing.T) {
 	if !strings.Contains(human, "revoked "+tablet.pinned.DeviceKey) {
 		t.Fatalf("human output:\n%s", human)
 	}
-	if d, err := h.identities.LookupDevice(ctx, tablet.pinned.DeviceKey); err != nil || d.RevokedAt == nil {
+	if d, err := h.Identities.LookupDevice(ctx, tablet.pinned.DeviceKey); err != nil || d.RevokedAt == nil {
 		t.Fatalf("the tablet is not tombstoned: %+v, %v", d, err)
 	}
 }
@@ -146,7 +147,7 @@ func TestMnemosyneDeviceRevokeOnThePersonalProfile(t *testing.T) {
 // in the store.
 func (h *apiHarness) wrappedFor(t *testing.T, spaceID, recipient string) bool {
 	t.Helper()
-	keys, err := h.spaces.WrappedKeysFor(context.Background(), spaceID)
+	keys, err := h.Spaces.WrappedKeysFor(context.Background(), spaceID)
 	if err != nil {
 		t.Fatal(err)
 	}

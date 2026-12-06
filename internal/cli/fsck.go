@@ -75,6 +75,14 @@ func withIntegrity(ctx context.Context, configPath string,
 	return fn(ctx, opts, store, cat, cfg.DataDir)
 }
 
+// WithIntegrity is withIntegrity for host administration defined outside this
+// package: heyarr's `vault purge` (internal/app/heyarr/mediacmd, #955).
+func WithIntegrity(ctx context.Context, configPath string,
+	fn func(context.Context, integrity.Options, *cas.FS, *catalog.Catalog, string) error,
+) error {
+	return withIntegrity(ctx, configPath, fn)
+}
+
 // durabilityFor builds the placement precondition's remote half, or nothing.
 //
 // Nothing is the safe answer and it is not the convenient one: a collector with

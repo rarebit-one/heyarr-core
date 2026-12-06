@@ -1,4 +1,4 @@
-package cli
+package mediacmd
 
 import (
 	"encoding/json"
@@ -7,13 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rarebit-one/heyarr-core/internal/testutil/apiharness"
 )
 
 // seedOwned writes the seeded game profile, as controller start would.
 func seedOwned(h *apiHarness) {
-	h.exec(`INSERT INTO quality_profiles
+	h.Exec(`INSERT INTO quality_profiles
 		(id, name, description, accept, prefer, terminal, seeded, created_at, updated_at)
-		VALUES ('q-owned', 'owned', '', '[]', '[]', '[]', 1, ?, ?)`, seedTime, seedTime)
+		VALUES ('q-owned', 'owned', '', '[]', '[]', '[]', 1, ?, ?)`, apiharness.SeedTime, apiharness.SeedTime)
 }
 
 // A GOG library listing becomes one game want per owned game, each Work named
@@ -41,7 +43,7 @@ func TestStoresSyncWantsEveryOwnedGameOnce(t *testing.T) {
 
 	for name, title := range map[string]string{"some_game": "Some Game", "f1_2020": "F1 2020"} {
 		var contentType, gotTitle, profile string
-		if err := h.db.Reader().QueryRow(`
+		if err := h.DB.Reader().QueryRow(`
 			SELECT w.content_type, w.title, q.name
 			FROM external_ids x
 			JOIN works w ON w.id = x.entity_id
@@ -80,7 +82,7 @@ func TestAStoreRefFindsItsWorkBeforeTheTitle(t *testing.T) {
 		t.Errorf("refusal %q / %v, want it to say the game is already wanted", errOut, err)
 	}
 	var works int
-	if err := h.db.Reader().QueryRow(`SELECT count(*) FROM works WHERE content_type = 'game'`).Scan(&works); err != nil {
+	if err := h.DB.Reader().QueryRow(`SELECT count(*) FROM works WHERE content_type = 'game'`).Scan(&works); err != nil {
 		t.Fatal(err)
 	}
 	if works != 1 {
@@ -104,7 +106,7 @@ func TestAStoreRefIsRefusedWhereItCannotMeanAnything(t *testing.T) {
 		}
 	}
 	var n int
-	if err := h.db.Reader().QueryRow(`SELECT count(*) FROM external_ids WHERE source = 'gog'`).Scan(&n); err != nil {
+	if err := h.DB.Reader().QueryRow(`SELECT count(*) FROM external_ids WHERE source = 'gog'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -118,14 +120,14 @@ func TestAStoreRefIsRefusedWhereItCannotMeanAnything(t *testing.T) {
 func TestAStoreRefNamesAnExistingGameWork(t *testing.T) {
 	h := newAPIHarness(t)
 	seedOwned(h)
-	h.exec(`INSERT INTO works (id, content_type, work_key, title, sort_title, year, attributes, created_at, updated_at)
+	h.Exec(`INSERT INTO works (id, content_type, work_key, title, sort_title, year, attributes, created_at, updated_at)
 		VALUES ('w-game', 'game', 'game:some game', 'Some Game', 'some game', NULL, '{}', ?, ?),
 		       ('w-film', 'movie', 'movie:arrival:2016', 'Arrival', 'arrival', 2016, '{}', ?, ?)`,
-		seedTime, seedTime, seedTime, seedTime)
+		apiharness.SeedTime, apiharness.SeedTime, apiharness.SeedTime, apiharness.SeedTime)
 
 	h.mustRun("desired", "add", "--work-id", "w-game", "--store-ref", "gog:some_game", "--quality-profile", "owned")
 	var n int
-	if err := h.db.Reader().QueryRow(`SELECT count(*) FROM external_ids
+	if err := h.DB.Reader().QueryRow(`SELECT count(*) FROM external_ids
 		WHERE entity_type = 'work' AND entity_id = 'w-game' AND source = 'gog' AND value = 'some_game'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +135,7 @@ func TestAStoreRefNamesAnExistingGameWork(t *testing.T) {
 		t.Errorf("the existing game's store ref was not recorded (%d rows)", n)
 	}
 	// Gaining a store id changes what the Work is known as: it emits (invariant 7).
-	if err := h.db.Reader().QueryRow(`SELECT count(*) FROM events
+	if err := h.DB.Reader().QueryRow(`SELECT count(*) FROM events
 		WHERE type = 'content.work.updated' AND subject_type = 'work' AND subject_id = 'w-game'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -148,11 +150,11 @@ func TestAStoreRefNamesAnExistingGameWork(t *testing.T) {
 
 	// A Work already named by one product refuses a second; a product already
 	// naming one Work refuses a second Work. Neither is silently dropped.
-	h.exec(`INSERT INTO quality_profiles
+	h.Exec(`INSERT INTO quality_profiles
 		(id, name, description, accept, prefer, terminal, seeded, created_at, updated_at)
-		VALUES ('q-arch', 'archival', '', '[]', '[]', '[]', 1, ?, ?)`, seedTime, seedTime)
-	h.exec(`INSERT INTO works (id, content_type, work_key, title, sort_title, year, attributes, created_at, updated_at)
-		VALUES ('w-game2', 'game', 'game:other game', 'Other Game', 'other game', NULL, '{}', ?, ?)`, seedTime, seedTime)
+		VALUES ('q-arch', 'archival', '', '[]', '[]', '[]', 1, ?, ?)`, apiharness.SeedTime, apiharness.SeedTime)
+	h.Exec(`INSERT INTO works (id, content_type, work_key, title, sort_title, year, attributes, created_at, updated_at)
+		VALUES ('w-game2', 'game', 'game:other game', 'Other Game', 'other game', NULL, '{}', ?, ?)`, apiharness.SeedTime, apiharness.SeedTime)
 	for _, args := range [][]string{
 		{"--work-id", "w-game", "--store-ref", "gog:another_game"},
 		{"--work-id", "w-game2", "--store-ref", "gog:some_game"},
@@ -161,7 +163,7 @@ func TestAStoreRefNamesAnExistingGameWork(t *testing.T) {
 			t.Errorf("%v was accepted", args)
 		}
 	}
-	if err := h.db.Reader().QueryRow(`SELECT count(*) FROM external_ids WHERE source = 'gog'`).Scan(&n); err != nil {
+	if err := h.DB.Reader().QueryRow(`SELECT count(*) FROM external_ids WHERE source = 'gog'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
@@ -196,7 +198,7 @@ func TestTwoProductsWithOneTitleAreNotFoldedTogether(t *testing.T) {
 		t.Errorf("sync %+v, want two wanted and the second same-titled product refused", res)
 	}
 	var n int
-	if err := h.db.Reader().QueryRow(`SELECT count(*) FROM external_ids WHERE source = 'gog' AND value = 'some_game_classic'`).Scan(&n); err != nil {
+	if err := h.DB.Reader().QueryRow(`SELECT count(*) FROM external_ids WHERE source = 'gog' AND value = 'some_game_classic'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -218,7 +220,7 @@ func TestStoresSyncRefusesAMissingProfileUpFront(t *testing.T) {
 		t.Fatalf("err = %v, want the missing profile named", err)
 	}
 	var n int
-	if err := h.db.Reader().QueryRow(`SELECT count(*) FROM desired_items`).Scan(&n); err != nil {
+	if err := h.DB.Reader().QueryRow(`SELECT count(*) FROM desired_items`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -249,7 +251,7 @@ func TestStoresSyncAcceptsAProfileByID(t *testing.T) {
 func TestAGameWhoseWorkWasDeletedIsWantedAgain(t *testing.T) {
 	h := newAPIHarness(t)
 	seedOwned(h)
-	h.exec(`INSERT INTO external_ids (id, entity_type, entity_id, source, value)
+	h.Exec(`INSERT INTO external_ids (id, entity_type, entity_id, source, value)
 		VALUES ('x-orphan', 'work', 'w-deleted', 'gog', 'some_game')`)
 	listing := filepath.Join(t.TempDir(), "gog.json")
 	if err := os.WriteFile(listing, []byte(`[{"gamename": "some_game", "title": "Some Game"}]`), 0o600); err != nil {
@@ -263,7 +265,7 @@ func TestAGameWhoseWorkWasDeletedIsWantedAgain(t *testing.T) {
 		t.Fatalf("sync %+v, want the game wanted again", res)
 	}
 	var owner string
-	if err := h.db.Reader().QueryRow(`SELECT x.entity_id FROM external_ids x JOIN works w ON w.id = x.entity_id
+	if err := h.DB.Reader().QueryRow(`SELECT x.entity_id FROM external_ids x JOIN works w ON w.id = x.entity_id
 		WHERE x.source = 'gog' AND x.value = 'some_game'`).Scan(&owner); err != nil {
 		t.Fatalf("the game's id does not name a live work: %v", err)
 	}
@@ -293,7 +295,7 @@ func TestStoresSyncDryRunPreviewsWhatTheNodeWouldDo(t *testing.T) {
 
 	counts := func() string {
 		var works, ids, wants, evs int
-		if err := h.db.Reader().QueryRow(`SELECT
+		if err := h.DB.Reader().QueryRow(`SELECT
 			(SELECT count(*) FROM works), (SELECT count(*) FROM external_ids),
 			(SELECT count(*) FROM desired_items), (SELECT count(*) FROM events)`).
 			Scan(&works, &ids, &wants, &evs); err != nil {

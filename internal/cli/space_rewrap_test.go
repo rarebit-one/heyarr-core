@@ -37,6 +37,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spacerecover"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaces"
 	"github.com/rarebit-one/heyarr-core/internal/testutil"
+	"github.com/rarebit-one/heyarr-core/internal/testutil/apiharness"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 
@@ -845,9 +846,9 @@ func newRewrapController(t *testing.T, f rewrapFixture, spaceIDs ...string) rewr
 func newRewrapControllerWith(t *testing.T, f rewrapFixture, withContent bool, spaceIDs ...string) rewrapController {
 	t.Helper()
 	ctx := context.Background()
-	h := newAPIHarness(t, withWrapAuthorizer)
+	h := newAPIHarness(t, apiharness.WithWrapAuthorizer)
 	for _, id := range spaceIDs {
-		if _, err := h.spaces.PutSpace(ctx, id, spaces.KindPersonal); err != nil {
+		if _, err := h.Spaces.PutSpace(ctx, id, spaces.KindPersonal); err != nil {
 			t.Fatal(err)
 		}
 		if !withContent {
@@ -862,7 +863,7 @@ func newRewrapControllerWith(t *testing.T, f rewrapFixture, withContent bool, sp
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.spaces.PutChange(ctx, ch); err != nil {
+		if err := h.Spaces.PutChange(ctx, ch); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -873,7 +874,7 @@ func newRewrapControllerWith(t *testing.T, f rewrapFixture, withContent bool, sp
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := h.identities.EnrolUser(ctx, old.UserID(), "owner", f.v.Recipient)
+	u, err := h.Identities.EnrolUser(ctx, old.UserID(), "owner", f.v.Recipient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -885,11 +886,11 @@ func newRewrapControllerWith(t *testing.T, f rewrapFixture, withContent bool, sp
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert, err := enrolment.SignCert(oldPriv, dev.PublicKey, encryption.FormatPublicKey(dev.EncryptionKey), h.clock.Now(), 0)
+	cert, err := enrolment.SignCert(oldPriv, dev.PublicKey, encryption.FormatPublicKey(dev.EncryptionKey), h.Clock.Now(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.identities.EnrolDevice(ctx, cert, "laptop"); err != nil {
+	if _, err := h.Identities.EnrolDevice(ctx, cert, "laptop"); err != nil {
 		t.Fatal(err)
 	}
 	return rewrapController{h: h, principal: u.PrincipalID}
@@ -901,7 +902,7 @@ func (c rewrapController) rekey(t *testing.T, f rewrapFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.h.identities.RekeyUser(context.Background(), c.principal, id.UserID, id.RecoveryKey); err != nil {
+	if _, err := c.h.Identities.RekeyUser(context.Background(), c.principal, id.UserID, id.RecoveryKey); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -925,7 +926,7 @@ func TestSpaceRewrapUpload(t *testing.T) {
 	}
 	c := newRewrapController(t, f, gen1VectorSpace)
 	gen1Wrap := mustHexDecode(t, "00")
-	if _, err := c.h.spaces.PutWrappedKey(context.Background(), gen1VectorSpace, f.v.Recipient, gen1Wrap, 0); err != nil {
+	if _, err := c.h.Spaces.PutWrappedKey(context.Background(), gen1VectorSpace, f.v.Recipient, gen1Wrap, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -943,7 +944,7 @@ func TestSpaceRewrapUpload(t *testing.T) {
 	testutil.Golden(t, "testdata/space_rewrap_upload.json", []byte(normaliseRewrap(f, out)))
 
 	m := f.manifest(t)
-	keys, err := c.h.client(t).WrappedKeys(context.Background(), gen1VectorSpace)
+	keys, err := c.h.Client(t).WrappedKeys(context.Background(), gen1VectorSpace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1104,7 +1105,7 @@ func TestSpaceRewrapUploadRefusals(t *testing.T) {
 		c := newRewrapController(t, f, gen1VectorSpace)
 		c.rekey(t, f)
 		ctx := context.Background()
-		cl := c.h.client(t)
+		cl := c.h.Client(t)
 		existing, err := cl.Changes(ctx, gen1VectorSpace)
 		if err != nil || len(existing) != 1 {
 			t.Fatalf("changes = %v, %v", existing, err)
@@ -1113,7 +1114,7 @@ func TestSpaceRewrapUploadRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := c.h.spaces.PutSnapshot(ctx, snap); err != nil {
+		if err := c.h.Spaces.PutSnapshot(ctx, snap); err != nil {
 			t.Fatal(err)
 		}
 		k, _ := encryption.NewSpaceKey()
@@ -1122,7 +1123,7 @@ func TestSpaceRewrapUploadRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := c.h.spaces.PutChange(ctx, ch); err != nil {
+		if err := c.h.Spaces.PutChange(ctx, ch); err != nil {
 			t.Fatal(err)
 		}
 		_, _, err = c.upload(f)
@@ -1140,7 +1141,7 @@ func TestSpaceRewrapUploadRefusals(t *testing.T) {
 		c := newRewrapController(t, f, gen1VectorSpace)
 		c.rekey(t, f)
 		ctx := context.Background()
-		existing, err := c.h.client(t).Changes(ctx, gen1VectorSpace)
+		existing, err := c.h.Client(t).Changes(ctx, gen1VectorSpace)
 		if err != nil || len(existing) != 1 {
 			t.Fatalf("changes = %v, %v", existing, err)
 		}
@@ -1150,7 +1151,7 @@ func TestSpaceRewrapUploadRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := c.h.spaces.PutChange(ctx, newer); err != nil {
+		if err := c.h.Spaces.PutChange(ctx, newer); err != nil {
 			t.Fatal(err)
 		}
 		staged, err := encryption.SpaceKeyFromBytes(mustHexDecode(t, f.v.SpaceKey))
@@ -1166,7 +1167,7 @@ func TestSpaceRewrapUploadRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := c.h.spaces.PutSnapshot(ctx, forged); err != nil {
+		if err := c.h.Spaces.PutSnapshot(ctx, forged); err != nil {
 			t.Fatal(err)
 		}
 		_, _, err = c.upload(f)
@@ -1186,7 +1187,7 @@ func TestSpaceRewrapUploadRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := c.h.spaces.PutSnapshot(context.Background(), snap); err != nil {
+		if err := c.h.Spaces.PutSnapshot(context.Background(), snap); err != nil {
 			t.Fatal(err)
 		}
 		_, _, err = c.upload(f)
@@ -1200,7 +1201,7 @@ func TestSpaceRewrapUploadRefusals(t *testing.T) {
 func (c rewrapController) assertNoGen2Wraps(t *testing.T, f rewrapFixture) {
 	t.Helper()
 	m := f.manifest(t)
-	keys, err := c.h.client(t).WrappedKeys(context.Background(), gen1VectorSpace)
+	keys, err := c.h.Client(t).WrappedKeys(context.Background(), gen1VectorSpace)
 	if err != nil {
 		t.Fatal(err)
 	}

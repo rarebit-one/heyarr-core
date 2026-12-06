@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/rolelog"
 )
@@ -206,4 +208,21 @@ func TestHeyarrCarriesRenderersAndPlay(t *testing.T) {
 			t.Errorf("heyarr %s: found %q (err %v), want the command", strings.Join(path, " "), cmd.CommandPath(), err)
 		}
 	}
+}
+
+// TestNoCommandTakesATokenPositionally walks heyarr's whole tree, the media
+// commands included (internal/cli walks the shared ones): a credential as a
+// positional argument would be in the shell history, in `ps`, and in the CI
+// log.
+func TestNoCommandTakesATokenPositionally(t *testing.T) {
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		if strings.Contains(cmd.Use, "<token>") || strings.Contains(cmd.Use, "[token]") {
+			t.Errorf("%s takes a token as an argument: %q", cmd.CommandPath(), cmd.Use)
+		}
+		for _, child := range cmd.Commands() {
+			walk(child)
+		}
+	}
+	walk(NewRootCommand(cli.Options{}))
 }
