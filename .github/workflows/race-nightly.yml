@@ -49,6 +49,11 @@ jobs:
       # -timeout=20m for the same reason ci.yml pins it: internal/api/resources
       # can approach the 10m default under -race on a loaded runner.
       - run: go test -race -count=1 -timeout=20m ./...
+      # The shared fabric module (#757) on its own module graph: `./...` above
+      # stops at fabric/go.mod.
+      - name: go test -race (fabric module, standalone)
+        working-directory: fabric
+        run: go test -race -count=1 -timeout=20m ./...
 
   # A red nightly nobody hears about is the failure this job exists for (#611):
   # race-nightly ran red five nights running and was found by someone triaging

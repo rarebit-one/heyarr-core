@@ -9,9 +9,9 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // TransferEnsurer starts the transfer that fetches a blob this node DESIRES but

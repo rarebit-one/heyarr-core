@@ -6,8 +6,8 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/pieces"
 	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/pieces"
 )
 
 // piecePartialSource adapts the CAS's opaque piece-availability record into the

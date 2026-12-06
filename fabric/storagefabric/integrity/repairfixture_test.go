@@ -17,10 +17,10 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/chunking"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 )
 
 // repairConfig is a deliberately tiny chunker, so a few kilobytes of test

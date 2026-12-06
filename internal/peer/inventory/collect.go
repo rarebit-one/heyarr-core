@@ -8,7 +8,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 )
 
 // Store is the half of a content store an inventory needs: what is on disk.

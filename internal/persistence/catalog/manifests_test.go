@@ -12,9 +12,9 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/chunking"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
 )
 
 // Chunk manifests, the local chunk index, and §16's three states (M5-03,

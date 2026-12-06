@@ -11,10 +11,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/chunking"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
 )
 
 // Chunk manifests on the peer fabric (§20, §21, ADR-0030, ADR-0034, M5-05).

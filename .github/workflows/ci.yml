@@ -110,6 +110,16 @@ jobs:
       # together with whatever .golangci.yml needs, after a clean local run.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with: { version: v2.13.2 }
+      # The shared fabric module (fabric/, #757) is its own module: `./...`
+      # above stops at its go.mod, and it has its own .golangci.yml (whose
+      # depguard says it reaches into neither service). Same GOOS legs, so a
+      # build-tagged file in the CAS is linted on every platform it builds for.
+      - name: go vet (fabric module)
+        working-directory: fabric
+        run: go vet ./...
+      - name: golangci-lint (fabric module)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with: { version: v2.13.2, working-directory: fabric }
       # A function that nothing calls, not even a test, is a claim with no
       # evidence behind it (#613 removed the backlog). deadcode is pinned in the
       # Makefile for the same reason golangci-lint is pinned above. It checks
@@ -128,6 +138,13 @@ jobs:
       - name: each binary links only its own service
         if: matrix.goos == 'linux'
         run: make link-guard
+      # The fabric module is only worth having if another repository can
+      # import it as it stands: no service dependency, no replace directive,
+      # the repository's licence unchanged, and heyarr built from ./fabric.
+      # --self-test first proves the guard refuses each of those breaking.
+      - name: the fabric module stays importable on its own
+        if: matrix.goos == 'linux'
+        run: make fabric-guard
       # A malformed workflow file does not fail — it silently never runs.
       # actionlint catches that before it can hide a broken pipeline.
       #
@@ -246,6 +263,11 @@ jobs:
       # nothing uploaded or gated on coverage.out. The race detector lives in
       # `test-race`.
       - run: go test -count=1 -timeout=20m ./...
+      # The fabric module on its own module graph, as another repository would
+      # resolve it — not through the root's replace (#757).
+      - name: go test (fabric module, standalone)
+        working-directory: fabric
+        run: go test -count=1 -timeout=20m ./...
       - name: the toolchain tests ran rather than skipping
         if: runner.os == 'Linux'
         run: |
@@ -316,12 +338,14 @@ jobs:
         run: ./scripts/toolchain.sh >> "$GITHUB_PATH"
       - name: run this shard's packages under -race
         run: |
-          # Deterministic partition: `go list ./...` is sorted, and awk assigns
+          # Deterministic partition: `go list` is sorted, and awk assigns
           # each package to exactly one shard by line index (NR % SHARD_TOTAL).
           # The union over shards 0..SHARD_TOTAL-1 is the full list, no gaps and
           # no overlap. An empty shard (fewer packages than shards) is a no-op
           # success, never a failure.
-          pkgs=$(go list ./... | awk -v idx="$SHARD_INDEX" -v n="$SHARD_TOTAL" 'NR % n == idx')
+          # The fabric module's packages are named explicitly: `./...` stops at
+          # its go.mod (#757). The root builds them through its replace.
+          pkgs=$(go list ./... github.com/rarebit-one/heyarr-core/fabric/... | awk -v idx="$SHARD_INDEX" -v n="$SHARD_TOTAL" 'NR % n == idx')
           if [ -z "$pkgs" ]; then
             echo "shard $SHARD_INDEX/$SHARD_TOTAL has no packages; nothing to test"
             exit 0
@@ -382,7 +406,8 @@ jobs:
           token: ${{ secrets.AUTOLAND_PAT || secrets.GO_PRIVATE_READ_PAT }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: stable, cache: true }
-      - run: go test -count=1 -v ${{ matrix.flags }} ./internal/storagefabric/chunking/...
+      - run: go test -count=1 -v ${{ matrix.flags }} ./storagefabric/chunking/...
+        working-directory: fabric
 
   build:
     runs-on: ubuntu-latest

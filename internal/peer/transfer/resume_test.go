@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/peer/transfer"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // M5-06's acceptance: resumable replication, and what a resumed transfer is

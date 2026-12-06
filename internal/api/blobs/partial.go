@@ -7,7 +7,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 )
 
 // ErrTransferGone is returned by a partial read when the transfer feeding the

@@ -36,8 +36,11 @@ Two boundaries are enforced by `golangci-lint` rather than by review — see
 - `internal/domain/**` may not import `os`, `path/filepath`, `database/sql`, or
   the persistence and CAS packages. The content domain does not know how or
   where its bytes are stored.
-- `internal/storagefabric/**` may not import the domain or API layers, so the
-  Storage Fabric stays extractable as its own module.
+- The Storage Fabric is its own Go module, `fabric/` (#757), shared by heyarr
+  and Mnemosyne. Nothing in it may import heyarr-core's `internal/` tree or
+  either service (`fabric/.golangci.yml`, `make fabric-guard`). Run `make test`
+  and `make lint` from the root: they cover both modules, where a bare
+  `go test ./...` stops at `fabric/go.mod`.
 
 If you need to cross one of those lines, the answer is a new interface, not an
 exclusion.

@@ -10,8 +10,8 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/chunking"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 )
 
 var at = time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)

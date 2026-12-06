@@ -8,9 +8,9 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/peer/durability"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
 )
 
 // The three answers ADR-0018's placement precondition acts on, against a real

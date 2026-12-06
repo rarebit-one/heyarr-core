@@ -10,10 +10,10 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/peer/transfer"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/chunking"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
 )
 
 // M5-07's acceptance: fetch only what this node does not hold (§20, ADR-0034).

@@ -16,6 +16,7 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 	vbrelay "github.com/rarebit-one/void-which-binds-go/relay"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/api/dlna"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/mcp"
@@ -48,7 +49,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/providers/tvdb"
 	"github.com/rarebit-one/heyarr-core/internal/providers/webfeed"
 	"github.com/rarebit-one/heyarr-core/internal/providers/youtube"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // Service is heyarr's media service. The zero value is ready to use.

@@ -10,7 +10,9 @@ registries:
     password: ${{secrets.GO_PRIVATE_READ_PAT}}
 updates:
   - package-ecosystem: gomod
-    directory: /
+    # The root module and the shared fabric module (fabric/, #757), grouped so
+    # a dependency both require moves in one pull request.
+    directories: [/, /fabric]
     registries:
       - github-rarebit-one
     schedule: { interval: weekly }

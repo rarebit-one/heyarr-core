@@ -19,7 +19,7 @@ deliberate departure.
 
 ```bash
 make build          # ./bin/heyarr
-make test           # go test -race ./...
+make test           # go test -race over both modules (root and fabric/)
 make lint           # go vet + golangci-lint
 make gen            # regenerate committed generated code; CI asserts no drift
 make demo           # scripts/acceptance.sh (+ the sections it sources from scripts/acceptance/) — the milestone gate
@@ -44,8 +44,11 @@ default.
    `internal/domain/**` cannot import `os`, `path/filepath`, `database/sql`,
    persistence, or the CAS — enforced by `depguard`, not by review. Crossing the
    line means an interface is missing (§18, ADR-0006/0007).
-3. **The Storage Fabric stays extractable.** `internal/storagefabric/**` cannot
-   import the domain or the API.
+3. **The Storage Fabric stays extractable.** It is its own module,
+   `fabric/storagefabric/**` (#757), and nothing in `fabric/` may import
+   heyarr-core's `internal/` tree, the domain or the API — `fabric/.golangci.yml`
+   and `make fabric-guard`. `go test ./...` from the root stops at
+   `fabric/go.mod`; `make test` and `make lint` cover both modules.
 4. **Roles communicate only through the job table and HTTP.** Never a shared
    in-process pointer, even inside `heyarr all`. If a call could not survive
    being a network hop, it is not allowed (§4, ADR-0002).

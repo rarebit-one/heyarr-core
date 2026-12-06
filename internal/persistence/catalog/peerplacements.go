@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
 )
 
 // Two-site placement (ADR-0114). A device pins a vault blob at the site it

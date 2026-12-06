@@ -11,7 +11,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 )
 
 // Resumable staging (§84, ADR-0035, ADR-0018, M5-06).

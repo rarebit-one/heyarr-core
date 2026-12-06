@@ -9,7 +9,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/chunking"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/chunking"
 )
 
 // ErrWholeObjectMismatch is bytes that were read as one blob and hash to

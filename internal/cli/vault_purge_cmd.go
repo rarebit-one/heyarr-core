@@ -9,10 +9,10 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 	"github.com/spf13/cobra"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
 )
 
 // newVaultAdminCommand builds `heyarr vault`, which on heyarr holds only host

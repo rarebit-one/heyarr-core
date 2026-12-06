@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/catalogtomb"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
@@ -35,8 +37,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/providers/webfeed"
 	"github.com/rarebit-one/heyarr-core/internal/providers/youtube"
 	"github.com/rarebit-one/heyarr-core/internal/scanner"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/worker"
 )
 

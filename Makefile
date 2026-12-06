@@ -14,8 +14,11 @@ LDFLAGS := -s -w \
 GOBIN         ?= $(shell go env GOPATH)/bin
 GOLANGCI_LINT ?= $(shell command -v golangci-lint 2>/dev/null || echo $(GOBIN)/golangci-lint)
 DEADCODE      := golang.org/x/tools/cmd/deadcode@v0.50.0
+# The shared fabric module (fabric/, #757). `./...` from the root stops at a
+# nested module, so every target that walks the code names it as well.
+FABRIC        := github.com/rarebit-one/heyarr-core/fabric
 
-.PHONY: all build fixtures test test-skips scan-fixtures lint deadcode link-guard claims hygiene hygiene-issues fmt gen tidy demo daemon-acceptance snapshot clean help
+.PHONY: all build fixtures test test-skips scan-fixtures lint deadcode link-guard fabric-guard claims hygiene hygiene-issues fmt gen tidy demo daemon-acceptance snapshot clean help
 
 all: lint test build          ## lint, test and build
 
@@ -28,8 +31,9 @@ fixtures:                     ## build the acceptance fixture generator (dev onl
 	@mkdir -p bin
 	CGO_ENABLED=0 go build -trimpath -o bin/genlibrary ./internal/testutil/fixtures/cmd/genlibrary
 
-test:                         ## run tests with the race detector
+test:                         ## run tests with the race detector (both modules)
 	go test -race -count=1 ./...
+	cd fabric && go test -race -count=1 ./...
 
 test-skips:                   ## report which tests SKIPPED, and why (a package-level `ok` hides them)
 	./scripts/skipped-tests.sh
@@ -37,12 +41,13 @@ test-skips:                   ## report which tests SKIPPED, and why (a package-
 scan-fixtures:                ## check the provider fixture corpus for leaked credentials
 	go test ./internal/providers/fixtures/ -run TestTheCommittedCorpusIsClean -v
 
-lint:                         ## vet + golangci-lint
+lint:                         ## vet + golangci-lint (both modules)
 	go vet ./...
 	$(GOLANGCI_LINT) run
+	cd fabric && go vet ./... && $(GOLANGCI_LINT) run
 
 deadcode:                     ## fail if any function is unreachable, even from tests (CI runs this)
-	@out="$$(go run $(DEADCODE) -test ./...)" || exit 1; \
+	@out="$$(go run $(DEADCODE) -test ./... $(FABRIC)/...)" || exit 1; \
 	if [ -n "$$out" ]; then \
 		printf '%s\n' "$$out"; \
 		echo "deadcode: the functions above are unreachable even from tests; delete them" >&2; \
@@ -51,6 +56,9 @@ deadcode:                     ## fail if any function is unreachable, even from 
 
 link-guard:                   ## fail if a binary links the other's service (#757; CI runs this)
 	./scripts/link-guard.sh --self-test
+
+fabric-guard:                 ## fail if the fabric module could not be imported from another repo (#757; CI runs this)
+	./scripts/fabric-guard.sh --self-test
 
 claims: build fixtures        ## run the demo and fail if a claimed mechanism was never exercised
 	./scripts/claims.sh
@@ -62,13 +70,14 @@ hygiene-issues:               ## fail if an ISSUE or PR title/body names one (ne
 	./scripts/hygiene.sh --issues
 
 fmt:                          ## format
-	gofumpt -w . 2>/dev/null || go fmt ./...
+	gofumpt -w . 2>/dev/null || { go fmt ./... && cd fabric && go fmt ./...; }
 
 gen:                          ## regenerate committed generated code (CLI docs)
 	./scripts/gen.sh
 
 tidy:                         ## tidy modules
 	go mod tidy
+	cd fabric && go mod tidy
 
 demo: build fixtures          ## run the end-to-end acceptance demo (the milestone gate)
 	./scripts/acceptance.sh

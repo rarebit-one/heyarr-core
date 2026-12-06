@@ -6,7 +6,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 )
 
 // Release intent (#779, ADR-0114): on the personal profile a vault blob nothing

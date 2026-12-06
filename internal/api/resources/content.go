@@ -10,11 +10,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/guest"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/manifests"
 )
 
 // guestAssetFilter is the guest content boundary (ADR-0074) as a SQL predicate.

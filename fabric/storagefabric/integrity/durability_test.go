@@ -10,7 +10,7 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/integrity"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 )
 
 // ADR-0018's deferred precondition, watched declining to delete things (M4-12).

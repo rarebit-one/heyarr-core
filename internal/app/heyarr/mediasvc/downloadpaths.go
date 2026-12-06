@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
 )
 
 // Startup checks on where a download client puts things (§58, ADR-0014).

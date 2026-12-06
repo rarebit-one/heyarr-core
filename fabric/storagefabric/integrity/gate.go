@@ -7,7 +7,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/rarebit-one/heyarr-core/internal/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 )
 
 // The non-vacuity guard's two numbers (finding 2, M4-12).
