@@ -22,6 +22,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/discovery"
 	"github.com/rarebit-one/heyarr-core/internal/drift"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
 )
 
@@ -53,7 +54,13 @@ func (Service) PeerFanOut(service.PeerDeps) peerapi.FanOutSource { return nil }
 // PeerPlacements answers a sibling asking which blobs it wants kept there:
 // two-site vault placement (ADR-0114).
 func (Service) PeerPlacements(d service.PeerDeps) peerapi.PlacementSource {
-	return newPlacementOffers(d.Catalog, d.Config.Placement.Siblings)
+	store, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Catalog: d.Catalog})
+	if err != nil {
+		// Only a peer surface with no database gets here; it offers no
+		// placements, and the route answers 503.
+		return nil
+	}
+	return newPlacementOffers(d.Catalog, store, d.Config.Placement.Siblings)
 }
 
 // Routes builds Mnemosyne's client API: blob content serving, vault blob
@@ -136,6 +143,10 @@ func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
 	// its retention policy lets the blob go. It writes only opaque (blob, peer)
 	// pairs to the same catalog, so it is the placement counterpart to
 	// vaultBlobHandler above, which pins an upload to THIS node.
+	placements, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Catalog: d.Catalog})
+	if err != nil {
+		return nil, fmt.Errorf("controller: opening the placement store: %w", err)
+	}
 	vaultPlacementHandler, err := vaultplacement.New(vaultplacement.Options{
 		Pinner:  d.Catalog,
 		Logger:  d.Log,
@@ -143,7 +154,7 @@ func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
 		Members: memberWrites,
 		// Where a blob is wanted and held (ADR-0114), for a client waiting
 		// until a blob is safe at both sites.
-		Status: placementStatus{cat: d.Catalog, siblings: d.Config.Placement.Siblings},
+		Status: placementStatus{store: placements, siblings: d.Config.Placement.Siblings},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("controller: %w", err)
@@ -188,9 +199,13 @@ func placementDrift(d service.RouteDeps) (func(context.Context) (drift.Placement
 	if err != nil {
 		return nil, fmt.Errorf("controller: opening the catalog for placement drift: %w", err)
 	}
+	driftStore, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Catalog: driftCat})
+	if err != nil {
+		return nil, fmt.Errorf("controller: opening the placement store for placement drift: %w", err)
+	}
 	siblings := d.Config.Placement.Siblings
 	return func(ctx context.Context) (drift.Placement, error) {
-		pc, err := driftCat.PlacementDrift(ctx, siblings)
+		pc, err := driftStore.PlacementDrift(ctx, siblings)
 		if err != nil {
 			return drift.Placement{}, err
 		}

@@ -8,9 +8,9 @@ import (
 	"net/http"
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/inventory"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
-	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
 )
 
 // PlacementSource answers a sibling's question about which blobs this node
@@ -22,7 +22,7 @@ import (
 // An implementation folds the asker's `held` claim, which is about the asker's
 // own disk, and answers with what it offers that peer.
 type PlacementSource interface {
-	OfferPlacements(ctx context.Context, askerPeerID string, ask placementsync.Ask) (placementsync.Offer, error)
+	OfferPlacements(ctx context.Context, askerPeerID string, ask placementwire.Ask) (placementwire.Offer, error)
 }
 
 // maxPlacementAskBody bounds a question. It carries at most a held claim for a
@@ -53,7 +53,7 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var ask placementsync.Ask
+	var ask placementwire.Ask
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxPlacementAskBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&ask); err != nil {
@@ -72,7 +72,7 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 			"peer "+principal.PeerID()+" is a member of this fabric but has no catalog row, so "+
 				"its replicas cannot be recorded"))
 		return
-	case errors.Is(err, inventory.ErrInvalidReport), errors.Is(err, placementsync.ErrInvalid):
+	case errors.Is(err, inventory.ErrInvalidReport), errors.Is(err, placementwire.ErrInvalid):
 		httpapi.Fail(w, r, problem.BadRequest(err.Error()))
 		return
 	case err != nil:

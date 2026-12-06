@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rarebit-one/heyarr-core/internal/app/mnemosyne/personalsvc"
+	"github.com/rarebit-one/heyarr-core/internal/app/mnemosyne/vaultcmd"
 	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/controller"
@@ -33,8 +34,8 @@ func Main() { cli.Main(NewRootCommand) }
 func NewRootCommand(opts cli.Options) *cobra.Command {
 	return cli.NewRoot(opts, cli.Mnemosyne, func(opts cli.Options, configPath *string) []*cobra.Command {
 		return append(cli.CommonCommands(opts, configPath),
-			// The vault client: the main reason to run Mnemosyne.
-			cli.VaultCommand(opts, configPath),
+			// The vault client: the main reason to run Mnemosyne (#957).
+			vaultcmd.New(opts, configPath),
 			// Mnemosyne runs only the controller role: personal profile (ADR-0107).
 			newServeCommand(opts, configPath),
 			// The worker role: GC, peer convergence and blob transfer (Phase 1b).

@@ -9,6 +9,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
@@ -30,6 +31,9 @@ type harness struct {
 	cat    *catalog.Catalog
 	events *events.Log
 	want   string
+	// placements is two-site placement's store over the same database
+	// (#958), for the release tests that take and withdraw placements.
+	placements *placementstore.Store
 }
 
 func newHarness(t *testing.T) *harness {
@@ -50,7 +54,12 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 
-	h := &harness{db: db, cat: cat, events: eventLog, want: "want-1"}
+	placements, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Catalog: cat, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := &harness{db: db, cat: cat, events: eventLog, want: "want-1", placements: placements}
 	h.exec(t, `INSERT INTO quality_profiles
 		(id, name, description, accept, prefer, terminal, seeded, created_at, updated_at)
 		VALUES ('q1', 'living-room', '', '[]', '[]', '[]', 1, ?, ?)`, stamp, stamp)

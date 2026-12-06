@@ -2,65 +2,32 @@ package cli
 
 import (
 	"bytes"
-	"crypto/ecdh"
-	"crypto/rand"
 	"slices"
 	"testing"
 
-	"github.com/rarebit-one/void-which-binds-go/encryption"
-
 	"github.com/rarebit-one/heyarr-core/internal/auth"
-	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
 	psclient "github.com/rarebit-one/heyarr-core/internal/personalstate/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/custody"
 )
 
-// addSecondRecipient wraps the space's CURRENT key, at its current epoch, for a
-// fresh X25519 key too (ADR-0103), so a rotation has someone to revoke while
-// this device remains. It returns the recipient id to revoke.
+// addSecondRecipient wraps the space's current key for a fresh X25519 key
+// too, so a rotation has someone to revoke (psharness.AddSecondRecipient).
 func (h *psHarness) addSecondRecipient(spaceID string) string {
 	h.t.Helper()
-	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	id := encryption.FormatPublicKey(priv.PublicKey().Bytes())
-	h.addRecipient(spaceID, id)
-	return id
+	return h.shared.AddSecondRecipient(spaceID)
 }
 
-// addRecipient wraps the space's CURRENT key, at its current epoch, for the
-// recipient id — the recipient-add path of ADR-0103.
+// addRecipient wraps the space's current key for the recipient id
+// (psharness.AddRecipient).
 func (h *psHarness) addRecipient(spaceID, id string) {
 	h.t.Helper()
-	recip, err := psclient.ParseRecipient(id)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	mgr, err := openSpace(h.ctx, h.client, h.custody(), spaceID)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	key, _ := mgr.SpaceKey(spaceID)
-	epoch, _ := mgr.Epoch(spaceID)
-	wrapped, err := encryption.Seal(key, recip.Key)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	if err := h.client.RewrapKeys(h.ctx, spaceID, []apiclient.WrappedKeyInput{{Recipient: recip.ID, Wrapped: wrapped, Epoch: epoch}}); err != nil {
-		h.t.Fatal(err)
-	}
+	h.shared.AddRecipient(spaceID, id)
 }
 
 // custody is the harness device's custody backend.
 func (h *psHarness) custody() psclient.Custody {
 	h.t.Helper()
-	cust, err := custody.Select(custody.Options{DeviceDir: h.deviceDir})
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	return cust
+	return h.shared.Custody()
 }
 
 // rekey is the rotation as `space rotate` and `device revoke` run it
@@ -182,14 +149,14 @@ func TestSpaceRotateRekeysEverySpaceKind(t *testing.T) {
 		{
 			name: "vault drive",
 			seed: func(h *psHarness, id string) {
-				h.vaultPushFile(id, "docs/policy.txt", bytes.Repeat([]byte("sealed before the rotation\n"), 9000))
+				h.shared.SealFile(h.mgr, id, "docs/policy.txt", bytes.Repeat([]byte("sealed before the rotation\n"), 9000))
 			},
 			check: func(h *psHarness, id string) {
 				want := bytes.Repeat([]byte("sealed before the rotation\n"), 9000)
-				if got := h.vaultPull(id, "docs/policy.txt"); !bytes.Equal(got, want) {
+				if got := h.shared.ReadFile(id, "docs/policy.txt"); !bytes.Equal(got, want) {
 					h.t.Errorf("the pre-rotation file pulled back as %d bytes, want %d identical", len(got), len(want))
 				}
-				if got := h.vaultLs(id); !slices.Equal(got, []string{"docs/policy.txt"}) {
+				if got := h.shared.ListFiles(id); !slices.Equal(got, []string{"docs/policy.txt"}) {
 					h.t.Errorf("vault ls after rotation = %v, want the file", got)
 				}
 			},
@@ -291,7 +258,7 @@ func TestDeviceRevokeSweepRekeysEverySpaceKind(t *testing.T) {
 
 	vault := h.createSpace()
 	file := []byte("a vault file sealed before the revocation")
-	h.vaultPushFile(vault, "docs/a.txt", file)
+	h.shared.SealFile(h.mgr, vault, "docs/a.txt", file)
 	h.addRecipient(vault, other) // the same revoked device holds a copy here too
 
 	rotated, skipped, err := rotateAwayFrom(h.ctx, h.client, h.custody(), other)
@@ -314,7 +281,7 @@ func TestDeviceRevokeSweepRekeysEverySpaceKind(t *testing.T) {
 	if items, err := h.reader().Playlist(playlist); err != nil || !slices.Equal(items, []string{"tr:one"}) {
 		t.Fatalf("playlist after the sweep = %v (%v), want the item", items, err)
 	}
-	if pulled := h.vaultPull(vault, "docs/a.txt"); !bytes.Equal(pulled, file) {
+	if pulled := h.shared.ReadFile(vault, "docs/a.txt"); !bytes.Equal(pulled, file) {
 		t.Fatalf("the vault file after the sweep pulled back as %q", pulled)
 	}
 }

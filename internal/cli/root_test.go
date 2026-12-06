@@ -14,30 +14,10 @@ import (
 func run(t *testing.T, ctx context.Context, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	newRoot := newHeyarrTree
-	if commandGroup(args) == "vault" {
-		// The vault client is Mnemosyne's alone (#754): heyarr's tree has no
-		// `vault`, so a test driving it goes through the binary that serves it.
-		newRoot = newMnemosyneTree
-	}
-	cmd := newRoot(Options{Stdout: &out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
+	cmd := newHeyarrTree(Options{Stdout: &out, Stderr: &errb, ShutdownGrace: 2 * time.Second})
 	cmd.SetArgs(args)
 	err = cmd.ExecuteContext(ctx)
 	return out.String(), errb.String(), err
-}
-
-// commandGroup is the first positional argument: the top-level command.
-func commandGroup(args []string) string {
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "--config" || a == "-c" || a == "--addr" || a == "--token" || a == "--token-file":
-			i++ // a flag that takes the next argument as its value
-		case strings.HasPrefix(a, "-"):
-		default:
-			return a
-		}
-	}
-	return ""
 }
 
 func TestVersionJSON(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
+	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
 )
@@ -25,22 +26,22 @@ import (
 type recordingOffers struct {
 	mu      sync.Mutex
 	askedBy []string
-	offer   []placementsync.Entry
+	offer   []placementwire.Entry
 }
 
 func (r *recordingOffers) OfferPlacements(
-	_ context.Context, asker string, ask placementsync.Ask,
-) (placementsync.Offer, error) {
+	_ context.Context, asker string, ask placementwire.Ask,
+) (placementwire.Offer, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.askedBy = append(r.askedBy, asker)
-	var in []placementsync.Entry
+	var in []placementwire.Entry
 	for _, e := range r.offer {
 		if ask.Contains(e.BlobHash) {
 			in = append(in, e)
 		}
 	}
-	return placementsync.Offer{Range: ask.Range, Digest: placementsync.Digest(in), Entries: in}, nil
+	return placementwire.Offer{Range: ask.Range, Digest: placementwire.Digest(in), Entries: in}, nil
 }
 
 func serveWithPlacements(t *testing.T, self *peerNode, members mtls.Membership, src peerapi.PlacementSource) *listener {
@@ -74,14 +75,14 @@ func TestASiblingAsksAndIsAnsweredAsTheCertificatesPeer(t *testing.T) {
 	asker := newPeerNode(t, "site-b-id", "site-b")
 	root := newTrustRoot(source.member(), asker.member())
 	offered := "blake3:" + "a1" + "00000000000000000000000000000000000000000000000000000000000000"
-	src := &recordingOffers{offer: []placementsync.Entry{{BlobHash: offered, Size: 42}}}
+	src := &recordingOffers{offer: []placementwire.Entry{{BlobHash: offered, Size: 42}}}
 	l := serveWithPlacements(t, source, root, src)
 
 	client := placementsync.NewClient(asker.material, nil)
 	target := placementsync.Target{Peer: source.member(), Endpoint: "https://" + l.addr}
-	r := placementsync.Range{Lo: "a", Hi: "b"}
-	offer, err := client.Ask(context.Background(), target, placementsync.Ask{
-		Range: r, Digest: placementsync.Digest(nil), ObservedAt: time.Now(),
+	r := placementwire.Range{Lo: "a", Hi: "b"}
+	offer, err := client.Ask(context.Background(), target, placementwire.Ask{
+		Range: r, Digest: placementwire.Digest(nil), ObservedAt: time.Now(),
 	})
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
@@ -104,7 +105,7 @@ func TestAPlacementQuestionIsRefusedWhenMalformedOrUnserved(t *testing.T) {
 	source := newPeerNode(t, "site-a-id", "site-a")
 	asker := newPeerNode(t, "site-b-id", "site-b")
 	root := newTrustRoot(source.member(), asker.member())
-	url := func(l *listener) string { return "https://" + l.addr + placementsync.Path }
+	url := func(l *listener) string { return "https://" + l.addr + placementwire.Path }
 
 	served := serveWithPlacements(t, source, root, &recordingOffers{})
 	c := dialler(t, asker, root)

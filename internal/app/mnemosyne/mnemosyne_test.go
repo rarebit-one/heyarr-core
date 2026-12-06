@@ -136,3 +136,28 @@ func TestMnemosyneDeviceHasNoMCPOrGateway(t *testing.T) {
 		}
 	}
 }
+
+// TestMnemosyneVaultCarriesTheClient: `mnemosyne vault` is the vault client
+// (internal/app/mnemosyne/vaultcmd, #957), with its custody flags inherited by
+// every verb, and none of heyarr's legacy purge (#823), which is host
+// administration for a media node.
+func TestMnemosyneVaultCarriesTheClient(t *testing.T) {
+	root := NewRootCommand(cli.Options{})
+	vault, _, err := root.Find([]string{"vault"})
+	if err != nil || vault.Name() != "vault" {
+		t.Fatalf("mnemosyne has no vault command: %v", err)
+	}
+	var names []string
+	for _, c := range vault.Commands() {
+		names = append(names, c.Name())
+	}
+	slices.Sort(names)
+	if want := []string{"get-ref", "ls", "pull", "push", "put-ref"}; !slices.Equal(names, want) {
+		t.Errorf("mnemosyne vault verbs = %v, want %v", names, want)
+	}
+	for _, flag := range []string{"device-dir", "unwrapper", "sealed-key", "pin-file"} {
+		if vault.PersistentFlags().Lookup(flag) == nil {
+			t.Errorf("mnemosyne vault lacks --%s", flag)
+		}
+	}
+}
