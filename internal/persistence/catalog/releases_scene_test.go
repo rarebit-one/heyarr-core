@@ -125,14 +125,14 @@ func TestSceneAReleasedVaultBlobIsReclaimedAtBothSitesAndMediaIsKept(t *testing.
 		t.Fatal(err)
 	}
 	// South: took the placement from north and pulled the bytes.
-	offered, err := north.cat.OfferPlacements(ctx, remotePeer, true, all)
+	offered, err := north.placements.OfferPlacements(ctx, remotePeer, true, all)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(offered) != 1 || offered[0].BlobHash != vault.String() {
 		t.Fatalf("north offered %+v, want the vault blob", offered)
 	}
-	if _, _, err := south.cat.ReplacePlacements(ctx, remotePeer, all, offered); err != nil {
+	if _, _, err := south.placements.ReplacePlacements(ctx, remotePeer, all, offered); err != nil {
 		t.Fatal(err)
 	}
 	south.hold(t, "ciphertext the owner will delete")
@@ -158,11 +158,11 @@ func TestSceneAReleasedVaultBlobIsReclaimedAtBothSitesAndMediaIsKept(t *testing.
 	if err := north.cat.UnpinPlacement(ctx, vault.String(), north.self); err != nil {
 		t.Fatal(err)
 	}
-	offered, err = north.cat.OfferPlacements(ctx, remotePeer, true, all)
+	offered, err = north.placements.OfferPlacements(ctx, remotePeer, true, all)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := south.cat.ReplacePlacements(ctx, remotePeer, all, offered); err != nil {
+	if _, _, err := south.placements.ReplacePlacements(ctx, remotePeer, all, offered); err != nil {
 		t.Fatal(err)
 	}
 

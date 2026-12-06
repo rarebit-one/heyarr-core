@@ -16,6 +16,7 @@ repository can import it (#757, [ADR-0107](../docs/adr/0107-personal-media-is-a-
 | `peer/mtls` | the peer transport: self-signed certificates, key pinning and nothing else (ADR-0012) |
 | `peer/inventory` | what a peer holds, and its wire shape |
 | `peer/catalog` | the catalog snapshot wire format (spec §52) |
+| `peer/placementwire` | the two-site placement exchange's wire contract: ranges, digests, the question and the answer (ADR-0114) |
 | `catalogop` | the signed editorial catalog op-log (ADR-0073): ops and their evaluation, not their storage |
 
 ## Rules
