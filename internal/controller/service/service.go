@@ -59,6 +59,14 @@ type Service interface {
 	// they are mounted, so a route table is composed in exactly one place.
 	Routes(ctx context.Context, d RouteDeps) (Routes, error)
 
+	// PrepareSchema converges this service's configuration-owned rows, after
+	// the core has migrated the database and before anything is served. It
+	// runs on the startup context (see controller.Run): schema-shaped,
+	// idempotent work that a SIGTERM must not cut in half. heyarr reconciles
+	// its `libraries:` block and seeds its quality profiles here; Mnemosyne
+	// owns no such rows (#961).
+	PrepareSchema(ctx context.Context, d SchemaDeps) error
+
 	// PeerPlacements answers a sibling asking which blobs it wants kept there
 	// (ADR-0114), over the peer surface's catalog. Nil means this service keeps
 	// no placement, and the peer route answers 503.
@@ -68,6 +76,14 @@ type Service interface {
 	// starts its own (backup, personal-state replication, retention and the
 	// device write leases) after it.
 	StartBeats(ctx context.Context, d BeatDeps) error
+}
+
+// SchemaDeps is what a service's schema preparation runs on: the migrated
+// database and the configuration whose rows it converges.
+type SchemaDeps struct {
+	Config config.Config
+	Log    *slog.Logger
+	DB     *sqlite.DB
 }
 
 // RouteDeps is what a service's routes are built from: the stores the core

@@ -79,10 +79,10 @@ allow-mnemosyne internal/renderer
 allow-mnemosyne internal/domain/playback
 
 # persistence/catalog is one store for both services: it imports the scanner
-# and the provider registry (and both media and the content domain), and the
-# core reconciles libraries on both, as it did before the split.
-# TODO(#757 follow-up): split the media tables out of persistence/catalog,
-# and decide whether Mnemosyne should reconcile libraries at all.
+# and the provider registry (and both media and the content domain). Library
+# reconcile and quality-profile seeding are heyarr's alone now (#961), so the
+# catalog is the only path left that links them into Mnemosyne.
+# TODO(#959): split the media tables out of persistence/catalog.
 allow-mnemosyne internal/scanner
 allow-mnemosyne internal/providers
 # internal/api/http and internal/config import the provider registry too.
