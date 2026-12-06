@@ -26,6 +26,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/media"
 	"github.com/rarebit-one/heyarr-core/internal/media/capability"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/scanstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
 	"github.com/rarebit-one/heyarr-core/internal/providers/musicbrainz"
@@ -178,8 +179,12 @@ func (w *Worker) Run(ctx context.Context) error {
 	// it has already seen unchanged (M1-12). It runs here rather than in the
 	// controller because walking a 4 TB library is computation, and computation
 	// belongs to workers (§9).
+	scans, err := scanstore.New(scanstore.Options{DB: db, Events: eventLog, Roots: cat, Logger: w.log})
+	if err != nil {
+		return fmt.Errorf("worker: building the scan store: %w", err)
+	}
 	scan, err := scanner.New(scanner.Options{
-		Store:  cat,
+		Store:  scans,
 		Queue:  queue,
 		Logger: w.log,
 	})

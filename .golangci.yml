@@ -107,6 +107,17 @@ linters:
           deny:
             - pkg: github.com/rarebit-one/heyarr-core/internal/app
               desc: "shared code must not import a binary's assembly — add to the controller/service seam instead, or the other binary links this service too (#757, ADR-0107)"
+        # #959: the catalog both binaries link holds no scanner state. Scan runs
+        # and the fingerprint cache are heyarr's (internal/persistence/scanstore);
+        # a catalog file that imported the scanner would link it into Mnemosyne
+        # again. scripts/link-guard.sh holds the transitive closure.
+        shared-catalog-imports-no-scanner:
+          files:
+            - "**/internal/persistence/catalog/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/rarebit-one/heyarr-core/internal/scanner
+              desc: "the shared catalog must not import the scanner — scan state lives in internal/persistence/scanstore, heyarr's alone (#959)"
         heyarr-imports-nothing-of-mnemosyne:
           files:
             - "**/internal/app/heyarr/**"
