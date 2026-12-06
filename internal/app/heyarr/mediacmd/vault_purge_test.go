@@ -2,6 +2,7 @@ package mediacmd
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,19 +25,36 @@ func newPurgeFixture(t *testing.T) *purgeFixture {
 	return &purgeFixture{storefixture.New(t)}
 }
 
-// pinVault stores bytes as a legacy vault blob: its blobs row and this node's
-// placement pin, with no asset, the way a media node held vault data before the
-// split (#823).
+// The legacy vault rows are written by SQL, as a media node's database already
+// holds them: nothing on the media profile writes a pin any more (#823), and
+// the vault's writers are Mnemosyne's placement store (#958), which heyarr
+// does not link.
+
+// pinVault stores bytes as a legacy vault blob: its blobs row, this node's
+// present replica and its placement pin, with no asset, the way a media node
+// held vault data before the split (#823).
 func (f *purgeFixture) pinVault(contents string) string {
 	f.T.Helper()
 	desc, err := f.Store.Put(f.T.Context(), strings.NewReader(contents))
 	if err != nil {
 		f.T.Fatal(err)
 	}
-	f.withCatalog(func(cat *catalog.Catalog, self string) error {
-		return cat.RecordVaultBlob(f.T.Context(), desc.Hash.String(), desc.Size, self, nil)
+	hash := desc.Hash.String()
+	f.withLegacyRows(func(tx *sql.Tx, self, now string) error {
+		if _, err := tx.Exec(`INSERT INTO blobs (hash, size, first_seen_at) VALUES (?, ?, ?)`,
+			hash, desc.Size, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO replicas (blob_hash, peer_id, state, bytes_present, verified_at, updated_at)
+			VALUES (?, ?, 'present', ?, ?, ?)`, hash, self, desc.Size, now, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO placement_pins (blob_hash, peer_id, created_at) VALUES (?, ?, ?)`,
+			hash, self, now)
+		return err
 	})
-	return desc.Hash.String()
+	return hash
 }
 
 // pinUntracked stores bytes the way a pre-#659 vault upload left them: the
@@ -49,8 +67,10 @@ func (f *purgeFixture) pinUntracked(contents string) string {
 		f.T.Fatal(err)
 	}
 	hash := desc.Hash.String()
-	f.withCatalog(func(cat *catalog.Catalog, self string) error {
-		return cat.PinPlacement(f.T.Context(), hash, self)
+	f.withLegacyRows(func(tx *sql.Tx, self, now string) error {
+		_, err := tx.Exec(`INSERT INTO placement_pins (blob_hash, peer_id, created_at) VALUES (?, ?, ?)`,
+			hash, self, now)
+		return err
 	})
 	old := time.Now().Add(-30 * 24 * time.Hour)
 	if err := os.Chtimes(f.BlobFile(hash), old, old); err != nil {
@@ -59,10 +79,11 @@ func (f *purgeFixture) pinUntracked(contents string) string {
 	return hash
 }
 
-// withCatalog opens the fixture's database and runs fn against it with this
-// node's peer id. seed writes a fresh template every time; this keeps whatever
-// is there, so seed the library media first and pin the vault blobs after.
-func (f *purgeFixture) withCatalog(fn func(cat *catalog.Catalog, self string) error) {
+// withLegacyRows opens the fixture's database and runs fn in one transaction
+// with this node's peer id. seed writes a fresh template every time; this
+// keeps whatever is there, so seed the library media first and pin the vault
+// blobs after.
+func (f *purgeFixture) withLegacyRows(fn func(tx *sql.Tx, self, now string) error) {
 	f.T.Helper()
 	dbPath := filepath.Join(f.Dir, "heyarr.db")
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
@@ -85,7 +106,8 @@ func (f *purgeFixture) withCatalog(fn func(cat *catalog.Catalog, self string) er
 	if err != nil {
 		f.T.Fatal(err)
 	}
-	if err := fn(cat, self); err != nil {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := db.InTx(f.T.Context(), func(tx *sql.Tx) error { return fn(tx, self, now) }); err != nil {
 		f.T.Fatal(err)
 	}
 }

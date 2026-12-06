@@ -15,7 +15,7 @@ import (
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 )
 
 type fakeStore struct {
@@ -47,18 +47,18 @@ type fakePinner struct {
 	pinnedHash string
 	pinnedPeer string
 	pinnedSize int64
-	pin        catalog.UploadPin
+	pin        placementstore.UploadPin
 	err        error
 }
 
 func (f *fakePinner) RecordVaultUpload(ctx context.Context, blobHash string, size int64, peerID string,
-	pin catalog.UploadPin, present func(context.Context) error,
+	pin placementstore.UploadPin, present func(context.Context) error,
 ) error {
 	f.calls++
 	f.pin = pin
 	if present != nil {
 		if err := present(ctx); err != nil {
-			return fmt.Errorf("%w: %w", catalog.ErrBytesGone, err)
+			return fmt.Errorf("%w: %w", placementstore.ErrBytesGone, err)
 		}
 	}
 	f.pinnedHash = blobHash
@@ -67,7 +67,7 @@ func (f *fakePinner) RecordVaultUpload(ctx context.Context, blobHash string, siz
 	return f.err
 }
 
-func (f *fakePinner) ConfirmUploadPins(context.Context, string, []string, string, bool) ([]catalog.ConfirmResult, error) {
+func (f *fakePinner) ConfirmUploadPins(context.Context, string, []string, string, bool) ([]placementstore.ConfirmResult, error) {
 	return nil, errors.New("fakePinner does not confirm; the confirm route is tested against a real catalog")
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
@@ -34,8 +35,12 @@ func expiredUploadPin(t *testing.T) (*sqlite.DB, *events.Log, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pins, err := placementstore.New(placementstore.Options{DB: db, Events: log, Catalog: cat})
+	if err != nil {
+		t.Fatal(err)
+	}
 	blob := "blake3:" + strings.Repeat("a", 64)
-	if err := cat.RecordVaultUpload(context.Background(), blob, 16, self, catalog.UploadPin{
+	if err := pins.RecordVaultUpload(context.Background(), blob, 16, self, placementstore.UploadPin{
 		Uploader: "exec-a", ProvisionalUntil: time.Now().Add(-time.Hour),
 	}, nil); err != nil {
 		t.Fatal(err)

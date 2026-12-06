@@ -22,7 +22,7 @@ func TestPurgingPlacementPinsReleasesLegacyVaultOnly(t *testing.T) {
 	h.seedBlobs(t, vaultA, vaultB, media, taken, takenOnly)
 	// Legacy vault: vaultA pinned on two peers, vaultB on one.
 	for _, pin := range [][2]string{{vaultA, self}, {vaultA, remotePeer}, {vaultB, self}, {media, self}, {taken, self}} {
-		if err := h.cat.PinPlacement(ctx, pin[0], pin[1]); err != nil {
+		if err := h.placements.PinPlacement(ctx, pin[0], pin[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -118,7 +118,7 @@ func TestPurgingPlacementPinsAdoptsPinnedUntrackedBytes(t *testing.T) {
 
 	untracked, missing := hashOf('c'), hashOf('d')
 	for _, blob := range []string{untracked, missing} {
-		if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+		if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -33,7 +33,7 @@ const (
 // all is the whole hash space as one range.
 var all = placementwire.Range{}
 
-// errFault is the fault a test injects before ReplacePlacements commits.
+// errFault is the fault a test injects before a store write commits.
 var errFault = errors.New("injected fault")
 
 type fixedClock struct{ t time.Time }
@@ -52,8 +52,8 @@ func newHarness(t *testing.T) *harness {
 	return newHarnessWith(t, nil)
 }
 
-// newHarnessWith builds the harness with a fault hook on ReplacePlacements'
-// transaction.
+// newHarnessWith builds the harness with a fault hook on the store's write
+// transactions.
 func newHarnessWith(t *testing.T, fault func(stage string) error) *harness {
 	t.Helper()
 	db := testdb.Migrated(t)
@@ -188,7 +188,7 @@ func TestOfferPlacements(t *testing.T) {
 	h.holdOn(t, devicePinned, self)
 	h.holdOn(t, uploaded, self)
 	for _, pin := range [][2]string{{devicePinned, remotePeer}, {uploaded, self}, {notHeld, self}} {
-		if err := h.cat.PinPlacement(ctx, pin[0], pin[1]); err != nil {
+		if err := h.store.PinPlacement(ctx, pin[0], pin[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -353,7 +353,7 @@ func TestPlacementStatusOf(t *testing.T) {
 	blob := hashOf('7')
 	h.seedBlobs(t, blob)
 	h.holdOn(t, blob, self)
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.store.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 
@@ -558,7 +558,7 @@ func TestPlacementDriftCountsWhatIsNotYetAtBothSites(t *testing.T) {
 	up := hashOf('1')
 	h.seedBlobs(t, up)
 	h.holdOn(t, up, self)
-	if err := h.cat.PinPlacement(ctx, up, self); err != nil {
+	if err := h.store.PinPlacement(ctx, up, self); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.store.ReplacePlacements(ctx, remotePeer, all, []placementwire.Entry{

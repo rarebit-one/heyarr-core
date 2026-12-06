@@ -42,10 +42,10 @@ func releasedVaultBlob(t *testing.T, n *sceneNode, contents string) hashing.Hash
 	t.Helper()
 	ctx := context.Background()
 	h := n.hold(t, contents)
-	if err := n.cat.RecordVaultBlob(ctx, h.String(), int64(len(contents)), n.self, nil); err != nil {
+	if err := n.placements.RecordVaultBlob(ctx, h.String(), int64(len(contents)), n.self, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.cat.UnpinPlacement(ctx, h.String(), n.self); err != nil {
+	if err := n.placements.UnpinPlacement(ctx, h.String(), n.self); err != nil {
 		t.Fatal(err)
 	}
 	return h

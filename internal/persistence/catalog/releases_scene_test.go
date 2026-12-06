@@ -121,7 +121,7 @@ func TestSceneAReleasedVaultBlobIsReclaimedAtBothSitesAndMediaIsKept(t *testing.
 
 	// North: the owner's upload, pinned here.
 	vault := north.hold(t, "ciphertext the owner will delete")
-	if err := north.cat.RecordVaultBlob(ctx, vault.String(), int64(len("ciphertext the owner will delete")), north.self, nil); err != nil {
+	if err := north.placements.RecordVaultBlob(ctx, vault.String(), int64(len("ciphertext the owner will delete")), north.self, nil); err != nil {
 		t.Fatal(err)
 	}
 	// South: took the placement from north and pulled the bytes.
@@ -146,16 +146,16 @@ func TestSceneAReleasedVaultBlobIsReclaimedAtBothSitesAndMediaIsKept(t *testing.
 		VALUES ('root-1', 'lib-1', '/srv/films', 'link', 1, ?)`, stamp)
 	south.exec(t, `INSERT INTO scanned_files (root_id, path, size, mtime_ns, blob_hash, scanned_at)
 		VALUES ('root-1', 'film.mkv', 1024, 1, ?, ?)`, media.String(), stamp)
-	if err := south.cat.PinPlacement(ctx, media.String(), south.self); err != nil {
+	if err := south.placements.PinPlacement(ctx, media.String(), south.self); err != nil {
 		t.Fatal(err)
 	}
-	if err := south.cat.UnpinPlacement(ctx, media.String(), south.self); err != nil {
+	if err := south.placements.UnpinPlacement(ctx, media.String(), south.self); err != nil {
 		t.Fatal(err)
 	}
 
 	// The owner deletes the file: north unpins, and the next exchange carries
 	// the withdrawal to south.
-	if err := north.cat.UnpinPlacement(ctx, vault.String(), north.self); err != nil {
+	if err := north.placements.UnpinPlacement(ctx, vault.String(), north.self); err != nil {
 		t.Fatal(err)
 	}
 	offered, err = north.placements.OfferPlacements(ctx, remotePeer, true, all)

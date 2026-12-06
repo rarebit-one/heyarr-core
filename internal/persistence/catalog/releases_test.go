@@ -65,18 +65,18 @@ func TestUnpinningTheLastPinRecordsRelease(t *testing.T) {
 	blob := hashOf('a')
 	h.seedBlobs(t, blob)
 	for _, peer := range []string{self, remotePeer} {
-		if err := h.cat.PinPlacement(ctx, blob, peer); err != nil {
+		if err := h.placements.PinPlacement(ctx, blob, peer); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	if err := h.cat.UnpinPlacement(ctx, blob, remotePeer); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, blob, remotePeer); err != nil {
 		t.Fatal(err)
 	}
 	if b := h.releaseOf(t, blob); !b.ReleasedAt.IsZero() {
 		t.Fatal("released while another pin still wants the blob")
 	}
-	if err := h.cat.UnpinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	b := h.releaseOf(t, blob)
@@ -85,11 +85,11 @@ func TestUnpinningTheLastPinRecordsRelease(t *testing.T) {
 			b.ReleasedAt, b.ReleaseCause)
 	}
 	// Unpinning again (nothing there) is not an error and changes nothing.
-	if err := h.cat.UnpinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	if b := h.releaseOf(t, blob); !b.ReleasedAt.IsZero() {
@@ -107,7 +107,7 @@ func TestAWithdrawnPlacementRecordsReleaseOnlyWhenNothingElseWantsIt(t *testing.
 	if _, _, err := h.placements.ReplacePlacements(ctx, remotePeer, all, entries); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.cat.PinPlacement(ctx, alsoPinned, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, alsoPinned, self); err != nil {
 		t.Fatal(err)
 	}
 
@@ -167,10 +167,10 @@ func TestLibraryMediaIsNeverReleased(t *testing.T) {
 		VALUES ('root-1', 'lib-1', '/srv/films', 'link', 1, ?)`, stamp)
 	h.exec(t, `INSERT INTO scanned_files (root_id, path, size, mtime_ns, blob_hash, scanned_at)
 		VALUES ('root-1', 'film.mkv', 1024, 1, ?, ?)`, media, stamp)
-	if err := h.cat.PinPlacement(ctx, media, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, media, self); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.cat.UnpinPlacement(ctx, media, self); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, media, self); err != nil {
 		t.Fatal(err)
 	}
 	if b := h.releaseOf(t, media); !b.ReleasedAt.IsZero() {
@@ -191,10 +191,10 @@ func TestReclaimingAReleasedBlobRecordsTheBasisAndForgetsTheRelease(t *testing.T
 	self := h.seedRemotePeer(t)
 	blob := hashOf('f')
 	h.seedBlobs(t, blob)
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.cat.UnpinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	parsed, _ := hashing.Parse(blob)
@@ -228,10 +228,10 @@ func TestReclaimRefusesAReleaseThatWentStale(t *testing.T) {
 	self := h.seedRemotePeer(t)
 	blob := hashOf('9')
 	h.seedBlobs(t, blob)
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.cat.UnpinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	parsed, _ := hashing.Parse(blob)
@@ -241,7 +241,7 @@ func TestReclaimRefusesAReleaseThatWentStale(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The owner pins it again before the delete.
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 
@@ -285,7 +285,7 @@ func TestARenewedWantRestartsTheGraceWindow(t *testing.T) {
 	}
 
 	mark()
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	if b := h.releaseOf(t, blob); !b.UnreferencedSince.IsZero() {
@@ -293,7 +293,7 @@ func TestARenewedWantRestartsTheGraceWindow(t *testing.T) {
 	}
 
 	mark() // a sweep that has not yet seen the pin
-	if err := h.cat.UnpinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	b := h.releaseOf(t, blob)
@@ -317,7 +317,7 @@ func TestReclaimIsNotFooledByNewerEvidenceOnAnotherBasis(t *testing.T) {
 		wantBack func(t *testing.T, h *harness, blob string, parsed hashing.Hash, self string)
 	}{
 		{"pinned again", func(t *testing.T, h *harness, blob string, _ hashing.Hash, self string) {
-			if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+			if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -334,10 +334,10 @@ func TestReclaimIsNotFooledByNewerEvidenceOnAnotherBasis(t *testing.T) {
 			blob := hashOf('7')
 			h.seedBlobs(t, blob)
 			parsed, _ := hashing.Parse(blob)
-			if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+			if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.cat.UnpinPlacement(ctx, blob, self); err != nil {
+			if err := h.placements.UnpinPlacement(ctx, blob, self); err != nil {
 				t.Fatal(err)
 			}
 			h.markOnce(t, blob, time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC))
@@ -374,19 +374,19 @@ func TestReleaseTransitionsAreEvents(t *testing.T) {
 	self := h.seedRemotePeer(t)
 	blob := hashOf('6')
 	h.seedBlobs(t, blob)
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	if n := h.eventsOfType(t, events.TypeBlobReleaseCleared); n != 0 {
 		t.Fatalf("pinning an unreleased blob emitted %d blob.release_cleared", n)
 	}
-	if err := h.cat.UnpinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	if n := h.eventsOfType(t, events.TypeBlobReleased); n != 1 {
 		t.Fatalf("the last unpin emitted %d blob.released, want 1", n)
 	}
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	if n := h.eventsOfType(t, events.TypeBlobReleaseCleared); n != 1 {
@@ -405,10 +405,10 @@ func TestReclaimRefusesANewerReleaseGeneration(t *testing.T) {
 	blob := hashOf('5')
 	h.seedBlobs(t, blob)
 	parsed, _ := hashing.Parse(blob)
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.cat.UnpinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	// The first sweep after the release starts its window.
@@ -422,10 +422,10 @@ func TestReclaimRefusesANewerReleaseGeneration(t *testing.T) {
 	}
 
 	// Mid-sweep: pinned and unpinned again.
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.cat.UnpinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.UnpinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.cat.Reclaim(ctx, parsed, 1024, true, at); !errors.Is(err, integrity.ErrWantedAgain) {
@@ -466,7 +466,7 @@ func TestGuardUnlinkRefusesABlobReferencedAfterItsRowWent(t *testing.T) {
 
 	// A pin arrived (no foreign key needs the row): the unlink must not run.
 	called = false
-	if err := h.cat.PinPlacement(ctx, blob, self); err != nil {
+	if err := h.placements.PinPlacement(ctx, blob, self); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.cat.GuardUnlink(ctx, parsed, unlink); !errors.Is(err, integrity.ErrWantedAgain) || called {
@@ -485,7 +485,7 @@ func TestRecordVaultBlobRecordsNothingWhenItsBytesAreGone(t *testing.T) {
 	blob := hashOf('3')
 	gone := func(context.Context) error { return errors.New("not in the store") }
 
-	err := h.cat.RecordVaultBlob(ctx, blob, 1024, self, gone)
+	err := h.placements.RecordVaultBlob(ctx, blob, 1024, self, gone)
 	if !errors.Is(err, catalog.ErrBytesGone) {
 		t.Fatalf("RecordVaultBlob = %v, want ErrBytesGone", err)
 	}

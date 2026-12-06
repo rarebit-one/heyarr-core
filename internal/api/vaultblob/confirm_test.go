@@ -18,6 +18,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/auth"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
@@ -28,9 +29,10 @@ import (
 
 var confirmNow = time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 
-// realPinner is a migrated catalogue and this node's own peer id, which the
-// replica an upload records must name (it references peers).
-func realPinner(t *testing.T) (*catalog.Catalog, *sqlite.DB, string) {
+// realPinner is the placement store over a migrated catalogue, and this node's
+// own peer id, which the replica an upload records must name (it references
+// peers).
+func realPinner(t *testing.T) (*placementstore.Store, *sqlite.DB, string) {
 	t.Helper()
 	db := testdb.Migrated(t)
 	log, err := events.New(events.Options{Writer: db.Writer(), Reader: db.Reader()})
@@ -45,7 +47,11 @@ func realPinner(t *testing.T) (*catalog.Catalog, *sqlite.DB, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cat, db, self
+	pins, err := placementstore.New(placementstore.Options{DB: db, Events: log, Catalog: cat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pins, db, self
 }
 
 func sumOf(b []byte) string {
@@ -152,9 +158,9 @@ func TestConfirmAnswersEachBlob(t *testing.T) {
 		t.Fatalf("confirm = %d, want 200", code)
 	}
 	want := []confirmResult{
-		{Blob: mine, Status: catalog.ConfirmConfirmed},
-		{Blob: theirs, Status: catalog.ConfirmNotUploader},
-		{Blob: unknown, Status: catalog.ConfirmNotHeld},
+		{Blob: mine, Status: placementstore.ConfirmConfirmed},
+		{Blob: theirs, Status: placementstore.ConfirmNotUploader},
+		{Blob: unknown, Status: placementstore.ConfirmNotHeld},
 	}
 	if len(out.Results) != len(want) {
 		t.Fatalf("results = %+v, want %+v", out.Results, want)

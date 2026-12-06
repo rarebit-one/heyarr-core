@@ -29,7 +29,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 )
 
 // defaultMaxBytes caps a single vault blob upload. Vault media is large by
@@ -66,7 +66,7 @@ type Store interface {
 // Pinner records a stored vault blob in the catalogue — its blob row, this
 // node's replica, and the placement pin that retains it (ADR-0096, #658) — and
 // confirms upload pins once the change naming them is accepted (#714).
-// *catalog.Catalog satisfies it.
+// *placementstore.Store satisfies it.
 //
 // It is one call rather than a bare pin because a pin alone left the bytes
 // unknown to the catalogue: convergence then queued a transfer of a blob this
@@ -74,11 +74,11 @@ type Store interface {
 // collection saw untracked bytes (#658).
 type Pinner interface {
 	// present runs inside the recording transaction and confirms the bytes are
-	// still stored; see catalog.Catalog.RecordVaultBlob.
+	// still stored; see placementstore.Store.RecordVaultBlob.
 	RecordVaultUpload(ctx context.Context, blobHash string, size int64, peerID string,
-		pin catalog.UploadPin, present func(context.Context) error) error
+		pin placementstore.UploadPin, present func(context.Context) error) error
 	ConfirmUploadPins(ctx context.Context, peerID string, blobs []string, principal string,
-		restricted bool) ([]catalog.ConfirmResult, error)
+		restricted bool) ([]placementstore.ConfirmResult, error)
 }
 
 // Options configure a Handler.
@@ -233,7 +233,7 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	// The pin records who uploaded the blob, and — with provisional pins on —
 	// is kept only until its writer confirms it (#714).
-	var pin catalog.UploadPin
+	var pin placementstore.UploadPin
 	if id, ok := httpapi.IdentityFrom(r.Context()); ok {
 		pin.Uploader = id.Principal.ID
 	}
@@ -241,7 +241,7 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		pin.ProvisionalUntil = h.now().Add(ProvisionalTTL)
 	}
 	if err := h.pinner.RecordVaultUpload(r.Context(), expected.String(), desc.Size, h.selfPeer, pin, present); err != nil {
-		if errors.Is(err, catalog.ErrBytesGone) {
+		if errors.Is(err, placementstore.ErrBytesGone) {
 			httpapi.Fail(w, r, problem.ServiceUnavailable(
 				"the blob was reclaimed while this upload was being recorded; upload it again"))
 			return

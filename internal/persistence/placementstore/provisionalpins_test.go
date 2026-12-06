@@ -1,4 +1,4 @@
-package catalog_test
+package placementstore_test
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 )
 
 // Provisional upload pins (ADR-0096 amendment, #714). A vault write uploads its
@@ -36,8 +36,8 @@ func (h *harness) pinState(t *testing.T, blob, peer string) (bool, string) {
 
 func (h *harness) uploadPin(t *testing.T, blob, peer, uploader string, until time.Time) {
 	t.Helper()
-	if err := h.cat.RecordVaultUpload(context.Background(), blob, 1024, peer,
-		catalog.UploadPin{Uploader: uploader, ProvisionalUntil: until}, nil); err != nil {
+	if err := h.store.RecordVaultUpload(context.Background(), blob, 1024, peer,
+		placementstore.UploadPin{Uploader: uploader, ProvisionalUntil: until}, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -50,41 +50,41 @@ func TestAnUploadPinCombinesWithThePinAlreadyThere(t *testing.T) {
 	later := day.Add(time.Hour)
 	cases := []struct {
 		name      string
-		first     catalog.UploadPin // zero ProvisionalUntil = permanent
-		second    catalog.UploadPin
+		first     placementstore.UploadPin // zero ProvisionalUntil = permanent
+		second    placementstore.UploadPin
 		permanent bool
 		until     time.Time
 	}{
 		{
 			"a provisional upload is provisional",
-			catalog.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
-			catalog.UploadPin{},
+			placementstore.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
+			placementstore.UploadPin{},
 			false, day,
 		},
 		{
 			"a permanent pin stays permanent under a provisional re-upload",
-			catalog.UploadPin{Uploader: "exec-a"},
-			catalog.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
+			placementstore.UploadPin{Uploader: "exec-a"},
+			placementstore.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
 			true,
 			time.Time{},
 		},
 		{
 			"a permanent re-upload settles a provisional pin",
-			catalog.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
-			catalog.UploadPin{Uploader: "exec-a"},
+			placementstore.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
+			placementstore.UploadPin{Uploader: "exec-a"},
 			true,
 			time.Time{},
 		},
 		{
 			"the same uploader extends the expiry",
-			catalog.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
-			catalog.UploadPin{Uploader: "exec-a", ProvisionalUntil: later},
+			placementstore.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
+			placementstore.UploadPin{Uploader: "exec-a", ProvisionalUntil: later},
 			false, later,
 		},
 		{
 			"a second uploader makes it permanent, since only one uploader can confirm",
-			catalog.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
-			catalog.UploadPin{Uploader: "exec-b", ProvisionalUntil: later},
+			placementstore.UploadPin{Uploader: "exec-a", ProvisionalUntil: day},
+			placementstore.UploadPin{Uploader: "exec-b", ProvisionalUntil: later},
 			true,
 			time.Time{},
 		},
@@ -96,7 +96,7 @@ func TestAnUploadPinCombinesWithThePinAlreadyThere(t *testing.T) {
 			self := h.seedRemotePeer(t)
 			blob := hashOf('a')
 			h.uploadPin(t, blob, self, tc.first.Uploader, tc.first.ProvisionalUntil)
-			if tc.second != (catalog.UploadPin{}) {
+			if tc.second != (placementstore.UploadPin{}) {
 				h.uploadPin(t, blob, self, tc.second.Uploader, tc.second.ProvisionalUntil)
 			}
 			exists, until := h.pinState(t, blob, self)
@@ -132,15 +132,15 @@ func TestConfirmingUploadPins(t *testing.T) {
 	h.uploadPin(t, theirs, self, "exec-b", day)
 	h.uploadPin(t, permanent, self, "exec-a", time.Time{})
 
-	got, err := h.cat.ConfirmUploadPins(ctx, self, []string{mine, theirs, permanent, unknown}, "exec-a", true)
+	got, err := h.store.ConfirmUploadPins(ctx, self, []string{mine, theirs, permanent, unknown}, "exec-a", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []catalog.ConfirmResult{
-		{BlobHash: mine, Status: catalog.ConfirmConfirmed},
-		{BlobHash: theirs, Status: catalog.ConfirmNotUploader},
-		{BlobHash: permanent, Status: catalog.ConfirmAlreadyPermanent},
-		{BlobHash: unknown, Status: catalog.ConfirmNotHeld},
+	want := []placementstore.ConfirmResult{
+		{BlobHash: mine, Status: placementstore.ConfirmConfirmed},
+		{BlobHash: theirs, Status: placementstore.ConfirmNotUploader},
+		{BlobHash: permanent, Status: placementstore.ConfirmAlreadyPermanent},
+		{BlobHash: unknown, Status: placementstore.ConfirmNotHeld},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("results = %+v\nwant %+v", got, want)
@@ -156,21 +156,21 @@ func TestConfirmingUploadPins(t *testing.T) {
 	}
 
 	// Again: nothing changes, nothing is emitted.
-	again, err := h.cat.ConfirmUploadPins(ctx, self, []string{mine}, "exec-a", true)
+	again, err := h.store.ConfirmUploadPins(ctx, self, []string{mine}, "exec-a", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again[0].Status != catalog.ConfirmAlreadyPermanent {
-		t.Errorf("re-confirming = %s, want %s", again[0].Status, catalog.ConfirmAlreadyPermanent)
+	if again[0].Status != placementstore.ConfirmAlreadyPermanent {
+		t.Errorf("re-confirming = %s, want %s", again[0].Status, placementstore.ConfirmAlreadyPermanent)
 	}
 
 	// An unrestricted caller (a device) may confirm any pin it names.
-	byDevice, err := h.cat.ConfirmUploadPins(ctx, self, []string{theirs}, "device-1", false)
+	byDevice, err := h.store.ConfirmUploadPins(ctx, self, []string{theirs}, "device-1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if byDevice[0].Status != catalog.ConfirmConfirmed {
-		t.Errorf("a device confirming = %s, want %s", byDevice[0].Status, catalog.ConfirmConfirmed)
+	if byDevice[0].Status != placementstore.ConfirmConfirmed {
+		t.Errorf("a device confirming = %s, want %s", byDevice[0].Status, placementstore.ConfirmConfirmed)
 	}
 }
 
@@ -191,14 +191,14 @@ func TestExpiredProvisionalPinsAreRemovedAndReleased(t *testing.T) {
 	h.uploadPin(t, fresh, self, "exec-a", day.Add(48*time.Hour))
 	h.uploadPin(t, alsoPinned, self, "exec-a", day)
 	// Another peer's permanent pin still wants this one after its upload pin goes.
-	if err := h.cat.PinPlacement(ctx, alsoPinned, remotePeer); err != nil {
+	if err := h.store.PinPlacement(ctx, alsoPinned, remotePeer); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.cat.ConfirmUploadPins(ctx, self, []string{confirmed}, "exec-a", true); err != nil {
+	if _, err := h.store.ConfirmUploadPins(ctx, self, []string{confirmed}, "exec-a", true); err != nil {
 		t.Fatal(err)
 	}
 
-	n, err := h.cat.ExpireProvisionalPins(ctx, day.Add(time.Minute))
+	n, err := h.store.ExpireProvisionalPins(ctx, day.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestExpiredProvisionalPinsAreRemovedAndReleased(t *testing.T) {
 	}
 
 	// Re-running finds nothing: the sweep is idempotent (invariant 9).
-	if n, err := h.cat.ExpireProvisionalPins(ctx, day.Add(time.Minute)); err != nil || n != 0 {
+	if n, err := h.store.ExpireProvisionalPins(ctx, day.Add(time.Minute)); err != nil || n != 0 {
 		t.Errorf("second sweep = (%d, %v), want (0, nil)", n, err)
 	}
 }
@@ -240,13 +240,13 @@ func TestRecordVaultBlobStillPinsPermanently(t *testing.T) {
 	h := newHarness(t)
 	self := h.seedRemotePeer(t)
 	blob := hashOf('a')
-	if err := h.cat.RecordVaultBlob(context.Background(), blob, 1024, self, nil); err != nil {
+	if err := h.store.RecordVaultBlob(context.Background(), blob, 1024, self, nil); err != nil {
 		t.Fatal(err)
 	}
 	if exists, until := h.pinState(t, blob, self); !exists || until != "" {
 		t.Errorf("pin exists=%v provisional_until=%q, want a permanent pin", exists, until)
 	}
-	if n, err := h.cat.ExpireProvisionalPins(context.Background(), uploadedAt.Add(1000*time.Hour)); err != nil || n != 0 {
+	if n, err := h.store.ExpireProvisionalPins(context.Background(), uploadedAt.Add(1000*time.Hour)); err != nil || n != 0 {
 		t.Errorf("expiry removed %d legacy pins (err %v), want none", n, err)
 	}
 }
