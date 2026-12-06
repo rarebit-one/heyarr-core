@@ -143,9 +143,12 @@ type Routes struct {
 	Collectors []prometheus.Collector
 }
 
-// PeerDeps is what a service's peer-surface sources are built from.
+// PeerDeps is what a service's peer-surface sources are built from: the peer
+// surface's own catalog and event log over the controller database.
 type PeerDeps struct {
 	Config  config.Config
+	DB      *sqlite.DB
+	Events  *events.Log
 	Catalog *catalog.Catalog
 }
 
