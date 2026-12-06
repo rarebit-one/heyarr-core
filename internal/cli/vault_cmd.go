@@ -14,10 +14,10 @@ import (
 
 	apiclient "github.com/rarebit-one/heyarr-core/internal/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/client"
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/protocol"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/recipientkey"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/statesync"
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultcrdt"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultframe"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultread"
 )
@@ -35,7 +35,7 @@ import (
 // them back. A file is pushed as: seal the plaintext into fixed ciphertext frames
 // under the space key (vaultframe), content-address and upload the content blob and
 // the sealed manifest (both self-pin on upload), then write the manifest's blob id
-// at a path in the space's DRIVE CRDT (crdt.Drive) as one encrypted change. Pulling
+// at a path in the space's DRIVE CRDT (vaultcrdt.Drive) as one encrypted change. Pulling
 // reverses it: materialise the drive, resolve the path to its manifest blob, and
 // range-read + decrypt the content frames (vaultread).
 func newVaultCommand(opts Options, configPath *string) *cobra.Command {
@@ -98,20 +98,20 @@ func (v *vaultCustody) selectCustody(ctx context.Context) (client.Custody, error
 
 // loadDrive materialises a space's vault DRIVE CRDT on this device: list the
 // encrypted changes the peer holds, decrypt each under the space key into a
-// crdt.DriveChange, and fold them into a fresh drive. It returns the drive and the
+// vaultcrdt.DriveChange, and fold them into a fresh drive. It returns the drive and the
 // changes (whose heads parent a new write). Unlike the playlist's `materialise`
 // this takes no snapshot path — the drive's changes are replayed directly (the
 // CRDT is idempotent and order-independent, so a full replay converges).
-func loadDrive(ctx context.Context, c *apiclient.Client, mgr *client.Manager, spaceID string) (*crdt.Drive, []protocol.EncryptedChange, error) {
+func loadDrive(ctx context.Context, c *apiclient.Client, mgr *client.Manager, spaceID string) (*vaultcrdt.Drive, []protocol.EncryptedChange, error) {
 	changes, err := c.Changes(ctx, spaceID)
 	if err != nil {
 		return nil, nil, err
 	}
-	decoded, err := statesync.DecodeAllChanges[crdt.DriveChange](mgr, changes)
+	decoded, err := statesync.DecodeAllChanges[vaultcrdt.DriveChange](mgr, changes)
 	if err != nil {
 		return nil, nil, err
 	}
-	d := crdt.NewDrive()
+	d := vaultcrdt.NewDrive()
 	d.Apply(decoded...)
 	return d, changes, nil
 }

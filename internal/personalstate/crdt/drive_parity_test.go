@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultcrdt"
 )
 
 // driveWire is a terse builder for one drive change's wire JSON.
@@ -47,13 +47,13 @@ func driveWire(kind string, op int, path, blob string, size, mtime int64, meta s
 func driveVectors(t *testing.T) vectorFile {
 	t.Helper()
 	put := func(path, blob string, at uint64, writer string, baseAt uint64, baseBy string) string {
-		return driveWire(crdt.KindDrive, 0, path, blob, 100, 1_700_000_000, "", at, writer, baseAt, baseBy)
+		return driveWire(vaultcrdt.KindDrive, 0, path, blob, 100, 1_700_000_000, "", at, writer, baseAt, baseBy)
 	}
 	putMeta := func(path, blob, meta string, at uint64, writer string, baseAt uint64, baseBy string) string {
-		return driveWire(crdt.KindDrive, 0, path, blob, 100, 1_700_000_000, meta, at, writer, baseAt, baseBy)
+		return driveWire(vaultcrdt.KindDrive, 0, path, blob, 100, 1_700_000_000, meta, at, writer, baseAt, baseBy)
 	}
 	del := func(path string, at uint64, writer string) string {
-		return driveWire(crdt.KindDrive, 1, path, "", 0, 0, "", at, writer, 0, "")
+		return driveWire(vaultcrdt.KindDrive, 1, path, "", 0, 0, "", at, writer, 0, "")
 	}
 	photoMeta := fmt.Sprintf(`"mime":"image/jpeg","plaintext_hash":%q,"taken_at":1700000000,"width":4000,"height":3000,"thumbnail":%q,"sidecar":%q`,
 		vecBlob("1a"), vecBlob("e1"), vecBlob("f1"))
@@ -103,13 +103,13 @@ func driveVectors(t *testing.T) vectorFile {
 		{"malformed-changes-are-skipped", []string{
 			put("Docs/a.txt", vecBlob("a1"), 1, "w1", 0, ""),
 			put("Docs/b.txt", "not-a-blob", 2, "w1", 0, ""),
-			driveWire(crdt.KindDrive, 1, "Docs/a.txt", vecBlob("b2"), 0, 0, "", 3, "w1", 0, ""),         // delete carries a blob
-			driveWire(crdt.KindDrive, 1, "Docs/a.txt", "", 0, 0, `"mime":"text/plain"`, 4, "w1", 0, ""), // delete carries metadata
-			putMeta("Docs/c.txt", vecBlob("c3"), `"thumbnail":"blake3:short"`, 5, "w1", 0, ""),          // malformed thumbnail id
-			putMeta("Docs/d.txt", vecBlob("d4"), `"taken_at":-1`, 6, "w1", 0, ""),                       // negative capture time
-			driveWire(crdt.KindDrive, 0, "/", vecBlob("e5"), 1, 1, "", 7, "w1", 0, ""),                  // empty once normalised
-			driveWire(crdt.KindDrive, 0, "Docs/e.txt", vecBlob("e5"), 1, 1, "", 8, "", 0, ""),           // no writer
-			driveWire(crdt.KindDrive, 9, "Docs/f.txt", "", 0, 0, "", 50, "w1", 0, ""),                   // unknown op
+			driveWire(vaultcrdt.KindDrive, 1, "Docs/a.txt", vecBlob("b2"), 0, 0, "", 3, "w1", 0, ""),         // delete carries a blob
+			driveWire(vaultcrdt.KindDrive, 1, "Docs/a.txt", "", 0, 0, `"mime":"text/plain"`, 4, "w1", 0, ""), // delete carries metadata
+			putMeta("Docs/c.txt", vecBlob("c3"), `"thumbnail":"blake3:short"`, 5, "w1", 0, ""),               // malformed thumbnail id
+			putMeta("Docs/d.txt", vecBlob("d4"), `"taken_at":-1`, 6, "w1", 0, ""),                            // negative capture time
+			driveWire(vaultcrdt.KindDrive, 0, "/", vecBlob("e5"), 1, 1, "", 7, "w1", 0, ""),                  // empty once normalised
+			driveWire(vaultcrdt.KindDrive, 0, "Docs/e.txt", vecBlob("e5"), 1, 1, "", 8, "", 0, ""),           // no writer
+			driveWire(vaultcrdt.KindDrive, 9, "Docs/f.txt", "", 0, 0, "", 50, "w1", 0, ""),                   // unknown op
 		}},
 		{"counter-poison-saturates-at-maxuint64", []string{
 			put("Docs/a.txt", vecBlob("a1"), maxU64, "w1", 0, ""),
@@ -132,9 +132,9 @@ func driveVectors(t *testing.T) vectorFile {
 
 func foldDrive(t *testing.T, v wireVector) (string, string) {
 	t.Helper()
-	d := crdt.NewDrive()
+	d := vaultcrdt.NewDrive()
 	for _, r := range v.Changes {
-		var c crdt.DriveChange
+		var c vaultcrdt.DriveChange
 		mustUnmarshal(t, r, &c)
 		d.Apply(c)
 	}
@@ -173,13 +173,13 @@ func TestDriveVectorsPinTheADR0113Reads(t *testing.T) {
 	for _, v := range vf.Vectors {
 		byName[v.Name] = v
 	}
-	fold := func(name string) *crdt.Drive {
+	fold := func(name string) *vaultcrdt.Drive {
 		t.Helper()
 		v, ok := byName[name]
 		if !ok {
 			t.Fatalf("vector %q missing", name)
 		}
-		d, err := crdt.DriveFromSnapshot([]byte(v.Snapshot))
+		d, err := vaultcrdt.DriveFromSnapshot([]byte(v.Snapshot))
 		if err != nil {
 			t.Fatal(err)
 		}

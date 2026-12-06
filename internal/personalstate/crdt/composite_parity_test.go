@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/vaultcrdt"
 	"github.com/rarebit-one/heyarr-core/internal/testutil"
 )
 
@@ -42,9 +43,9 @@ const compositeNote = "Cross-language parity vectors for the ADR-0113 §6 compos
 // compositeDriveState folds drive changes given as wire JSON and returns the drive's snapshot.
 func compositeDriveState(t *testing.T, wire ...string) string {
 	t.Helper()
-	d := crdt.NewDrive()
+	d := vaultcrdt.NewDrive()
 	for _, w := range wire {
-		var c crdt.DriveChange
+		var c vaultcrdt.DriveChange
 		if err := json.Unmarshal([]byte(w), &c); err != nil {
 			t.Fatal(err)
 		}
@@ -60,9 +61,9 @@ func compositeDriveState(t *testing.T, wire ...string) string {
 // compositeAlbumState folds album changes given as wire JSON and returns their snapshot.
 func compositeAlbumState(t *testing.T, wire ...string) string {
 	t.Helper()
-	a := crdt.NewAlbums()
+	a := vaultcrdt.NewAlbums()
 	for _, w := range wire {
-		var c crdt.AlbumChange
+		var c vaultcrdt.AlbumChange
 		if err := json.Unmarshal([]byte(w), &c); err != nil {
 			t.Fatal(err)
 		}
@@ -79,8 +80,8 @@ func TestCompositeParityVectors(t *testing.T) {
 	// A path with characters encoding/json escapes ('&', '<'), so a port pins that
 	// the embedded state is carried byte-for-byte, not re-encoded.
 	drive := compositeDriveState(t,
-		driveWire(crdt.KindDrive, 0, "Docs/a&b <draft>.txt", vecBlob("a1"), 100, 1_700_000_000, "", 1, "w1", 0, ""),
-		driveWire(crdt.KindDrive, 0, "Photos/x.jpg", vecBlob("b2"), 2048, 1_700_000_100,
+		driveWire(vaultcrdt.KindDrive, 0, "Docs/a&b <draft>.txt", vecBlob("a1"), 100, 1_700_000_000, "", 1, "w1", 0, ""),
+		driveWire(vaultcrdt.KindDrive, 0, "Photos/x.jpg", vecBlob("b2"), 2048, 1_700_000_100,
 			`"mime":"image/jpeg","thumbnail":"`+vecBlob("e1")+`"`, 2, "w2", 0, ""),
 	)
 	albumCreate := `{"k":"album","op":0,"album_id":"alb","title":"Trip","at":3,"writer":"w3","base":{}}`
@@ -96,15 +97,15 @@ func TestCompositeParityVectors(t *testing.T) {
 	}{
 		{
 			"a-drive-writer-carries-albums-and-policy-verbatim",
-			map[string]string{crdt.KindDrive: drive},
+			map[string]string{vaultcrdt.KindDrive: drive},
 			[]string{policy, futureOp, albumCreate},
 		},
 		{
 			"a-writer-that-folds-drive-and-albums",
-			map[string]string{crdt.KindDrive: drive, crdt.KindAlbum: albums},
+			map[string]string{vaultcrdt.KindDrive: drive, vaultcrdt.KindAlbum: albums},
 			[]string{newerKind, policy},
 		},
-		{"nothing-left-unfolded", map[string]string{crdt.KindDrive: drive}, []string{}},
+		{"nothing-left-unfolded", map[string]string{vaultcrdt.KindDrive: drive}, []string{}},
 		{"only-verbatim", map[string]string{}, []string{futureOp, policy}},
 	}
 
@@ -153,14 +154,14 @@ func TestCompositeParityVectors(t *testing.T) {
 // snapshot would read as an empty state (unknown fields are ignored) and hide
 // what compaction removed, so every single-kind reader refuses it.
 func TestASingleKindReaderRefusesAComposite(t *testing.T) {
-	snap, err := crdt.Composite{States: map[string][]byte{crdt.KindDrive: []byte(`{"entries":[],"counter":0}`)}}.Snapshot()
+	snap, err := crdt.Composite{States: map[string][]byte{vaultcrdt.KindDrive: []byte(`{"entries":[],"counter":0}`)}}.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := crdt.DriveFromSnapshot(snap); err == nil {
+	if _, err := vaultcrdt.DriveFromSnapshot(snap); err == nil {
 		t.Error("DriveFromSnapshot read a composite")
 	}
-	if _, err := crdt.AlbumsFromSnapshot(snap); err == nil {
+	if _, err := vaultcrdt.AlbumsFromSnapshot(snap); err == nil {
 		t.Error("AlbumsFromSnapshot read a composite")
 	}
 	if _, err := crdt.FromSnapshot(snap); err == nil {
@@ -179,7 +180,7 @@ func TestASingleKindReaderRefusesAComposite(t *testing.T) {
 // composite of another version.
 func TestACompositeRefusesWhatItCannotCarry(t *testing.T) {
 	for name, c := range map[string]crdt.Composite{
-		"not-json":   {States: map[string][]byte{crdt.KindDrive: []byte("{")}},
+		"not-json":   {States: map[string][]byte{vaultcrdt.KindDrive: []byte("{")}},
 		"no-kind":    {States: map[string][]byte{"": []byte("{}")}},
 		"nested-tag": {States: map[string][]byte{crdt.KindComposite: []byte("{}")}},
 	} {

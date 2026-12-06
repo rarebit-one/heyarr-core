@@ -12,7 +12,7 @@ package crdt
 // position is a single SCALAR per publication, and the intent of two concurrent
 // updates is "wherever I read to LAST", not "keep both". So the lattice is a
 // per-key LWW register: a map from publication id to the record with the greatest
-// [posKey] anyone has written, and the whole map merges elementwise by that max.
+// [PosKey] anyone has written, and the whole map merges elementwise by that max.
 //
 // A max-register is a semilattice: elementwise maximum is commutative,
 // associative, and idempotent, so Apply and [MergeReadingPositions] converge to a
@@ -21,7 +21,7 @@ package crdt
 //
 // # Ordering without a coordinator
 //
-// The winner is the greatest [posKey] = (At, Writer), a total order every device
+// The winner is the greatest [PosKey] = (At, Writer), a total order every device
 // computes identically: a Lamport `At` counter dominates (a write made after
 // observing another sorts later), and a globally-unique `Writer` tag (a UUIDv7
 // minted per write) breaks a concurrent tie the same way on every replica. A
@@ -39,20 +39,20 @@ import (
 )
 
 // PosTag is the globally unique identity of a single position write (a UUIDv7),
-// used only as the deterministic tie-break in the [posKey] total order.
+// used only as the deterministic tie-break in the [PosKey] total order.
 type PosTag string
 
-// posKey is the total-order key a write carries: a Lamport counter with the
+// PosKey is the total-order key a write carries: a Lamport counter with the
 // write's PosTag as tie-break. (At, Writer) is a total order every device
 // computes identically — no wall clock, no coordinator.
-type posKey struct {
+type PosKey struct {
 	At     uint64
 	Writer PosTag
 }
 
-// greater reports whether k sorts AFTER other under (At, Writer) — the direction
+// Greater reports whether k sorts AFTER other under (At, Writer) — the direction
 // a max-register joins on (the later write wins).
-func (k posKey) greater(other posKey) bool {
+func (k PosKey) Greater(other PosKey) bool {
 	if k.At != other.At {
 		return k.At > other.At
 	}
@@ -77,18 +77,18 @@ type PositionChange struct {
 // posRecord is the payload stored against a publication id.
 type posRecord struct {
 	position string
-	key      posKey
+	key      PosKey
 }
 
 // laterRecord is the lattice join for two writes to the SAME publication: the one
-// with the greater posKey wins. A fully-tied key (same At AND Writer — impossible
+// with the greater PosKey wins. A fully-tied key (same At AND Writer — impossible
 // from a real UUIDv7, craftable by a malicious device) is broken by the position
 // string, so the join is a total order and every replica settles identically.
 func laterRecord(a, b posRecord) posRecord {
-	if a.key.greater(b.key) {
+	if a.key.Greater(b.key) {
 		return a
 	}
-	if b.key.greater(a.key) {
+	if b.key.Greater(a.key) {
 		return b
 	}
 	// Keys are equal: deterministic tie-break on the position value itself.
@@ -119,7 +119,9 @@ func NewReadingPositions() *ReadingPositions {
 	return &ReadingPositions{positions: make(map[string]posRecord)}
 }
 
-func newPosTag() PosTag {
+// NewPosTag mints a fresh write identity (a UUIDv7) for the [PosKey] tie-break.
+// The vault drive and album kinds (personalstate/vaultcrdt) mint theirs here too.
+func NewPosTag() PosTag {
 	return PosTag(uuid.Must(uuid.NewV7()).String())
 }
 
@@ -136,7 +138,7 @@ func (r *ReadingPositions) Set(pubID, position string) PositionChange {
 	if r.counter < math.MaxUint64 {
 		r.counter++
 	}
-	c := PositionChange{PubID: pubID, Position: position, At: r.counter, Writer: newPosTag()}
+	c := PositionChange{PubID: pubID, Position: position, At: r.counter, Writer: NewPosTag()}
 	r.applyOne(c)
 	return c
 }
@@ -150,7 +152,7 @@ func (r *ReadingPositions) Apply(changes ...PositionChange) {
 }
 
 func (r *ReadingPositions) applyOne(c PositionChange) {
-	rec := posRecord{position: c.Position, key: posKey{At: c.At, Writer: c.Writer}}
+	rec := posRecord{position: c.Position, key: PosKey{At: c.At, Writer: c.Writer}}
 	if existing, ok := r.positions[c.PubID]; ok {
 		rec = laterRecord(existing, rec)
 	}

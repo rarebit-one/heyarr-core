@@ -1,4 +1,4 @@
-package crdt
+package vaultcrdt
 
 // drive_snapshot.go serialises a materialised [Drive] and reconstructs it (§44):
 // the whole path-keyed map at a causal point — every path's accumulated write set
@@ -8,15 +8,17 @@ package crdt
 // snapshot to byte-identical output, safe to content-address (ADR-0095, ADR-0021).
 //
 // The drive snapshot is bridged for replication (W2/#538): the statesync snapshot
-// bridge was generalised behind a { Snapshot() ([]byte, error) } interface, and
-// statesync.EncodeDriveSnapshot / DecodeDriveSnapshot pin it to *Drive — the drive
-// counterparts of the playlist EncodeSnapshot / DecodeSnapshot. Drive CHANGES
-// already ride the generic change bridge (statesync.EncodeChange[DriveChange]).
+// bridge was generalised behind a { Snapshot() ([]byte, error) } interface, and a
+// drive rides statesync.EncodeSnapshotOf / DecodeSnapshotWith(DriveFromSnapshot)
+// directly — the counterparts of the playlist EncodeSnapshot / DecodeSnapshot.
+// Drive CHANGES already ride the generic change bridge (statesync.EncodeChange[DriveChange]).
 
 import (
 	"encoding/json"
 	"fmt"
 	"sort"
+
+	"github.com/rarebit-one/heyarr-core/internal/personalstate/crdt"
 )
 
 type driveValueSnapshot struct {
@@ -26,17 +28,17 @@ type driveValueSnapshot struct {
 	// DriveMeta sits inline and omits zero fields, so a drive without metadata
 	// snapshots to the bytes it did before ADR-0113.
 	DriveMeta
-	At       uint64 `json:"at"`
-	Writer   PosTag `json:"writer"`
-	BaseAt   uint64 `json:"baseAt,omitempty"`
-	BaseWrit PosTag `json:"baseBy,omitempty"`
+	At       uint64      `json:"at"`
+	Writer   crdt.PosTag `json:"writer"`
+	BaseAt   uint64      `json:"baseAt,omitempty"`
+	BaseWrit crdt.PosTag `json:"baseBy,omitempty"`
 }
 
 type driveEntrySnapshot struct {
 	Path   string               `json:"path"`
 	Writes []driveValueSnapshot `json:"writes"`
 	DelAt  uint64               `json:"delAt,omitempty"`
-	DelBy  PosTag               `json:"delBy,omitempty"`
+	DelBy  crdt.PosTag          `json:"delBy,omitempty"`
 }
 
 type driveSnapshot struct {
@@ -77,7 +79,7 @@ func (d *Drive) Snapshot() ([]byte, error) {
 // AFTER the snapshot's causal point yields the same drive as replaying the whole
 // log, because the map is a semilattice and a snapshot is a partial fold.
 func DriveFromSnapshot(b []byte) (*Drive, error) {
-	if err := refuseComposite(b); err != nil {
+	if err := crdt.RefuseComposite(b); err != nil {
 		return nil, err
 	}
 	var snap driveSnapshot
@@ -86,10 +88,10 @@ func DriveFromSnapshot(b []byte) (*Drive, error) {
 	}
 	d := NewDrive()
 	for _, e := range snap.Entries {
-		rec := driveRecord{values: make(map[posKey]driveValue, len(e.Writes)), delKey: posKey{At: e.DelAt, Writer: e.DelBy}}
+		rec := driveRecord{values: make(map[crdt.PosKey]driveValue, len(e.Writes)), delKey: crdt.PosKey{At: e.DelAt, Writer: e.DelBy}}
 		for _, w := range e.Writes {
-			k := posKey{At: w.At, Writer: w.Writer}
-			rec.values[k] = driveValue{Blob: w.Blob, Size: w.Size, MTime: w.MTime, Meta: w.DriveMeta, key: k, base: posKey{At: w.BaseAt, Writer: w.BaseWrit}}
+			k := crdt.PosKey{At: w.At, Writer: w.Writer}
+			rec.values[k] = driveValue{Blob: w.Blob, Size: w.Size, MTime: w.MTime, Meta: w.DriveMeta, key: k, base: crdt.PosKey{At: w.BaseAt, Writer: w.BaseWrit}}
 		}
 		d.entries[e.Path] = rec
 	}
