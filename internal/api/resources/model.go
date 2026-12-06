@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
+	"github.com/rarebit-one/heyarr-core/internal/api/trust"
 )
 
 // The wire types.
@@ -101,82 +102,9 @@ type LibraryRoot struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-// Peer is a node in the instance.
-//
-// PublicKey is the peer's Ed25519 identity, rendered as "ed25519:<hex>" — the
-// same algorithm-prefixed shape as a blob digest, so the two are not mistaken
-// for each other in a terminal. It is null for a peer that has not established
-// an identity yet (M4-03).
-//
-// It is a PUBLIC key and is safe here by construction: the private half lives
-// in a 0600 file in the data directory and is never read by the API layer at
-// all. An operator enrolling this node at another site needs a value to copy,
-// and "read it out of SQLite" is not an answer.
-type Peer struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Site      string    `json:"site"`
-	Mode      string    `json:"mode"`
-	Endpoint  *string   `json:"endpoint"`
-	PublicKey *string   `json:"public_key"`
-	IsSelf    bool      `json:"is_self"`
-	CreatedAt time.Time `json:"created_at"`
-	// EnrolledAt is when this peer was admitted to the fabric (M4-04). For the
-	// self peer it equals CreatedAt; for anything else it is the moment an
-	// operator pinned its key. Revocation is deletion (ADR-0012), so a peer
-	// removed and re-enrolled has a NEW id and a new enrolled_at — which is
-	// what makes this field the answer to "has membership changed?" rather
-	// than a duplicate of created_at.
-	EnrolledAt time.Time `json:"enrolled_at"`
-	// Health is reachability: unknown, reachable or unreachable (§31, §32,
-	// M4-10). It is observed rather than declared — a peer is reachable
-	// because it answered something recently, not because it said so — and
-	// unreachable means silence past the window rather than a failed request.
-	Health string `json:"health"`
-	// LastSeenAt is when this peer last answered anything, or null if it never
-	// has. It ships beside Health rather than instead of it because
-	// "unreachable" alone is a status nobody can act on: it does not say
-	// whether to go and reboot something or to wait twenty seconds. Same
-	// argument as PlacementVerdict.Missing.
-	LastSeenAt *time.Time `json:"last_seen_at"`
-	// Snapshot is the peer's materialised catalog snapshot (§52, M4-13), or
-	// null when this controller has never issued it one.
-	//
-	// Explicitly null rather than an omitted key, and explicitly null rather
-	// than a zero object. "This peer holds a snapshot of an empty library" and
-	// "this peer holds no snapshot" are different answers — in Milestone 7 one
-	// means the library is empty and the other means the peer cannot help you
-	// — and a client that had to distinguish them by inspecting a row count
-	// would eventually get it wrong during an outage, which is the only time
-	// it matters.
-	Snapshot *PeerSnapshot `json:"snapshot"`
-}
-
-// PeerSnapshot is what a peer's catalog snapshot is a fact ABOUT: which
-// controller, which version, and how old (§52, §53).
-//
-// Age ships computed rather than left to the client. A client subtracting
-// generated_at from its own clock is a client reporting staleness against a
-// clock that is not the controller's — and §53's "conservative rather than
-// unavailable" turns on that number being right.
-type PeerSnapshot struct {
-	// ControllerID is the controller whose catalogue this snapshot is of.
-	ControllerID string `json:"controller_id"`
-	// Version increases monotonically for this peer.
-	Version int64 `json:"version"`
-	// GeneratedAt is when the controller read the catalogue.
-	GeneratedAt time.Time `json:"generated_at"`
-	// Kind is "full" or "incremental" — which path produced this one.
-	Kind string `json:"kind"`
-	// Rows is how many rows it carries, across every covered table.
-	Rows int64 `json:"rows"`
-	// ContentDigest fingerprints the contents, so two snapshots can be
-	// compared without shipping either.
-	ContentDigest string `json:"content_digest"`
-	// AgeSeconds is how old the snapshot is, measured against the
-	// controller's clock.
-	AgeSeconds float64 `json:"age_seconds"`
-}
+// Peer is the peer list's wire shape, owned by internal/api/trust, which
+// serves the peer-membership routes for both services (#954).
+type Peer = trust.Peer
 
 // Replica is one peer's holding of one blob (§8).
 //
@@ -256,30 +184,9 @@ type IdentityUser struct {
 	EnrolledAt            time.Time `json:"enrolled_at"`
 }
 
-// IdentityDevice is a device key a user has vouched for (§40, ADR-0048). The
-// admitting op token is deliberately NOT on the wire: authentication evaluates
-// the presented op live against the identity's op log rather than trusting a
-// stored copy, so the stored token is an implementation detail, not a field a
-// client reads — but WHO admitted the device is (ADR-0068): AdmittedBy is the
-// signer of its admitting op (the genesis key, or a member device's key) and
-// AdmittingOp is that op's hash, what the device cites as its own admission.
-// EncryptionKey is the X25519 key the admission bound, the recipient a space
-// key is wrapped for (ADR-0049) — what an operator revoking the device needs
-// to re-key its spaces. RevokedAt is set once revoked (by the admin, or by a
-// member's remove op); the row is kept so a re-presented op for a revoked key
-// is refused rather than silently re-enrolled.
-type IdentityDevice struct {
-	ID            string     `json:"id"`
-	UserID        string     `json:"user_id"`
-	DeviceKey     string     `json:"device_key"`
-	EncryptionKey string     `json:"encryption_key,omitempty"`
-	Name          string     `json:"name"`
-	AdmittedBy    string     `json:"admitted_by"`
-	AdmittingOp   string     `json:"admitting_op"`
-	EnrolledAt    time.Time  `json:"enrolled_at"`
-	ExpiresAt     time.Time  `json:"expires_at"`
-	RevokedAt     *time.Time `json:"revoked_at"`
-}
+// IdentityDevice is the device wire shape, owned by internal/api/trust beside
+// the device tombstone it shares with Mnemosyne (#954).
+type IdentityDevice = trust.IdentityDevice
 
 // ---------------------------------------------------------------------------
 // Scanning helpers

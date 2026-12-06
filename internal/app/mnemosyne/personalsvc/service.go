@@ -14,7 +14,7 @@ import (
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
 	personalstateapi "github.com/rarebit-one/heyarr-core/internal/api/personalstate"
-	"github.com/rarebit-one/heyarr-core/internal/api/resources"
+	"github.com/rarebit-one/heyarr-core/internal/api/trust"
 	"github.com/rarebit-one/heyarr-core/internal/api/vaultblob"
 	"github.com/rarebit-one/heyarr-core/internal/api/vaultplacement"
 	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
@@ -147,28 +147,23 @@ func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
 	return []httpapi.MountFunc{vaultBlobHandler.Mount, vaultPlacementHandler.Mount}, nil
 }
 
-// peersAPI builds the resource API with only what the peer-membership routes
-// need (#762). Only MountPeers and MountDeviceRevocation (#914) are ever
-// mounted from the value it returns.
+// peersAPI builds the trust routes (internal/api/trust): the peer-membership
+// routes (#762) and the device tombstone (#914), the same handlers heyarr's
+// resource API mounts in its own table (#954).
 //
-// It is deliberately not heyarr's resource API: that builds the provider
-// registry, validates download paths and mints the renderer secret, none of
-// which a node with no library has any use for. What the peer routes need is
-// the membership store (enrolment and revocation), the job queue (reconcile on
-// demand, and cancelling the transfers queued to a removed peer), the event log
-// and the token store the constructor insists on, and the catalog for the
-// snapshot state `peers show` reports. The device tombstone needs only the
-// identity store.
-func peersAPI(d service.RouteDeps) (*resources.API, error) {
-	api, err := resources.New(resources.Options{
+// It is deliberately not heyarr's resource API, which carries the library, the
+// render route and the playback machinery a node with no library has no use
+// for. What the peer routes need is the membership store (enrolment and
+// revocation), the job queue (reconcile on demand, and cancelling the transfers
+// queued to a removed peer) and the catalog for the snapshot state `peers show`
+// reports. The device tombstone needs only the identity store.
+func peersAPI(d service.RouteDeps) (*trust.API, error) {
+	api, err := trust.New(trust.Options{
 		DB:         d.DB,
 		Jobs:       d.Queue,
-		Events:     d.Events,
-		Tokens:     d.Tokens,
 		Catalog:    d.Catalog,
 		Membership: d.Members,
 		Identities: d.Identities,
-		SelfPeerID: d.SelfPeerID,
 		Logger:     d.Log,
 	})
 	if err != nil {

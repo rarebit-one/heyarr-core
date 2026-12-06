@@ -1,17 +1,21 @@
-package resources
+package trust
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/endpoint"
 	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
+	"github.com/rarebit-one/heyarr-core/internal/api/paging"
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
@@ -341,4 +345,235 @@ func (a *API) failMembership(w http.ResponseWriter, r *http.Request, err error) 
 	default:
 		a.fail(w, r, "peer", err)
 	}
+}
+
+// Peer is a node in the instance.
+//
+// PublicKey is the peer's Ed25519 identity, rendered as "ed25519:<hex>" — the
+// same algorithm-prefixed shape as a blob digest, so the two are not mistaken
+// for each other in a terminal. It is null for a peer that has not established
+// an identity yet (M4-03).
+//
+// It is a PUBLIC key and is safe here by construction: the private half lives
+// in a 0600 file in the data directory and is never read by the API layer at
+// all. An operator enrolling this node at another site needs a value to copy,
+// and "read it out of SQLite" is not an answer.
+type Peer struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Site      string    `json:"site"`
+	Mode      string    `json:"mode"`
+	Endpoint  *string   `json:"endpoint"`
+	PublicKey *string   `json:"public_key"`
+	IsSelf    bool      `json:"is_self"`
+	CreatedAt time.Time `json:"created_at"`
+	// EnrolledAt is when this peer was admitted to the fabric (M4-04). For the
+	// self peer it equals CreatedAt; for anything else it is the moment an
+	// operator pinned its key. Revocation is deletion (ADR-0012), so a peer
+	// removed and re-enrolled has a NEW id and a new enrolled_at — which is
+	// what makes this field the answer to "has membership changed?" rather
+	// than a duplicate of created_at.
+	EnrolledAt time.Time `json:"enrolled_at"`
+	// Health is reachability: unknown, reachable or unreachable (§31, §32,
+	// M4-10). It is observed rather than declared — a peer is reachable
+	// because it answered something recently, not because it said so — and
+	// unreachable means silence past the window rather than a failed request.
+	Health string `json:"health"`
+	// LastSeenAt is when this peer last answered anything, or null if it never
+	// has. It ships beside Health rather than instead of it because
+	// "unreachable" alone is a status nobody can act on: it does not say
+	// whether to go and reboot something or to wait twenty seconds. Same
+	// argument as PlacementVerdict.Missing.
+	LastSeenAt *time.Time `json:"last_seen_at"`
+	// Snapshot is the peer's materialised catalog snapshot (§52, M4-13), or
+	// null when this controller has never issued it one.
+	//
+	// Explicitly null rather than an omitted key, and explicitly null rather
+	// than a zero object. "This peer holds a snapshot of an empty library" and
+	// "this peer holds no snapshot" are different answers — in Milestone 7 one
+	// means the library is empty and the other means the peer cannot help you
+	// — and a client that had to distinguish them by inspecting a row count
+	// would eventually get it wrong during an outage, which is the only time
+	// it matters.
+	Snapshot *PeerSnapshot `json:"snapshot"`
+}
+
+// PeerSnapshot is what a peer's catalog snapshot is a fact ABOUT: which
+// controller, which version, and how old (§52, §53).
+//
+// Age ships computed rather than left to the client. A client subtracting
+// generated_at from its own clock is a client reporting staleness against a
+// clock that is not the controller's — and §53's "conservative rather than
+// unavailable" turns on that number being right.
+type PeerSnapshot struct {
+	// ControllerID is the controller whose catalogue this snapshot is of.
+	ControllerID string `json:"controller_id"`
+	// Version increases monotonically for this peer.
+	Version int64 `json:"version"`
+	// GeneratedAt is when the controller read the catalogue.
+	GeneratedAt time.Time `json:"generated_at"`
+	// Kind is "full" or "incremental" — which path produced this one.
+	Kind string `json:"kind"`
+	// Rows is how many rows it carries, across every covered table.
+	Rows int64 `json:"rows"`
+	// ContentDigest fingerprints the contents, so two snapshots can be
+	// compared without shipping either.
+	ContentDigest string `json:"content_digest"`
+	// AgeSeconds is how old the snapshot is, measured against the
+	// controller's clock.
+	AgeSeconds float64 `json:"age_seconds"`
+}
+
+const peerColumns = `id, name, site, mode, endpoint, public_key, is_self, created_at, enrolled_at, health, last_seen_at`
+
+func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
+	var p Peer
+	var endpoint sql.NullString
+	var publicKey []byte
+	var isSelf int
+	var created string
+	var enrolled sql.NullString
+	var lastSeen sql.NullString
+	if err := row.Scan(&p.ID, &p.Name, &p.Site, &p.Mode, &endpoint, &publicKey, &isSelf,
+		&created, &enrolled, &p.Health, &lastSeen); err != nil {
+		return Peer{}, err
+	}
+	// Reachability comes from the stored column rather than being re-derived
+	// here from last_seen_at: the API and a peer.health_changed event must not
+	// be able to disagree about the same peer (M4-10).
+	p.LastSeenAt = parseNullTime(lastSeen)
+	p.Endpoint = nullString(endpoint)
+	// Rendered, not raw. The column is a BLOB and JSON would base64 it into
+	// something an operator cannot compare by eye with what the other site
+	// shows them; the prefix says which algorithm produced it (ADR-0012).
+	if len(publicKey) > 0 {
+		rendered := identity.FormatPublicKey(publicKey)
+		p.PublicKey = &rendered
+	}
+	p.IsSelf = isSelf == 1
+	p.CreatedAt = parseTime(created)
+	// A row written before 00020 has no enrolment time of its own. Falling
+	// back to created_at is right rather than lenient: for a peer that predates
+	// the column, the row appearing IS when it was admitted.
+	p.EnrolledAt = p.CreatedAt
+	if enrolled.Valid {
+		p.EnrolledAt = parseTime(enrolled.String)
+	}
+	return p, nil
+}
+
+// listPeers pages by name, which is unique.
+//
+// There is exactly one peer in Milestone 1 and this is a paginated collection
+// anyway (ADR-0010): a client written against a single-object response would
+// have to be rewritten for Milestone 4, and every such rewrite is a client that
+// silently keeps showing one peer instead.
+func (a *API) listPeers(w http.ResponseWriter, r *http.Request) {
+	q, err := paging.Parse(r, "peers", 1, paging.MaxLimit)
+	if err != nil {
+		httpapi.Fail(w, r, problem.BadRequest(err.Error()))
+		return
+	}
+
+	where := []string{"1 = 1"}
+	args := []any{}
+	if v, err := paging.OneOf(r, "mode", "full", "partial", "cache", "archive", "compute"); err != nil {
+		httpapi.Fail(w, r, problem.BadRequest(err.Error()))
+		return
+	} else if v != "" {
+		where = append(where, "mode = ?")
+		args = append(args, v)
+	}
+	if q.Cursor != nil {
+		where = append(where, "name > ?")
+		args = append(args, q.Cursor[0])
+	}
+	args = append(args, q.Limit+1)
+
+	//nolint:gosec // the query is assembled only from the literal fragments above; every value is bound
+	stmt := `SELECT ` + peerColumns + ` FROM peers WHERE ` + strings.Join(where, " AND ") +
+		` ORDER BY name ASC LIMIT ?`
+
+	rows, err := a.reader.QueryContext(r.Context(), stmt, args...)
+	if err != nil {
+		a.fail(w, r, "peer", err)
+		return
+	}
+	defer func() { _ = rows.Close() }()
+
+	var peers []Peer
+	for rows.Next() {
+		p, err := scanPeer(rows)
+		if err != nil {
+			a.fail(w, r, "peer", err)
+			return
+		}
+		peers = append(peers, p)
+	}
+	if err := rows.Err(); err != nil {
+		a.fail(w, r, "peer", err)
+		return
+	}
+	// The snapshot state (§52, M4-13) is attached after the page is scanned,
+	// in one query rather than one per row.
+	if peers, err = a.attachSnapshots(r.Context(), peers); err != nil {
+		a.fail(w, r, "peer", err)
+		return
+	}
+	a.write(w, r, http.StatusOK, paging.NewPage(peers, q.Limit,
+		func(x Peer) []string { return []string{x.Name} }, "peers"))
+}
+
+// maxRequestBody bounds what a client may send to a write endpoint, as the
+// resource API bounds it: every body here is a handful of short fields, and an
+// unbounded json.Decode on a request body is a memory exhaustion primitive.
+const maxRequestBody = 1 << 20
+
+// decodeOr400 decodes the request body into v with httpapi.DecodeJSON's
+// strictness and the size bound above. When it cannot, it has already answered
+// with a 400 naming what was wrong, and the handler returns.
+func decodeOr400(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := httpapi.DecodeJSON(w, r, v, maxRequestBody); err != nil {
+		httpapi.Fail(w, r, problem.BadRequest(err.Error()))
+		return false
+	}
+	return true
+}
+
+// required checks a mandatory string field.
+func required(name, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%s is required", name)
+	}
+	return nil
+}
+
+// timeFormat is how every timestamp is stored (ADR-0017).
+const timeFormat = time.RFC3339Nano
+
+// parseTime reads a stored timestamp. A value that will not parse is a corrupt
+// row rather than a client error, and the zero time makes that visible in the
+// response instead of failing the whole request.
+func parseTime(s string) time.Time {
+	t, err := time.Parse(timeFormat, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.UTC()
+}
+
+func parseNullTime(ns sql.NullString) *time.Time {
+	if !ns.Valid || ns.String == "" {
+		return nil
+	}
+	t := parseTime(ns.String)
+	return &t
+}
+
+func nullString(ns sql.NullString) *string {
+	if !ns.Valid {
+		return nil
+	}
+	s := ns.String
+	return &s
 }
