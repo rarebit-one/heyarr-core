@@ -442,11 +442,14 @@ func (c *Catalog) ClearUnreferenced(ctx context.Context, hashes []hashing.Hash) 
 
 // Reclaim removes the catalog's record of a blob and emits blob.reclaimed.
 //
-// The DELETE is the refcount check, not a consequence of it. assets.blob_hash
-// is ON DELETE RESTRICT, so a blob any asset still points at cannot be removed
-// here however wrong the caller's arithmetic was — the database refuses and the
-// bytes stay. That redundancy is deliberate: every other bug in this system
-// costs a re-run, and this one costs the operator their content.
+// A tracked blob is re-checked first, in this transaction (wantedAtReclaim): a
+// pin, a taken placement or a media record that reaches it, an asset included,
+// refuses the reclaim as wanted again (#779, #958). Beneath that check,
+// assets.blob_hash is ON DELETE RESTRICT, so a blob any asset still points at
+// cannot be removed here however wrong the check or the caller's arithmetic
+// was: the database refuses and the bytes stay. That backstop is deliberate:
+// every other bug in this system costs a re-run, and this one costs the
+// operator their content.
 func (c *Catalog) Reclaim(ctx context.Context, h hashing.Hash, size int64, tracked bool, at time.Time) error {
 	hash := h.String()
 	stamp := at.UTC().Format(timestampFormat)
@@ -516,8 +519,9 @@ func (c *Catalog) Reclaim(ctx context.Context, h hashing.Hash, size int64, track
 			res, err := tx.ExecContext(ctx, `DELETE FROM blobs WHERE hash = ?`, hash)
 			if err != nil {
 				return fmt.Errorf("catalog: refusing to reclaim %s — the database rejected the "+
-					"delete, which for this table means an asset still references it "+
-					"(assets.blob_hash is ON DELETE RESTRICT): %w", hash, err)
+					"delete, which for this table means an asset references it although the "+
+					"check above found none (assets.blob_hash is ON DELETE RESTRICT, the "+
+					"backstop): %w", hash, err)
 			}
 			n, err := res.RowsAffected()
 			if err != nil {

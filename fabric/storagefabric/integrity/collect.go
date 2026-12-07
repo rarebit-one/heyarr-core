@@ -274,12 +274,16 @@ func (c *Collector) Collect(ctx context.Context, opts CollectOptions) (Collectio
 			}
 			if err := c.reclaimTracked(ctx, b.Hash, b.Size, ev.Basis == BasisReleased, now); err != nil {
 				if errors.Is(err, ErrWantedAgain) {
-					// The release this sweep read went stale before the
-					// delete: a pin or placement came back (#779).
+					// What this sweep read went stale before the delete:
+					// something came to reference the blob (a pin, a taken
+					// placement or a media record), or the release this
+					// attempt relied on no longer stands (#779). The detail
+					// names the evidence the attempt recorded, which is
+					// `released` only for a released blob.
 					out.Spared = append(out.Spared, Sparing{
 						Hash: b.Hash.String(), Size: b.Size, Reason: ReasonWantedAgain,
-						Detail: "released when the sweep read it, and wanted again before the reclaim; " +
-							"the bytes stay (ADR-0114, #779)",
+						Detail: fmt.Sprintf("unreferenced when the sweep read it (evidence basis %s), "+
+							"and wanted again before the reclaim; the bytes stay (ADR-0114, #779)", ev.Basis),
 					})
 					continue
 				}
