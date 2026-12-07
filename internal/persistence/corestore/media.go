@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/rarebit-one/heyarr-core/internal/events"
@@ -22,9 +23,10 @@ import (
 // integrity read's own query, and as hooks for the rows a reclaim or a lost
 // blob changes on the media side.
 
-// Media is the media side of the ledger. The media catalog supplies heyarr's
-// (catalog.Media); a database with no media tables passes NoMedia, which the
-// store checks rather than assumes.
+// Media is the media side of the ledger. MediaTables answers from the shared
+// chain's media tables (the media catalog's Media is that type, and a
+// Mnemosyne database on the shared chain uses it too); a database with no
+// media rows passes NoMedia, which the store checks rather than assumes.
 type Media interface {
 	// ReferencedTx reports whether a media record references blobHash, read
 	// inside tx: the transaction that is about to record a release, reclaim a
@@ -48,6 +50,17 @@ type Media interface {
 	// added to the pins and taken placements in an integrity record's
 	// reference count.
 	ReferenceCountSQL(blob string) string
+
+	// DesiredBlobsQuery is a SELECT of the canonical blob set (§19): one
+	// blob_hash column, distinct, in hash order, of every blob a live media
+	// record still accounts for (on a media node, its live assets). It is
+	// what peer convergence replicates, unioned with the pins.
+	DesiredBlobsQuery() string
+
+	// DesiredSQL is membership of that set as an SQL expression over blob,
+	// for the ensure-on-GET gate (IsBlobDesired), so the gate and the set
+	// answer out of one predicate.
+	DesiredSQL(blob string) string
 
 	// ReclaimedTx runs inside Reclaim's transaction for a tracked blob about
 	// to lose its row, and removes the media rows derived from it (on a media
@@ -100,8 +113,15 @@ func (NoMedia) ReferencedSQL(string) string { return "0" }
 // ReferenceCountSQL is zero; see ReferencedSQL.
 func (NoMedia) ReferenceCountSQL(string) string { return "0" }
 
+// DesiredBlobsQuery is empty: no media record accounts for a blob.
+func (NoMedia) DesiredBlobsQuery() string { return `SELECT '' WHERE 0` }
+
+// DesiredSQL is false; see DesiredBlobsQuery.
+func (NoMedia) DesiredSQL(string) string { return "0" }
+
 // ReclaimedTx changes nothing, after refusing a transaction that sees media
-// rows.
+// rows. It leaves any undecodable thumbnail rows of the source where they
+// are: they reference nothing, keep no bytes, and are inert.
 func (NoMedia) ReclaimedTx(ctx context.Context, tx *sql.Tx, _ *events.Log, _ string) ([]events.Event, error) {
 	return nil, refuseMediaRows(ctx, tx)
 }
@@ -113,6 +133,13 @@ func (NoMedia) MissingTx(ctx context.Context, tx *sql.Tx, _ *events.Log, _, _, _
 }
 
 var _ Media = NoMedia{}
+
+// The Store enforces the claim too (store.go): for a Media that carries the
+// no-media marker but is not NoMedia itself (a struct embedding it, possibly
+// overriding a method), it runs the row probe before every media call rather
+// than trusting the override, and under any no-media claim the integrity read
+// and the desired set probe once per read, so dry-run counts fail closed as
+// well.
 
 // ErrMediaRowsPresent is NoMedia on a database where a media table holds rows,
 // at New or inside a transaction.
@@ -132,7 +159,7 @@ const mediaTablesQuery = `
 // mediaRowProbes asks whether each media table holds a row that could be a
 // media reference: any asset, any scanned library file, a ready thumbnail.
 // This is the condition under which NoMedia's "none" could be wrong for some
-// blob (catalog.Media reads exactly these), so it is the one checked: an
+// blob (MediaTables reads exactly these), so it is the one checked: an
 // undecodable thumbnail row references nothing and does not refuse.
 var mediaRowProbes = map[string]string{
 	"assets":             `SELECT EXISTS (SELECT 1 FROM assets)`,
@@ -168,7 +195,7 @@ func refuseMediaRows(ctx context.Context, q queryer) error {
 	}
 	if len(holding) > 0 {
 		return fmt.Errorf("%w (%s): a media record there could reference a blob the ledger would "+
-			"release or reclaim; build the store with the media catalog's Media instead",
+			"release or reclaim; build the store with MediaTables instead",
 			ErrMediaRowsPresent, strings.Join(holding, ", "))
 	}
 	return nil
@@ -200,7 +227,73 @@ func presentMediaTables(ctx context.Context, q queryer) ([]string, error) {
 // node's legacy vault purge (internal/persistence/vaultpurge) counts what its
 // dry run would release with it, so the count and the purge agree.
 func (c *Store) MediaReferencedTx(ctx context.Context, tx *sql.Tx, blobHash string) (bool, error) {
+	return c.mediaReferencedTx(ctx, tx, blobHash)
+}
+
+// isNilMedia reports a missing Media, including a typed nil (a nil pointer in
+// a non-nil interface), which would otherwise pass New and panic on first
+// use.
+func isNilMedia(m Media) bool {
+	if m == nil {
+		return true
+	}
+	v := reflect.ValueOf(m)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Func, reflect.Slice, reflect.Chan, reflect.Interface:
+		return v.IsNil()
+	}
+	return false
+}
+
+// isNoMediaItself reports whether m is NoMedia (or a pointer to it), whose
+// own methods probe for media rows, rather than a type that embeds it.
+func isNoMediaItself(m Media) bool {
+	switch m.(type) {
+	case NoMedia, *NoMedia:
+		return true
+	}
+	return false
+}
+
+// The store's own media calls. Every media question the store asks goes
+// through these, so a Media that claims no media without being NoMedia is
+// probed for media rows before each call, inside the same transaction.
+
+func (c *Store) mediaReferencedTx(ctx context.Context, tx *sql.Tx, blobHash string) (bool, error) {
+	if c.guardNoMedia {
+		if err := refuseMediaRows(ctx, tx); err != nil {
+			return false, err
+		}
+	}
 	return c.media.ReferencedTx(ctx, tx, blobHash)
+}
+
+func (c *Store) mediaReclaimedTx(ctx context.Context, tx *sql.Tx, blobHash string) ([]events.Event, error) {
+	if c.guardNoMedia {
+		if err := refuseMediaRows(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	return c.media.ReclaimedTx(ctx, tx, c.events, blobHash)
+}
+
+func (c *Store) mediaMissingTx(ctx context.Context, tx *sql.Tx, blobHash, peerID, stamp string) ([]events.Event, error) {
+	if c.guardNoMedia {
+		if err := refuseMediaRows(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	return c.media.MissingTx(ctx, tx, c.events, blobHash, peerID, stamp)
+}
+
+// probeNoMediaRead refuses a read that answers from a no-media claim's SQL
+// fragments (the integrity read, the desired set) on a database with media
+// rows, so a dry run's counts fail closed too. It is one probe per read.
+func (c *Store) probeNoMediaRead(ctx context.Context) error {
+	if !c.claimsNoMedia {
+		return nil
+	}
+	return refuseMediaRows(ctx, c.db.Reader())
 }
 
 // errMediaRequired is New refusing a store with no Media.

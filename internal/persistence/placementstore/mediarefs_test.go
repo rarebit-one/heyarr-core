@@ -42,6 +42,8 @@ func (f failingMedia) ReferencedTx(context.Context, *sql.Tx, string) (bool, erro
 }
 func (failingMedia) ReferencedSQL(string) string     { return "0" }
 func (failingMedia) ReferenceCountSQL(string) string { return "0" }
+func (failingMedia) DesiredBlobsQuery() string       { return `SELECT '' WHERE 0` }
+func (failingMedia) DesiredSQL(string) string        { return "0" }
 func (failingMedia) ReclaimedTx(context.Context, *sql.Tx, *events.Log, string) ([]events.Event, error) {
 	return nil, errRefs
 }

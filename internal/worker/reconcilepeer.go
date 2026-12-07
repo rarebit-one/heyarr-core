@@ -8,7 +8,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 )
 
 // replicateBatch bounds how many replicate_blob jobs one cycle may create.
@@ -31,11 +31,11 @@ import (
 const replicateBatch = 250
 
 // ReconcilePeerStore is the part of the catalog peer convergence uses. A
-// *catalog.Catalog satisfies it; the handler depends on no more than it calls.
+// *corestore.Store satisfies it (and so the media catalog, which embeds one); the handler depends on no more than it calls.
 type ReconcilePeerStore interface {
 	ChunkManifestStates(ctx context.Context) (map[string]manifests.State, error)
-	PlanPeerConvergence(ctx context.Context, scope string) (catalog.PeerConvergence, error)
-	RecordPeerReconciled(ctx context.Context, s catalog.PeerReconcileSummary) error
+	PlanPeerConvergence(ctx context.Context, scope string) (corestore.PeerConvergence, error)
+	RecordPeerReconciled(ctx context.Context, s corestore.PeerReconcileSummary) error
 	SelfPeer(ctx context.Context) (string, error)
 }
 
@@ -113,7 +113,7 @@ func reconcilePeerHandler(
 			return err
 		}
 
-		summary := catalog.PeerReconcileSummary{
+		summary := corestore.PeerReconcileSummary{
 			Scope:           plan.Scope,
 			Peers:           len(plan.Peers),
 			Desired:         plan.Desired,

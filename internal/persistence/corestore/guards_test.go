@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarebit-one/void-which-binds-go/hashing"
+
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
@@ -94,6 +96,8 @@ type answerNone struct{}
 func (answerNone) ReferencedTx(context.Context, *sql.Tx, string) (bool, error) { return false, nil }
 func (answerNone) ReferencedSQL(string) string                                 { return "0" }
 func (answerNone) ReferenceCountSQL(string) string                             { return "0" }
+func (answerNone) DesiredBlobsQuery() string                                   { return `SELECT '' WHERE 0` }
+func (answerNone) DesiredSQL(string) string                                    { return "0" }
 func (answerNone) ReclaimedTx(context.Context, *sql.Tx, *events.Log, string) ([]events.Event, error) {
 	return nil, nil
 }
@@ -111,6 +115,8 @@ func (d delegating) ReferencedTx(ctx context.Context, tx *sql.Tx, h string) (boo
 }
 func (d delegating) ReferencedSQL(b string) string     { return d.inner.ReferencedSQL(b) }
 func (d delegating) ReferenceCountSQL(b string) string { return d.inner.ReferenceCountSQL(b) }
+func (d delegating) DesiredBlobsQuery() string         { return d.inner.DesiredBlobsQuery() }
+func (d delegating) DesiredSQL(b string) string        { return d.inner.DesiredSQL(b) }
 func (d delegating) ReclaimedTx(ctx context.Context, tx *sql.Tx, log *events.Log, h string) ([]events.Event, error) {
 	return d.inner.ReclaimedTx(ctx, tx, log, h)
 }
@@ -394,4 +400,131 @@ func TestNewSelfPeerSourceRefusesAMissingDependency(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+}
+
+// overriding embeds NoMedia (so it carries the claim) and overrides every
+// transaction hook with a plain "none" that does not probe: only the Store's
+// own enforcement can refuse it.
+type overriding struct{ corestore.NoMedia }
+
+func (overriding) ReferencedTx(context.Context, *sql.Tx, string) (bool, error) { return false, nil }
+func (overriding) ReclaimedTx(context.Context, *sql.Tx, *events.Log, string) ([]events.Event, error) {
+	return nil, nil
+}
+
+func (overriding) MissingTx(context.Context, *sql.Tx, *events.Log, string, string, string) ([]events.Event, error) {
+	return nil, nil
+}
+
+// nilMedia is a pointer Media, for the typed-nil case.
+type nilMedia struct{ answerNone }
+
+// 🔴 New refuses a typed-nil Media (a nil pointer in a non-nil interface),
+// which would pass a plain nil check and panic on first use.
+func TestNewRefusesATypedNilMedia(t *testing.T) {
+	t.Parallel()
+	db, log := openDB(t)
+	for name, media := range map[string]corestore.Media{
+		"nil *NoMedia":     (*corestore.NoMedia)(nil),
+		"nil custom Media": (*nilMedia)(nil),
+	} {
+		if _, err := newLedger(db, log, media); err == nil {
+			t.Errorf("%s: New accepted it", name)
+		}
+	}
+	if _, err := newLedger(db, log, &corestore.NoMedia{}); err != nil {
+		t.Errorf("a non-nil *NoMedia: New = %v, want it built", err)
+	}
+}
+
+// 🔴 The Store enforces a no-media claim itself (#986 review): a Media that
+// embeds NoMedia but overrides its hooks with ones that do not probe is still
+// refused, inside the transaction, once media rows appear, by the release
+// check, the reclaim and the missing hook alike.
+func TestTheStoreEnforcesANoMediaClaimItself(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, log := openDB(t)
+	store, err := newLedger(db, log, overriding{})
+	if err != nil {
+		t.Fatalf("New on empty media tables = %v, want it built", err)
+	}
+	if err := ask(t, store, db); err != nil {
+		t.Fatalf("asked with no media rows = %v, want no error", err)
+	}
+	seedMediaRow(t, db, "assets", "")
+	if err := ask(t, store, db); !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Fatalf("the release check after an asset appeared = %v, want ErrMediaRowsPresent", err)
+	}
+	exec(t, db, `INSERT INTO peers (id, name, site, mode, is_self, created_at) VALUES ('self-peer', 'self', 'site-a', 'full', 1, ?)`, stamp)
+	h := hashingMustParse(t, someBlob)
+	if err := store.MarkMissing(ctx, h, time.Now()); !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Fatalf("MarkMissing = %v, want ErrMediaRowsPresent from the store's probe", err)
+	}
+}
+
+// 🔴 Under a no-media claim the reads that answer from its SQL fragments (the
+// integrity read, the desired set) probe once per read, so a dry run's
+// counts fail closed on a database where "no media" became false.
+func TestNoMediaReadsFailClosed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, log := openDB(t)
+	store, err := newLedger(db, log, corestore.NoMedia{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Blobs(ctx); err != nil {
+		t.Fatalf("Blobs with no media rows = %v", err)
+	}
+	seedMediaRow(t, db, "scanned_files", "")
+	if _, err := store.Blobs(ctx); !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Errorf("Blobs = %v, want ErrMediaRowsPresent", err)
+	}
+	if _, err := store.Blob(ctx, hashingMustParse(t, someBlob)); !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Errorf("Blob = %v, want ErrMediaRowsPresent", err)
+	}
+	if _, err := store.IsBlobDesired(ctx, someBlob); !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Errorf("IsBlobDesired = %v, want ErrMediaRowsPresent", err)
+	}
+	if _, err := store.PlanPeerConvergence(ctx, ""); err != nil && !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Errorf("PlanPeerConvergence = %v, want nil (one peer: nothing to plan) or ErrMediaRowsPresent", err)
+	}
+}
+
+// 🔴 MediaTables (#975 option c) makes no no-media claim: New builds it on a
+// database whose media tables hold rows, and it answers from them: an asset
+// keeps its blob referenced and desired, a missing asset is not desired.
+func TestMediaTablesAnswersFromTheLegacyTables(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, log := openDB(t)
+	seedMediaRow(t, db, "assets", "")
+	store, err := newLedger(db, log, corestore.MediaTables{})
+	if err != nil {
+		t.Fatalf("New with MediaTables on a database with media rows = %v, want it built", err)
+	}
+	if desired, err := store.IsBlobDesired(ctx, someBlob); err != nil || !desired {
+		t.Fatalf("IsBlobDesired(live asset) = %v, %v; want true", desired, err)
+	}
+	b, err := store.Blob(ctx, hashingMustParse(t, someBlob))
+	if err != nil || b.References != 1 {
+		t.Fatalf("Blob(asset) = %+v, %v; want one reference", b, err)
+	}
+	exec(t, db, `UPDATE assets SET missing_since = ? WHERE blob_hash = ?`, stamp, someBlob)
+	if desired, err := store.IsBlobDesired(ctx, someBlob); err != nil || desired {
+		t.Fatalf("IsBlobDesired(missing asset) = %v, %v; want false", desired, err)
+	}
+	if desired, err := store.IsBlobDesired(ctx, "blake3:"+strings.Repeat("b", 64)); err != nil || desired {
+		t.Fatalf("IsBlobDesired(no asset) = %v, %v; want false", desired, err)
+	}
+}
+
+func hashingMustParse(t *testing.T, h string) hashing.Hash {
+	t.Helper()
+	parsed, err := hashing.Parse(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed
 }

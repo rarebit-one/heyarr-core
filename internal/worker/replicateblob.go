@@ -16,7 +16,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/peer/transfer"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 )
 
 // maxConcurrentTransfers bounds how many blobs this node pulls at once.
@@ -41,15 +41,15 @@ import (
 const maxConcurrentTransfers = 2
 
 // TransferCatalog is the part of the catalog a blob transfer uses: who holds
-// the bytes, and the record of what happened. A *catalog.Catalog satisfies it;
+// the bytes, and the record of what happened. A *corestore.Store satisfies it;
 // the handler depends on no more than it calls.
 type TransferCatalog interface {
-	BeginBlobTransfer(ctx context.Context, t catalog.BlobTransfer) error
+	BeginBlobTransfer(ctx context.Context, t corestore.BlobTransfer) error
 	BlobSize(ctx context.Context, blobHash string) (int64, error)
 	BlobSources(ctx context.Context, blobHash string) ([]replication.Source, error)
 	Peers(ctx context.Context) ([]integrity.Peer, error)
-	RecordBlobTransferFailed(ctx context.Context, t catalog.BlobTransfer, state string) error
-	RecordBlobTransferred(ctx context.Context, t catalog.BlobTransfer) error
+	RecordBlobTransferFailed(ctx context.Context, t corestore.BlobTransfer, state string) error
+	RecordBlobTransferred(ctx context.Context, t corestore.BlobTransfer) error
 	ReplicationTarget(ctx context.Context, blobHash, peerID string) (peerKnown, blobKnown bool, err error)
 	SelfPeer(ctx context.Context) (string, error)
 }
@@ -201,7 +201,7 @@ func ReplicateBlobHandler(deps TransferDeps) HandlerFunc {
 				"in that peer's queue", payload.DestinationPeerID, self)
 		}
 
-		record := catalog.BlobTransfer{BlobHash: hash.String(), DestinationPeerID: self}
+		record := corestore.BlobTransfer{BlobHash: hash.String(), DestinationPeerID: self}
 		// The bytes are confirmed present inside the recording transaction:
 		// GC may reclaim a released blob of the same hash between the pull or
 		// Stat below and the record (#779). If so nothing is recorded and the
@@ -288,7 +288,7 @@ func ReplicateBlobHandler(deps TransferDeps) HandlerFunc {
 					"pieces_resumed", outcome.Resumed, "peers", len(outcome.FromPeer))
 				return nil
 			case errors.Is(perr, transfer.ErrNoPieceSource),
-				errors.Is(perr, catalog.ErrBlobSizeUnknown):
+				errors.Is(perr, corestore.ErrBlobSizeUnknown):
 				// Nobody has any of it either, or this node cannot say how big
 				// it is. Both are the ORIGINAL answer — there is no source —
 				// and neither is a failed transfer: nothing was attempted and

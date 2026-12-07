@@ -17,7 +17,7 @@ import (
 // same rules serve placement pins and media references: the blob row, release
 // intent and its grace window (#779). They left the media catalog (#958) so
 // the placement store can be built on this package alone; the media references
-// they weigh are the store's MediaReferences. The placement store calls these
+// they weigh are the store's Media. The placement store calls these
 // inside ITS transaction, so the placement row, the blob facts, release intent
 // and every event they emit commit together or not at all; each returns the
 // events it emitted, for the caller to publish after the commit.

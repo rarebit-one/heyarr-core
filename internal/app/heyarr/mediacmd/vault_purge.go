@@ -83,9 +83,9 @@ decisions.`,
 					"vault pins (#823)")
 			}
 			return cli.WithHost(cmd.Context(), *configPath, func(ctx context.Context, h cli.Host) error {
-				// The catalog is the ledger: its embedded corestore decides
-				// release intent with the media check (#958).
-				purger, err := vaultpurge.New(vaultpurge.Options{DB: h.DB, Events: h.Events, Ledger: h.Catalog})
+				// The ledger decides release intent with the media check
+				// (corestore.MediaTables, #958, #959).
+				purger, err := vaultpurge.New(vaultpurge.Options{DB: h.DB, Events: h.Events, Ledger: h.Ledger})
 				if err != nil {
 					return err
 				}

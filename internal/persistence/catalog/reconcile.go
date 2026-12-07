@@ -80,7 +80,7 @@ func (c *Catalog) ReconcileDesired(ctx context.Context, desiredItemID string) (R
 	// "Is this deployment one peer talking to itself?" is a question about the
 	// fabric, and the answer travels back on every result so the API can say
 	// so even when the placement answer itself is unknown.
-	required, soleSelf, err := c.requiredPeers(ctx)
+	required, soleSelf, err := c.RequiredPeers(ctx)
 	if err != nil {
 		return ReconcileResult{}, err
 	}
@@ -643,57 +643,6 @@ func applyProbeAttributes(attrs acquisition.Attributes, streamsJSON string) {
 			}
 		}
 	}
-}
-
-// requiredPeers is §56's Full Peer target set, and whether that set is this
-// node alone.
-//
-// Every peer in `full` mode, which is the whole of placement policy until
-// §34's placement policies land. Until then "every full peer holds everything"
-// is the §19 full-replica default, and saying so here is more honest than
-// inventing a policy table nothing writes.
-//
-// ## The single-peer answer, and why it is read here
-//
-// This returned exactly one peer in every deployment that existed before
-// Milestone 4, and it still does in most of them: a Heyarr on one machine is a
-// supported, permanent configuration, not a stage on the way to something. In
-// that deployment placement is satisfied the moment content is and `converging`
-// is unreachable — not because replication worked, but because there is nowhere
-// for bytes to converge to.
-//
-// `soleSelf` is that condition, and it is the value the API's `unproven` field
-// is computed from (ADR-0027, M4-11). It is read from the same row set as the
-// target set, in the same query, because the two answers have to be about the
-// same fabric: computing them from separate reads would let a peer enrolled
-// between them make the pair disagree.
-func (c *Catalog) requiredPeers(ctx context.Context) (peers []string, soleSelf bool, err error) {
-	rows, err := c.db.Reader().QueryContext(ctx,
-		`SELECT id, is_self FROM peers WHERE mode = 'full' ORDER BY id`)
-	if err != nil {
-		return nil, false, fmt.Errorf("catalog: reading the full peers: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []string
-	var selves int
-	for rows.Next() {
-		var id string
-		var isSelf int
-		if err := rows.Scan(&id, &isSelf); err != nil {
-			return nil, false, err
-		}
-		out = append(out, id)
-		selves += isSelf
-	}
-	if err := rows.Err(); err != nil {
-		return nil, false, err
-	}
-	// One member, and it is this node. Both halves matter: a target set of one
-	// peer that is NOT this node is a real replication question with a real
-	// answer, and calling that unproven would be the same lie in the other
-	// direction.
-	return out, len(out) == 1 && selves == 1, nil
 }
 
 // replicasOf reports which peers hold verified bytes for a blob.

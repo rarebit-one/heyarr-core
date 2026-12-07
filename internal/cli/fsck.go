@@ -20,7 +20,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/peer/durability"
 	"github.com/rarebit-one/heyarr-core/internal/peer/repairsource"
 	"github.com/rarebit-one/heyarr-core/internal/peer/transfer"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -34,20 +34,20 @@ import (
 // It migrates, because a schema one version behind would otherwise present as
 // "no such column: unreferenced_since" — a puzzle rather than an error.
 func withIntegrity(ctx context.Context, configPath string,
-	fn func(context.Context, integrity.Options, *cas.FS, *catalog.Catalog, string) error,
+	fn func(context.Context, integrity.Options, *cas.FS, *corestore.Store, string) error,
 ) error {
 	return withHost(ctx, configPath, func(ctx context.Context, h Host) error {
-		return fn(ctx, h.Integrity, h.Store, h.Catalog, h.DataDir)
+		return fn(ctx, h.Integrity, h.Store, h.Ledger, h.DataDir)
 	})
 }
 
 // Host is what withIntegrity opens, for host administration defined outside
-// this package: the integrity options, the content store, the catalog, and the
-// database and event log under them.
+// this package: the integrity options, the content store, the shared ledger
+// GC and fsck run on, and the database and event log under them.
 type Host struct {
 	Integrity integrity.Options
 	Store     *cas.FS
-	Catalog   *catalog.Catalog
+	Ledger    *corestore.Store
 	DB        *sqlite.DB
 	Events    *events.Log
 	DataDir   string
@@ -75,8 +75,18 @@ func withHost(ctx context.Context, configPath string, fn func(context.Context, H
 	if err != nil {
 		return err
 	}
-	cat, err := catalog.New(catalog.Options{
-		DB: db, Events: eventLog, PeerName: cfg.Peer.Name, PeerSite: cfg.Peer.Site,
+	// GC and fsck run on the shared ledger, not the media catalog (#959), with
+	// MediaTables: on a media node the media tables are live, and a personal
+	// database still on the shared chain may hold legacy rows in them, so both
+	// weigh media exactly as the media catalog did (#975).
+	self, err := corestore.NewSelfPeerSource(corestore.SelfPeerOptions{
+		DB: db, Events: eventLog, Name: cfg.Peer.Name, Site: cfg.Peer.Site,
+	})
+	if err != nil {
+		return err
+	}
+	cat, err := corestore.New(corestore.Options{
+		DB: db, Events: eventLog, SelfPeer: self.SelfPeer, Media: corestore.MediaTables{},
 	})
 	if err != nil {
 		return err
@@ -91,12 +101,12 @@ func withHost(ctx context.Context, configPath string, fn func(context.Context, H
 	if v := durabilityFor(ctx, cfg.DataDir, cat, db); v != nil {
 		opts.Durability = v
 	}
-	return fn(ctx, Host{Integrity: opts, Store: store, Catalog: cat, DB: db, Events: eventLog, DataDir: cfg.DataDir})
+	return fn(ctx, Host{Integrity: opts, Store: store, Ledger: cat, DB: db, Events: eventLog, DataDir: cfg.DataDir})
 }
 
 // WithHost is withHost for host administration defined outside this package:
 // heyarr's `vault purge` (internal/app/heyarr/mediacmd, #955), which needs the
-// database and event log as well as the catalog (#958).
+// database and event log as well as the ledger (#958).
 func WithHost(ctx context.Context, configPath string, fn func(context.Context, Host) error) error {
 	return withHost(ctx, configPath, fn)
 }
@@ -113,7 +123,7 @@ func WithHost(ctx context.Context, configPath string, fn func(context.Context, H
 //
 // That asymmetry is the whole reason this returns nil instead of an error: an
 // unavailable check must never be indistinguishable from a passed one.
-func durabilityFor(ctx context.Context, dataDir string, cat *catalog.Catalog, db *sqlite.DB) integrity.Durability {
+func durabilityFor(ctx context.Context, dataDir string, cat *corestore.Store, db *sqlite.DB) integrity.Durability {
 	self, err := cat.SelfPeer(ctx)
 	if err != nil {
 		return nil
@@ -189,7 +199,7 @@ says which of those it was.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return withIntegrity(cmd.Context(), *configPath, func(
-				ctx context.Context, opts integrity.Options, store *cas.FS, cat *catalog.Catalog,
+				ctx context.Context, opts integrity.Options, store *cas.FS, cat *corestore.Store,
 				dataDir string,
 			) error {
 				checker, err := integrity.NewChecker(opts)
@@ -253,7 +263,7 @@ says which of those it was.`,
 // collection reclaims them; running a repair over them would fetch from a peer
 // to rebuild something nothing references.
 func repairDamage(
-	ctx context.Context, opts integrity.Options, store *cas.FS, cat *catalog.Catalog,
+	ctx context.Context, opts integrity.Options, store *cas.FS, cat *corestore.Store,
 	dataDir string, report integrity.Report,
 ) ([]integrity.RepairResult, []repairsource.SourceFault, error) {
 	// Collected rather than returned by the repairer, and deliberately: a peer
@@ -326,7 +336,7 @@ func repairDamage(
 // source a replacement from another blob, which is a storage-level decision
 // nobody has taken (#194's stance, and ADR-0034 does not reach it).
 func chunkSourceFor(
-	ctx context.Context, dataDir string, store *cas.FS, cat *catalog.Catalog, log *slog.Logger,
+	ctx context.Context, dataDir string, store *cas.FS, cat *corestore.Store, log *slog.Logger,
 	onFault func(repairsource.SourceFault),
 ) integrity.ChunkSource {
 	self, err := cat.SelfPeer(ctx)
@@ -591,7 +601,7 @@ is never released, so that flag cannot reach it.`,
 					"to reclaim without waiting", integrity.DefaultGrace)
 			}
 			return withIntegrity(cmd.Context(), *configPath, func(
-				ctx context.Context, opts integrity.Options, _ *cas.FS, _ *catalog.Catalog, _ string,
+				ctx context.Context, opts integrity.Options, _ *cas.FS, _ *corestore.Store, _ string,
 			) error {
 				if cmd.Flags().Changed("honour-releases") {
 					opts.HonourReleases = honourReleases

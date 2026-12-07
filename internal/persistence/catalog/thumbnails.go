@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/events"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 )
 
 // Thumbnail status values as stored in derived_thumbnails.status.
@@ -119,76 +120,15 @@ func (c *Catalog) UpsertThumbnailUndecodable(
 
 // DeleteThumbnailsForSource removes all derived_thumbnails rows for the given
 // source blob (the ledger's Reclaim does, through Media, when a source blob is
-// collected, ADR-0018).
+// collected, ADR-0018). It is corestore.DeleteThumbnailsForSourceTx on the
+// catalog's event log.
 // It emits TypeThumbnailDeleted per row, all within the same transaction.
 // The returned events must be Publish-ed by the caller after the transaction
 // commits.
 func (c *Catalog) DeleteThumbnailsForSource(
 	ctx context.Context, tx *sql.Tx, sourceHash string,
 ) ([]events.Event, error) {
-	return deleteThumbnailsForSource(ctx, tx, c.events, sourceHash)
-}
-
-// deleteThumbnailsForSource is DeleteThumbnailsForSource emitting on log: it is
-// also Media.ReclaimedTx, which the ledger calls with its event log.
-func deleteThumbnailsForSource(
-	ctx context.Context, tx *sql.Tx, log *events.Log, sourceHash string,
-) ([]events.Event, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT bucket, recipe, status, thumb_hash
-		FROM derived_thumbnails
-		WHERE source_hash = ?`, sourceHash)
-	if err != nil {
-		return nil, fmt.Errorf("catalog: querying derived thumbnails for source %s: %w", sourceHash, err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	type row struct {
-		bucket    int
-		recipe    int
-		status    string
-		thumbHash sql.NullString
-	}
-	var found []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.bucket, &r.recipe, &r.status, &r.thumbHash); err != nil {
-			return nil, fmt.Errorf("catalog: reading derived thumbnails for source %s: %w", sourceHash, err)
-		}
-		found = append(found, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("catalog: reading derived thumbnails for source %s: %w", sourceHash, err)
-	}
-	_ = rows.Close()
-
-	if len(found) == 0 {
-		return nil, nil
-	}
-
-	_, err = tx.ExecContext(ctx, `DELETE FROM derived_thumbnails WHERE source_hash = ?`, sourceHash)
-	if err != nil {
-		return nil, fmt.Errorf("catalog: deleting derived thumbnails for source %s: %w", sourceHash, err)
-	}
-
-	pending := make([]events.Event, 0, len(found))
-	for _, r := range found {
-		payload := map[string]any{
-			"source_hash": sourceHash,
-			"bucket":      r.bucket,
-			"recipe":      r.recipe,
-			"status":      r.status,
-		}
-		if r.thumbHash.Valid {
-			payload["thumb_hash"] = r.thumbHash.String
-		}
-		ev, err := log.EmitTx(ctx, tx, events.TypeThumbnailDeleted, "blob", sourceHash, payload)
-		if err != nil {
-			return nil, fmt.Errorf("catalog: emitting thumbnail deleted event for source %s bucket %d: %w", sourceHash, r.bucket, err)
-		}
-		pending = append(pending, ev)
-	}
-	return pending, nil
+	return corestore.DeleteThumbnailsForSourceTx(ctx, tx, c.events, sourceHash)
 }
 
 // deleteStaleRecipeRows removes derived_thumbnails rows for (source_hash,

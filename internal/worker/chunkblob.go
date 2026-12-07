@@ -14,7 +14,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 )
 
 // maxConcurrentChunkings bounds how many blobs this node chunks at once.
@@ -183,7 +183,7 @@ func ChunkBlobHandler(deps ChunkDeps) HandlerFunc {
 		}
 
 		state, err := deps.Manifests.StateOf(ctx, hash)
-		if errors.Is(err, catalog.ErrManifestBlobUnknown) {
+		if errors.Is(err, corestore.ErrManifestBlobUnknown) {
 			// Enqueued before a sweep reclaimed the blob. Stale rather than
 			// wrong, and the same answer verify_blob gives: there is nothing
 			// to chunk and nothing has gone wrong, so failing the job four
