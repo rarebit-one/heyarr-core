@@ -14,9 +14,11 @@
 // convergence.go), GC counts them as references (catalog integrity.go,
 // releases.go), and release intent is decided by reading them, the media
 // references and the blob in one transaction. What a pin or a placement does
-// to a blob, its row, release intent and grace window (#779), stays the
-// catalog's, behind Catalog, and runs inside this store's transaction: every
-// write here is one transaction, published only after it commits.
+// to a blob, its row, release intent and grace window (#779), is the shared
+// ledger's (persistence/corestore), behind Catalog, and runs inside this
+// store's transaction: every write here is one transaction, published only
+// after it commits. The ledger weighs media references through the predicate
+// it was built with, so this package does not link the media catalog.
 //
 // A taken placement is never offered on: see OfferPlacements.
 package placementstore
@@ -33,13 +35,13 @@ import (
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
 var (
 	_ placementsync.LocalStore = (*Store)(nil)
-	_ Catalog                  = (*catalog.Catalog)(nil)
+	_ Catalog                  = (*corestore.Store)(nil)
 )
 
 // timestampFormat is the catalog's (persistence/catalog), kept identical so the
@@ -47,9 +49,10 @@ var (
 // catalog: RFC3339Nano, trailing zeros trimmed.
 const timestampFormat = time.RFC3339Nano
 
-// Catalog is the shared catalog's part of a pin or placement write. Each Tx
+// Catalog is the shared ledger's part of a pin or placement write. Each Tx
 // method runs inside the store's transaction and returns the events it emitted
-// for the store to publish after the commit. *catalog.Catalog satisfies it.
+// for the store to publish after the commit. *corestore.Store satisfies it,
+// and so does persistence/catalog's Catalog, which embeds one.
 type Catalog interface {
 	SelfPeer(ctx context.Context) (string, error)
 	RequirePeerTx(ctx context.Context, tx *sql.Tx, peerID string) error

@@ -142,7 +142,7 @@ func New(opts Options) (*Catalog, error) {
 		placementSiblings: opts.PlacementSiblings,
 	}
 	store, err := corestore.New(corestore.Options{
-		DB: opts.DB, Events: opts.Events, Clock: clock, SelfPeer: c.SelfPeer, BytesGone: ErrBytesGone,
+		DB: opts.DB, Events: opts.Events, Clock: clock, SelfPeer: c.SelfPeer, MediaReferences: MediaReferences,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("catalog: %w", err)

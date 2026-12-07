@@ -5,12 +5,14 @@ import (
 	"database/sql"
 
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
+	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 )
 
 // The shared ledger — blob transfer and adoption, chunk manifests, peer
 // snapshots and inventory reports, durability evidence and management grants —
-// lives in internal/persistence/corestore (#959). Catalog embeds a
+// lives in internal/persistence/corestore (#959), and so, since #958, do the
+// placement-pin and taken-placement seams and release intent. Catalog embeds a
 // *corestore.Store, so its methods are still Catalog's; the names below keep
 // every catalog.X its callers use.
 
@@ -49,6 +51,10 @@ func hasDurabilityEvidence(ctx context.Context, tx *sql.Tx, hash string) (bool, 
 	return corestore.HasDurabilityEvidenceTx(ctx, tx, hash)
 }
 
-func peerExists(ctx context.Context, tx *sql.Tx, peerID string) error {
-	return corestore.PeerExistsTx(ctx, tx, peerID)
+func (c *Catalog) clearRelease(ctx context.Context, tx *sql.Tx, hash, why string) ([]events.Event, error) {
+	return c.ClearReleaseTx(ctx, tx, hash, why)
+}
+
+func deleteRelease(ctx context.Context, tx *sql.Tx, hash string) (int64, error) {
+	return corestore.DeleteReleaseTx(ctx, tx, hash)
 }
