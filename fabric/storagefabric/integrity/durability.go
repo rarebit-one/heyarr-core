@@ -93,7 +93,8 @@ const (
 	// it (#779): a pin, a taken placement or a media record came to reference
 	// it, or the release the attempt relied on no longer stands, before its
 	// reclaim committed or, for a released blob, before its bytes were
-	// unlinked. Its bytes stay.
+	// unlinked. Whatever was there stays: its bytes, or, on the row-only path
+	// (#910), where there were no bytes, its row when the reclaim refused.
 	ReasonWantedAgain Reason = "wanted_again"
 	// ReasonCatalogVacuous is the non-vacuity guard on the untracked sweep: a
 	// catalog that considered nothing, or implausibly little, against a store
