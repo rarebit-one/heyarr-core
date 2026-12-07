@@ -485,10 +485,13 @@ func TestGCReclaimsTheOrphanAnIngestFaultLeaves(t *testing.T) {
 	}
 }
 
-// The refcount check has a second, independent enforcer: assets.blob_hash is ON
-// DELETE RESTRICT, so even a collector that got its arithmetic wrong cannot
-// remove a blob an asset points at. Asserted directly, because a backstop
-// nobody has watched catch anything is a comment.
+// The refcount check has two independent enforcers. Reclaim's own check asks
+// the media-reference definition (#958) and refuses a blob an asset points at
+// as wanted again. Beneath it, assets.blob_hash is ON DELETE RESTRICT, so even
+// a reclaim that got past its check cannot remove that blob. Both are asserted
+// directly, because a backstop nobody has watched catch anything is a comment:
+// Reclaim no longer reaches the DELETE for such a blob, so the database's
+// refusal is watched on the DELETE itself.
 func TestTheDatabaseRefusesToReclaimAReferencedBlob(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -496,7 +499,10 @@ func TestTheDatabaseRefusesToReclaimAReferencedBlob(t *testing.T) {
 	res := h.ingest("Referenced Film (2014)/Referenced Film (2014).mkv")
 
 	err := h.catalog.Reclaim(t.Context(), hashing.MustParse(res.BlobHash), res.BlobSize, true, time.Now().UTC())
-	if err == nil {
+	if !errors.Is(err, integrity.ErrWantedAgain) {
+		t.Fatalf("Reclaim of a blob an asset references = %v, want ErrWantedAgain", err)
+	}
+	if _, err := h.db.Writer().ExecContext(t.Context(), `DELETE FROM blobs WHERE hash = ?`, res.BlobHash); err == nil {
 		t.Fatal("the database allowed a referenced blob to be deleted")
 	}
 	if got := h.count("blobs"); got != 1 {

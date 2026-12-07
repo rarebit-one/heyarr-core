@@ -14,37 +14,23 @@ import (
 // Release intent for vault blobs (#779, ADR-0114) is decided in the shared
 // ledger (corestore), in the transaction that removed a pin or a taken
 // placement. What it cannot know is this catalog's: the media records that keep
-// a blob. MediaReferences is that half, handed to the ledger when the catalog
-// builds it, so library media is never released. The read side ([Catalog.Blobs])
-// re-checks scanned_files as well, and GC's own checks below stay here with
-// the reclaim they guard.
+// a blob. MediaReferences (mediarefs.go) is that half, handed to the ledger when
+// the catalog builds it, so library media is never released. GC's own checks
+// below ask the same definition, and stay here with the reclaim they guard.
 
 // Why a release was cleared, as blob.release_cleared names it, when a sweep
 // finds a released blob referenced again.
 const wantedByReference = "referenced"
 
-// MediaReferences is the media catalog's corestore.MediaReferences: whether an
-// asset or a scanned library file references blobHash, read inside tx, the
-// transaction about to record a release (#958). Both tables are in every
-// database this catalog opens.
-func MediaReferences(ctx context.Context, tx *sql.Tx, blobHash string) (bool, error) {
-	var referenced bool
-	if err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM assets WHERE blob_hash = ?)
-		    OR EXISTS (SELECT 1 FROM scanned_files WHERE blob_hash = ?)`,
-		blobHash, blobHash).Scan(&referenced); err != nil {
-		return false, fmt.Errorf("catalog: reading the media references of %s: %w", blobHash, err)
-	}
-	return referenced, nil
-}
-
 // wantedAtReclaim is the reclaim transaction's own check that a tracked blob
 // is still garbage (#779), independent of which evidence row sorts last:
 //
-//   - nothing may reach it: no placement pin, taken placement, scanned library
-//     file or ready thumbnail. Assets are refused by ON DELETE RESTRICT.
-//     Placement pins have no foreign key, so without this a pin added after
-//     the sweep read the blob would not stop the delete;
+//   - nothing may reach it: no placement pin, no taken placement and no media
+//     reference (MediaReferences: an asset, a scanned library file or a ready
+//     thumbnail). Placement pins have no foreign key, so without this a pin
+//     added after the sweep read the blob would not stop the delete. An asset
+//     is refused here too, gracefully and with this attempt's evidence
+//     withdrawn; ON DELETE RESTRICT stays the backstop beneath it;
 //   - if THIS attempt's evidence (recorded at stamp) is the `released` basis,
 //     the release and the grace-window mark it recorded must both still be
 //     exactly current. A blob wanted and released again since is a new
@@ -54,13 +40,18 @@ func wantedAtReclaim(ctx context.Context, tx *sql.Tx, blobHash, stamp string) (b
 	var wanted, reliedOnRelease bool
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM placement_pins WHERE blob_hash = ?)
-		    OR EXISTS (SELECT 1 FROM peer_placements WHERE blob_hash = ?)
-		    OR EXISTS (SELECT 1 FROM scanned_files WHERE blob_hash = ?)
-		    OR EXISTS (SELECT 1 FROM derived_thumbnails WHERE thumb_hash = ? AND status = 'ready'),
+		    OR EXISTS (SELECT 1 FROM peer_placements WHERE blob_hash = ?),
 		       EXISTS (SELECT 1 FROM durability_evidence
 		                WHERE blob_hash = ? AND basis = 'released' AND recorded_at = ?)`,
-		blobHash, blobHash, blobHash, blobHash, blobHash, stamp).Scan(&wanted, &reliedOnRelease); err != nil {
+		blobHash, blobHash, blobHash, stamp).Scan(&wanted, &reliedOnRelease); err != nil {
 		return false, fmt.Errorf("catalog: checking %s is still garbage before reclaiming it: %w", blobHash, err)
+	}
+	if !wanted {
+		media, err := MediaReferences(ctx, tx, blobHash)
+		if err != nil {
+			return false, fmt.Errorf("catalog: checking %s is still garbage before reclaiming it: %w", blobHash, err)
+		}
+		wanted = media
 	}
 	if wanted || !reliedOnRelease {
 		return wanted, nil
@@ -93,7 +84,8 @@ func wantedAtReclaim(ctx context.Context, tx *sql.Tx, blobHash, stamp string) (b
 
 // GuardUnlink runs unlink under the write lock (the writer connection takes it
 // up front, _txlock=immediate, so pin and placement writes from any process
-// wait), after checking that nothing references blobHash. See
+// wait), after checking that nothing references blobHash: no blobs row, pin,
+// taken placement or media reference. An unreadable check unlinks nothing. See
 // integrity.Catalog.GuardUnlink.
 func (c *Catalog) GuardUnlink(ctx context.Context, h hashing.Hash, unlink func() error) error {
 	hash := h.String()
@@ -102,11 +94,16 @@ func (c *Catalog) GuardUnlink(ctx context.Context, h hashing.Hash, unlink func()
 		if err := tx.QueryRowContext(ctx, `
 			SELECT EXISTS (SELECT 1 FROM blobs WHERE hash = ?)
 			    OR EXISTS (SELECT 1 FROM placement_pins WHERE blob_hash = ?)
-			    OR EXISTS (SELECT 1 FROM peer_placements WHERE blob_hash = ?)
-			    OR EXISTS (SELECT 1 FROM scanned_files WHERE blob_hash = ?)
-			    OR EXISTS (SELECT 1 FROM derived_thumbnails WHERE thumb_hash = ? AND status = 'ready')`,
-			hash, hash, hash, hash, hash).Scan(&wanted); err != nil {
+			    OR EXISTS (SELECT 1 FROM peer_placements WHERE blob_hash = ?)`,
+			hash, hash, hash).Scan(&wanted); err != nil {
 			return fmt.Errorf("catalog: checking %s is unreferenced before unlinking it: %w", hash, err)
+		}
+		if !wanted {
+			media, err := MediaReferences(ctx, tx, hash)
+			if err != nil {
+				return fmt.Errorf("catalog: checking %s is unreferenced before unlinking it: %w", hash, err)
+			}
+			wanted = media
 		}
 		if wanted {
 			return nil

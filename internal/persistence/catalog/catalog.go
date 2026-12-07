@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/rarebit-one/void-which-binds-go/hashing"
 
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
 	"github.com/rarebit-one/heyarr-core/internal/domain/ingest"
@@ -32,13 +31,11 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
-// LocalHolder can report whether this node's content store holds a blob's bytes.
-// It is the minimum surface the planner needs to skip a self-pin whose blob row
-// is missing AND whose bytes have also been reclaimed (#720). *cas.Store
-// satisfies it; the full cas.Store import is not required here.
-type LocalHolder interface {
-	Has(ctx context.Context, h hashing.Hash) (bool, error)
-}
+// LocalHolder is corestore.LocalHolder: whether this node's content store
+// holds a blob's bytes, so the planner skips a self-pin whose blob row is
+// missing AND whose bytes have also been reclaimed (#720). *cas.Store satisfies
+// it.
+type LocalHolder = corestore.LocalHolder
 
 // Catalog records what exists.
 //

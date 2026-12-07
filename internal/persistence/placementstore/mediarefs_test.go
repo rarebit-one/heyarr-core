@@ -53,7 +53,7 @@ func newLedgerHarness(t *testing.T, db *sqlite.DB, refs corestore.MediaReference
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{db: db, events: eventLog, store: store}
+	h := &harness{db: db, events: eventLog, store: store, ledgerStore: ledger}
 	h.exec(t, `INSERT INTO peers (id, name, site, mode, is_self, created_at, enrolled_at)
 		VALUES (?, 'self-peer', 'site-a', 'full', 1, ?, ?)`, selfPeer, stamp, stamp)
 	h.exec(t, `INSERT INTO peers (id, name, site, mode, is_self, created_at, enrolled_at)
@@ -80,6 +80,15 @@ func noMediaDB(t *testing.T) *sqlite.DB {
 		t.Fatalf("%d media tables still in the no-media database", left)
 	}
 	return db
+}
+
+// ledger is the bare ledger a newLedgerHarness built the store over.
+func (h *harness) ledger(t *testing.T) *corestore.Store {
+	t.Helper()
+	if h.ledgerStore == nil {
+		t.Fatal("not a bare-ledger harness")
+	}
+	return h.ledgerStore
 }
 
 // released is the cause of blob's release row, or "" when there is none.
@@ -385,4 +394,44 @@ func TestPinningAgainInTheGraceWindowThroughTheLedgerStopsTheReclaim(t *testing.
 	if n := h.count(t, `SELECT count(*) FROM blobs WHERE hash = ?`, blob); n != 1 {
 		t.Fatal("the re-pinned blob's row was deleted")
 	}
+}
+
+// 🔴 The restricted-read check on a bare ledger (#958): a pinned or taken blob
+// is vault ciphertext when the ledger's media check finds nothing, on a
+// personal database with no media tables too. A check that errors is an
+// error, never a yes; a blob nothing pins or takes is not vault and does not
+// ask it.
+func TestIsVaultBlobOnTheLedger(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pinned, taken, neither := hashOf('a'), hashOf('b'), hashOf('c')
+
+	t.Run("NoMediaReferences", func(t *testing.T) {
+		t.Parallel()
+		h := newLedgerHarness(t, noMediaDB(t), corestore.NoMediaReferences)
+		ledger := h.ledger(t)
+		h.seedBlobs(t, pinned)
+		mustDo(t, h.store.PinPlacement(ctx, pinned, selfPeer))
+		h.take(t, taken)
+		for blob, want := range map[string]bool{pinned: true, taken: true, neither: false} {
+			if got, err := ledger.IsVaultBlob(ctx, blob); err != nil || got != want {
+				t.Errorf("IsVaultBlob(%s) = %v, %v; want %v", blob[:9], got, err, want)
+			}
+		}
+	})
+
+	t.Run("a failing check", func(t *testing.T) {
+		t.Parallel()
+		failing := func(context.Context, *sql.Tx, string) (bool, error) { return false, errRefs }
+		h := newLedgerHarness(t, testdb.Migrated(t), failing)
+		ledger := h.ledger(t)
+		h.seedBlobs(t, pinned)
+		mustDo(t, h.store.PinPlacement(ctx, pinned, selfPeer))
+		if got, err := ledger.IsVaultBlob(ctx, pinned); !errors.Is(err, errRefs) || got {
+			t.Errorf("IsVaultBlob(pinned) = %v, %v; want false and the check's error", got, err)
+		}
+		if got, err := ledger.IsVaultBlob(ctx, neither); err != nil || got {
+			t.Errorf("IsVaultBlob(unpinned) = %v, %v; want false, nil", got, err)
+		}
+	})
 }
