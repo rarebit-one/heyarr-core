@@ -279,11 +279,14 @@ func (c *Collector) Collect(ctx context.Context, opts CollectOptions) (Collectio
 					// placement or a media record), or the release this
 					// attempt relied on no longer stands (#779). The detail
 					// names the evidence the attempt recorded, which is
-					// `released` only for a released blob.
+					// `released` only for a released blob, and says what is
+					// left: on any other basis only Reclaim refuses, so the
+					// row stays; on the released basis GuardUnlink can
+					// refuse after Reclaim has committed (reclaimTracked),
+					// and then the row is already gone.
 					out.Spared = append(out.Spared, Sparing{
 						Hash: b.Hash.String(), Size: b.Size, Reason: ReasonWantedAgain,
-						Detail: fmt.Sprintf("unreferenced when the sweep read it (evidence basis %s), "+
-							"and wanted again before the reclaim; the bytes stay (ADR-0114, #779)", ev.Basis),
+						Detail: wantedAgainDetail(ev.Basis),
 					})
 					continue
 				}
@@ -326,8 +329,10 @@ func (c *Collector) Collect(ctx context.Context, opts CollectOptions) (Collectio
 // HonourReleases (which governs deleting a last COPY) is not consulted.
 //
 // It still goes through the ordinary reclaim, with release evidence, so the
-// catalog's own checks run in the delete transaction: a pin or placement that
-// came back since the sweep read the blob keeps the row (ErrWantedAgain). And
+// catalog's own checks run in the delete transaction: a pin, placement or media
+// record that came back since the sweep read the blob keeps the row
+// (ErrWantedAgain). One that arrives after that transaction commits is caught
+// by the unlink guard instead, when the row is already gone. And
 // the sweep-wide refusals still apply, as they do to every delete: a node cut
 // off from its controller changes nothing (§53).
 func (c *Collector) reconcileLeftover(ctx context.Context, out *Collection, g gate,
@@ -354,10 +359,14 @@ func (c *Collector) reconcileLeftover(ctx context.Context, out *Collection, g ga
 		}
 		if err := c.reclaimTracked(ctx, b.Hash, b.Size, true, now); err != nil {
 			if errors.Is(err, ErrWantedAgain) {
+				// Reclaim refused (the row stays), or something referenced
+				// the blob after Reclaim committed and GuardUnlink refused
+				// (the row is gone, and there were no bytes to keep).
 				out.Spared = append(out.Spared, Sparing{
 					Hash: b.Hash.String(), Size: b.Size, Reason: ReasonWantedAgain,
-					Detail: "released when the sweep read it, and wanted again before its row " +
-						"was dropped; the row stays (ADR-0114, #779)",
+					Detail: "released when the sweep read it, and wanted again before the reclaim " +
+						"finished: refused before its row was dropped, the row stays; referenced " +
+						"only after, the row is gone and there were no bytes to keep (ADR-0114, #779)",
 				})
 				return true, nil
 			}
@@ -409,6 +418,19 @@ func (c *Collector) reclaimTracked(ctx context.Context, h hashing.Hash, size int
 		}
 		return nil
 	})
+}
+
+// wantedAgainDetail is the sparing detail for a tracked reclaim refused as
+// wanted again, recorded on basis.
+func wantedAgainDetail(basis string) string {
+	if basis == BasisReleased {
+		return "unreferenced when the sweep read it (evidence basis released), and wanted again " +
+			"before its bytes were unlinked; the bytes stay. If the reference came after the " +
+			"reclaim committed, the row is already gone and convergence adopts the bytes again " +
+			"(ADR-0114, #779)"
+	}
+	return fmt.Sprintf("unreferenced when the sweep read it (evidence basis %s), and wanted again "+
+		"before the reclaim committed; the row and the bytes stay (ADR-0114, #779)", basis)
 }
 
 // collectUntracked reclaims bytes with no catalog row — the orphan an ingest
