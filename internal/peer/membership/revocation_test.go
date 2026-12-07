@@ -1,16 +1,18 @@
 package membership_test
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,10 +41,11 @@ import (
 // asserted 403 would pass unchanged on a node where peer reads never worked at
 // all, which is the most common way this kind of test is wrong.
 //
-// So the shape here is: read bytes successfully, prove the connection was
-// reused, remove the peer, read again on that same connection, and require
-// that the second read is refused AND that it happened on a connection the
-// transport had already established.
+// So the shape here is: read bytes successfully on a connection the test holds
+// open, read again to prove the server is still serving that connection, remove
+// the peer, read again on that same connection, and require that the read is
+// refused AND that the server saw it arrive on the connection that had been
+// reading.
 //
 // M4-05 replaces presentedKey below with the peer's verified mTLS certificate.
 // Nothing else in this test changes when it does, which is the point of the
@@ -161,24 +164,14 @@ func newPeerNode(t *testing.T, presented httpapi.PresentedPeerKey) *peerNode {
 	return &peerNode{t: t, http: ts, store: store, cas: blobStore, lookup: counting}
 }
 
-// tracedGet issues a request and reports the status, the body and whether the
-// transport reused an existing connection.
-//
-// The reuse flag is what makes this test say what it claims to say. Without
-// it, "the removed peer can no longer read" is indistinguishable from "a fresh
-// connection from a removed peer is refused" — and the second is a much weaker
-// property, because a peer with an open connection is exactly the peer an
-// operator is revoking in a hurry.
-func tracedGet(t *testing.T, c *http.Client, url string) (status int, body string, reused bool) {
+// get issues an ordinary request and returns the status and the body.
+func get(t *testing.T, url string) (status int, body string) {
 	t.Helper()
-	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused },
-	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := c.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET %s: %v", url, err)
 	}
@@ -187,7 +180,63 @@ func tracedGet(t *testing.T, c *http.Client, url string) (status int, body strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.StatusCode, string(raw), reused
+	return resp.StatusCode, string(raw)
+}
+
+// heldConn is one connection the peer opens and keeps. Every peer request in
+// the revocation test is written to it in turn, as HTTP/1.1.
+//
+// This is what makes that test say what it claims to say. Without it, "the
+// removed peer can no longer read" is indistinguishable from "a fresh
+// connection from a removed peer is refused" — and the second is a much weaker
+// property, because a peer with an open connection is exactly the peer an
+// operator is revoking in a hurry.
+//
+// An http.Client cannot be told to reuse a connection, only asked afterwards
+// whether it did, and net/http treats reuse as an optimisation it may decline:
+// on a starved runner the next request occasionally dials afresh even though
+// every body was drained (#992). Holding the connection takes that choice away.
+// A request either goes over this connection or fails.
+type heldConn struct {
+	conn net.Conn
+	r    *bufio.Reader
+}
+
+func holdConn(t *testing.T, addr string) *heldConn {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 15*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return &heldConn{conn: conn, r: bufio.NewReader(conn)}
+}
+
+// get sends a GET over the held connection and returns the status, the body,
+// whether the server will keep the connection open, and the error if the
+// connection could not carry the request at all.
+func (h *heldConn) get(t *testing.T, url string) (status int, body string, open bool, err error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := req.Write(h.conn); err != nil {
+		return 0, "", false, err
+	}
+	resp, err := http.ReadResponse(h.r, req)
+	if err != nil {
+		return 0, "", false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, "", false, err
+	}
+	return resp.StatusCode, string(raw), !resp.Close, nil
 }
 
 func TestRemovingAPeerSeversAConnectionThatWasReadingBytes(t *testing.T) {
@@ -208,12 +257,27 @@ func TestRemovingAPeerSeversAConnectionThatWasReadingBytes(t *testing.T) {
 	// refused on an admin route (ADR-0033 — a peer is not an admin). Marking
 	// the whole test as one peer connection would be asking a peer to revoke a
 	// peer, which is the thing that must not work.
+	//
+	// The seam also records which client connection each peer request arrived
+	// on, as the server saw it: that is the evidence the reads below shared one.
+	var (
+		connsMu   sync.Mutex
+		peerConns = map[string]bool{}
+	)
 	node := newPeerNode(t, func(r *http.Request) ([]byte, bool) {
 		if r.Header.Get("X-Test-Connection") == "operator" {
 			return nil, false
 		}
+		connsMu.Lock()
+		peerConns[r.RemoteAddr] = true
+		connsMu.Unlock()
 		return peerPub, true
 	})
+	allArrivedOn := func(addr string) bool {
+		connsMu.Lock()
+		defer connsMu.Unlock()
+		return len(peerConns) == 1 && peerConns[addr]
+	}
 
 	// Bytes for the peer to read.
 	const content = "the bytes a revoked peer must stop being able to read"
@@ -223,14 +287,10 @@ func TestRemovingAPeerSeversAConnectionThatWasReadingBytes(t *testing.T) {
 	}
 	blobURL := node.http.URL + "/api/v1/blobs/" + desc.Hash.String() + "/content"
 
-	// One client, keep-alives on, so the second and third requests go over the
-	// connection the first one opened.
-	transport := &http.Transport{
-		MaxIdleConnsPerHost: 1,
-		IdleConnTimeout:     time.Minute,
-	}
-	t.Cleanup(transport.CloseIdleConnections)
-	client := &http.Client{Transport: transport}
+	// One connection, held open by the test, so the second and third requests
+	// go over the connection the first one opened.
+	peer := holdConn(t, node.http.Listener.Addr().String())
+	peerAddr := peer.conn.LocalAddr().String()
 
 	// Enrol the peer.
 	enrolled, err := node.store.Register(context.Background(), membership.Registration{
@@ -241,7 +301,10 @@ func TestRemovingAPeerSeversAConnectionThatWasReadingBytes(t *testing.T) {
 	}
 
 	// --- Reproduce the working case, before anything is removed. ---
-	status, body, _ := tracedGet(t, client, blobURL)
+	status, body, _, err := peer.get(t, blobURL)
+	if err != nil {
+		t.Fatalf("before removal: GET blob on the held connection: %v", err)
+	}
 	if status != http.StatusOK {
 		t.Fatalf("before removal: GET blob = %d, want 200. The failure below would prove "+
 			"nothing if reads never worked:\n%s", status, body)
@@ -250,16 +313,18 @@ func TestRemovingAPeerSeversAConnectionThatWasReadingBytes(t *testing.T) {
 		t.Fatalf("before removal: the peer read %q, want %q", body, content)
 	}
 
-	// A second read, to establish that the transport is actually reusing the
-	// connection. If it is not, the revocation assertion below is about a new
-	// connection and says less than it appears to.
-	status, body, reused := tracedGet(t, client, blobURL)
+	// A second read, to establish that the connection is still open and that
+	// the server sees both reads arrive on it. If it is not, the revocation
+	// assertion below is about a new connection and says less than it appears
+	// to.
+	status, body, open, err := peer.get(t, blobURL)
+	if err != nil || !open || !allArrivedOn(peerAddr) {
+		t.Fatalf("the second read did not stay on the connection the first one opened "+
+			"(error %v, still open %v), so this test cannot show that revocation severs an "+
+			"ALREADY OPEN connection", err, open)
+	}
 	if status != http.StatusOK || body != content {
 		t.Fatalf("the second read before removal failed: %d %q", status, body)
-	}
-	if !reused {
-		t.Fatal("the client did not reuse its connection, so this test cannot show that " +
-			"revocation severs an ALREADY OPEN connection")
 	}
 
 	checksBefore := node.lookup.checks.Load()
@@ -274,18 +339,13 @@ func TestRemovingAPeerSeversAConnectionThatWasReadingBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The operator's connection, not the peer's. It goes through the same
-	// client so that the pooled connection the reads are using stays warm and
-	// the read below is genuinely the one that was already open.
+	// The operator's request, on a connection of its own as it would be in
+	// production. The peer's held connection sits open and idle meanwhile.
 	req.Header.Set("X-Test-Connection", "operator")
-	resp, err := client.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Drained before closing, so the connection goes back to the pool. An
-	// undrained body means the transport discards the connection, and the read
-	// below would then open a fresh one — which is precisely the weaker
-	// property this test refuses to settle for.
 	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
 		t.Fatal(err)
 	}
@@ -295,13 +355,17 @@ func TestRemovingAPeerSeversAConnectionThatWasReadingBytes(t *testing.T) {
 	}
 
 	// --- The same connection, immediately after. ---
-	status, body, reused = tracedGet(t, client, blobURL)
+	status, body, _, err = peer.get(t, blobURL)
+	if err != nil {
+		t.Fatalf("after removal the read failed at the transport (%v) rather than being refused "+
+			"on the open connection", err)
+	}
 	if status != http.StatusForbidden {
 		t.Fatalf("after removal: GET blob = %d, want 403 — a peer whose membership record is "+
 			"gone is still reading bytes (ADR-0012)\n%s", status, body)
 	}
-	if !reused {
-		t.Error("the refused request went over a NEW connection, so this run does not show " +
+	if !allArrivedOn(peerAddr) {
+		t.Error("the refused request arrived on a NEW connection, so this run does not show " +
 			"that an already-open connection was severed")
 	}
 	if !strings.Contains(body, "not a member") {
@@ -330,8 +394,7 @@ func TestANonPeerConnectionIsUnaffected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, body, _ := tracedGet(t, http.DefaultClient,
-		node.http.URL+"/api/v1/blobs/"+desc.Hash.String()+"/content")
+	status, body := get(t, node.http.URL+"/api/v1/blobs/"+desc.Hash.String()+"/content")
 	if status != http.StatusOK || body != content {
 		t.Fatalf("a client presenting no peer identity got %d %q", status, body)
 	}
@@ -358,7 +421,7 @@ func TestAnUnenrolledPeerIsRefusedFromTheStart(t *testing.T) {
 	}
 	blobURL := node.http.URL + "/api/v1/blobs/" + desc.Hash.String() + "/content"
 
-	status, _, _ := tracedGet(t, http.DefaultClient, blobURL)
+	status, _ := get(t, blobURL)
 	if status != http.StatusForbidden {
 		t.Fatalf("an unenrolled peer got %d, want 403", status)
 	}
@@ -370,7 +433,7 @@ func TestAnUnenrolledPeerIsRefusedFromTheStart(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	status, body, _ := tracedGet(t, http.DefaultClient, blobURL)
+	status, body := get(t, blobURL)
 	if status != http.StatusOK || body != content {
 		t.Fatalf("after enrolment: %d %q, want 200 and the bytes", status, body)
 	}
