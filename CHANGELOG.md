@@ -461,6 +461,19 @@ stable.
   alternative.
 
 ### Fixed
+- **A vault blob that only a ready thumbnail reaches is no longer released**
+  (#958). Release intent (#779) checked assets and scanned library files but
+  not ready derived thumbnails, which GC counts as references. Such a blob is
+  rarely pinned, but when one was, unpinning or withdrawing it recorded a
+  release and emitted `blob.released`. GC then refused it at reclaim, so no
+  bytes were lost. Release intent and GC now share one definition of a media
+  reference: an asset, a scanned library file or a ready thumbnail. Unpinning
+  such a blob records no release and emits no event. GC still re-checks at
+  reclaim, for a thumbnail that becomes ready after a release was recorded.
+  On the same definition, the restricted-read check no longer treats a ready
+  thumbnail as vault ciphertext. A reclaim that finds an asset now refuses as
+  wanted again and withdraws its evidence, rather than failing on the
+  database's `ON DELETE RESTRICT`, which stays the backstop.
 - **Reconciliation and the upgrade scan reach every want, not just the oldest
   5000** (#942). Each sweep read one fixed page, `ORDER BY created_at, id LIMIT
   5000`, with no cursor, so every pass re-read the same oldest 5000 wants. On a

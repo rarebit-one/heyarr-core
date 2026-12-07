@@ -14,6 +14,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
@@ -45,6 +46,8 @@ type harness struct {
 	cat    *catalog.Catalog
 	events *events.Log
 	store  *placementstore.Store
+	// ledgerStore is the bare ledger, on a newLedgerHarness only.
+	ledgerStore *corestore.Store
 }
 
 func newHarness(t *testing.T) *harness {
@@ -69,7 +72,7 @@ func newHarnessWith(t *testing.T, fault func(stage string) error) *harness {
 		t.Fatal(err)
 	}
 	store, err := placementstore.New(placementstore.Options{
-		DB: db, Events: eventLog, Catalog: cat, Clock: clock, Fault: fault,
+		DB: db, Events: eventLog, Ledger: cat, Clock: clock, Fault: fault,
 	})
 	if err != nil {
 		t.Fatal(err)

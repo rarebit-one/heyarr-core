@@ -26,17 +26,7 @@ var _ integrity.Catalog = (*Catalog)(nil)
 // table, which is the only thing that can be right, and assets_by_blob makes it
 // an index scan.
 func (c *Catalog) Blobs(ctx context.Context) ([]integrity.Blob, error) {
-	rows, err := c.db.Reader().QueryContext(ctx, `
-		SELECT b.hash, b.size, b.unreferenced_since,
-		       (SELECT count(*) FROM assets a WHERE a.blob_hash = b.hash)
-		       + (SELECT count(*) FROM placement_pins p WHERE p.blob_hash = b.hash)
-		       + (SELECT count(*) FROM peer_placements pp WHERE pp.blob_hash = b.hash)
-		       + (SELECT count(*) FROM derived_thumbnails dt WHERE dt.thumb_hash = b.hash AND dt.status = 'ready'),
-		       r.released_at, r.cause
-		FROM blobs b
-		LEFT JOIN blob_releases r ON r.blob_hash = b.hash
-		     AND NOT EXISTS (SELECT 1 FROM scanned_files sf WHERE sf.blob_hash = b.hash)
-		ORDER BY b.hash`)
+	rows, err := c.db.Reader().QueryContext(ctx, blobRecordsQuery+` ORDER BY b.hash`)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: listing blobs: %w", err)
 	}
@@ -58,22 +48,32 @@ func (c *Catalog) Blobs(ctx context.Context) ([]integrity.Blob, error) {
 
 // Blob reads one blob's integrity record.
 func (c *Catalog) Blob(ctx context.Context, h hashing.Hash) (integrity.Blob, error) {
-	row := c.db.Reader().QueryRowContext(ctx, `
-		SELECT b.hash, b.size, b.unreferenced_since,
-		       (SELECT count(*) FROM assets a WHERE a.blob_hash = b.hash)
-		       + (SELECT count(*) FROM placement_pins p WHERE p.blob_hash = b.hash)
-		       + (SELECT count(*) FROM peer_placements pp WHERE pp.blob_hash = b.hash)
-		       + (SELECT count(*) FROM derived_thumbnails dt WHERE dt.thumb_hash = b.hash AND dt.status = 'ready'),
-		       r.released_at, r.cause
-		FROM blobs b
-		LEFT JOIN blob_releases r ON r.blob_hash = b.hash
-		     AND NOT EXISTS (SELECT 1 FROM scanned_files sf WHERE sf.blob_hash = b.hash) WHERE b.hash = ?`, h.String())
+	row := c.db.Reader().QueryRowContext(ctx, blobRecordsQuery+` WHERE b.hash = ?`, h.String())
 	b, err := scanBlob(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return integrity.Blob{}, fmt.Errorf("%w: %s", integrity.ErrUnknownBlob, h)
 	}
 	return b, err
 }
+
+// blobRecordsQuery reads blob records for Blobs and Blob: each blob's
+// reference count, its grace-window mark, its release, and whether a media
+// record reaches it (mediarefs.go, the definition release intent uses).
+//
+// The count is assets, placement pins, taken placements and ready thumbnails. A
+// scanned library file is not counted: it is media without being a reference
+// that keeps CAS bytes, and GC's reclaim refuses it on its own. What it does
+// do is hide a release: see scanBlob.
+var blobRecordsQuery = `
+		SELECT b.hash, b.size, b.unreferenced_since,
+		       (SELECT count(*) FROM assets a WHERE a.blob_hash = b.hash)
+		       + (SELECT count(*) FROM placement_pins p WHERE p.blob_hash = b.hash)
+		       + (SELECT count(*) FROM peer_placements pp WHERE pp.blob_hash = b.hash)
+		       + (SELECT count(*) FROM derived_thumbnails dt WHERE dt.thumb_hash = b.hash AND dt.status = 'ready'),
+		       ` + mediaReferencedSQL("b.hash") + `,
+		       r.released_at, r.cause
+		FROM blobs b
+		LEFT JOIN blob_releases r ON r.blob_hash = b.hash`
 
 // rowScanner is what a *sql.Row and a *sql.Rows have in common. It is not
 // called `scanner`: this package imports internal/scanner (M1-12), and a local
@@ -86,8 +86,9 @@ func scanBlob(s rowScanner) (integrity.Blob, error) {
 		released, cause sql.NullString
 		size            int64
 		refs            int
+		media           bool
 	)
-	if err := s.Scan(&raw, &size, &since, &refs, &released, &cause); err != nil {
+	if err := s.Scan(&raw, &size, &since, &refs, &media, &released, &cause); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return integrity.Blob{}, err
 		}
@@ -106,9 +107,12 @@ func scanBlob(s rowScanner) (integrity.Blob, error) {
 			b.UnreferencedSince = t
 		}
 	}
-	// A release is read only for a blob no scanned library file reaches (the
-	// join above): library media is never released, whatever row says so.
-	if released.Valid {
+	// Library media is never released, whatever row says so: a release is
+	// not read for an unreferenced blob a media record reaches (in practice a
+	// scanned library file, the one media record the count leaves out). A
+	// referenced blob shows its release, so the sweep that finds it referenced
+	// clears it (#779) rather than leaving it to stand again later.
+	if released.Valid && (refs > 0 || !media) {
 		if t, err := time.Parse(timestampFormat, released.String); err == nil {
 			b.ReleasedAt, b.ReleaseCause = t, cause.String
 		}

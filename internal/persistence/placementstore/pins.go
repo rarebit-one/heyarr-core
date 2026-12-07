@@ -48,7 +48,7 @@ func (s *Store) PinPlacement(ctx context.Context, blobHash, peerID string) error
 			return fmt.Errorf("catalog: recording a placement pin: %w", err)
 		}
 		// Pinned again: whatever release it carried no longer stands (#779).
-		evs, err := s.cat.PinTx(ctx, tx, blobHash)
+		evs, err := s.ledger.PinTx(ctx, tx, blobHash)
 		if err != nil {
 			return err
 		}
@@ -87,7 +87,7 @@ func (s *Store) UnpinPlacement(ctx context.Context, blobHash, peerID string) err
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
-		if pending, err = s.cat.UnpinTx(ctx, tx, blobHash, now); err != nil {
+		if pending, err = s.ledger.UnpinTx(ctx, tx, blobHash, now); err != nil {
 			return err
 		}
 		return s.faultAt("unpin")
@@ -180,7 +180,7 @@ func (s *Store) RecordVaultUpload(
 				return fmt.Errorf("%w: %s: %w", ErrBytesGone, blobHash, err)
 			}
 		}
-		evs, err := s.cat.HoldVaultBlobTx(ctx, tx, blobHash, size, peerID, now)
+		evs, err := s.ledger.HoldVaultBlobTx(ctx, tx, blobHash, size, peerID, now)
 		if err != nil {
 			return err
 		}
@@ -190,7 +190,7 @@ func (s *Store) RecordVaultUpload(
 			return err
 		}
 		pending = append(pending, evs...)
-		evs, err = s.cat.PinTx(ctx, tx, blobHash)
+		evs, err = s.ledger.PinTx(ctx, tx, blobHash)
 		if err != nil {
 			return err
 		}
@@ -401,7 +401,7 @@ func (s *Store) ExpireProvisionalPins(ctx context.Context, now time.Time) (int, 
 					return err
 				}
 				pending = append(pending, evs...)
-				evs, err = s.cat.UnpinTx(ctx, tx, e.blob, stamp)
+				evs, err = s.ledger.UnpinTx(ctx, tx, e.blob, stamp)
 				if err != nil {
 					return err
 				}

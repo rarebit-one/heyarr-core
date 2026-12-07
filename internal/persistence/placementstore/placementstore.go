@@ -15,7 +15,7 @@
 // releases.go), and release intent is decided by reading them, the media
 // references and the blob in one transaction. What a pin or a placement does
 // to a blob, its row, release intent and grace window (#779), is the shared
-// ledger's (persistence/corestore), behind Catalog, and runs inside this
+// ledger's (persistence/corestore), behind Ledger, and runs inside this
 // store's transaction: every write here is one transaction, published only
 // after it commits. The ledger weighs media references through the predicate
 // it was built with, so this package does not link the media catalog.
@@ -41,7 +41,7 @@ import (
 
 var (
 	_ placementsync.LocalStore = (*Store)(nil)
-	_ Catalog                  = (*corestore.Store)(nil)
+	_ Ledger                   = (*corestore.Store)(nil)
 )
 
 // timestampFormat is the catalog's (persistence/catalog), kept identical so the
@@ -49,11 +49,11 @@ var (
 // catalog: RFC3339Nano, trailing zeros trimmed.
 const timestampFormat = time.RFC3339Nano
 
-// Catalog is the shared ledger's part of a pin or placement write. Each Tx
+// Ledger is the shared ledger's part of a pin or placement write. Each Tx
 // method runs inside the store's transaction and returns the events it emitted
 // for the store to publish after the commit. *corestore.Store satisfies it,
 // and so does persistence/catalog's Catalog, which embeds one.
-type Catalog interface {
+type Ledger interface {
 	SelfPeer(ctx context.Context) (string, error)
 	RequirePeerTx(ctx context.Context, tx *sql.Tx, peerID string) error
 	TakePlacementTx(ctx context.Context, tx *sql.Tx, source, blobHash string, size int64, now string) ([]events.Event, error)
@@ -70,12 +70,12 @@ type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
-// Options configures a Store. DB, Events and Catalog are required.
+// Options configures a Store. DB, Events and Ledger are required.
 type Options struct {
-	DB      *sqlite.DB
-	Events  *events.Log
-	Catalog Catalog
-	Clock   Clock
+	DB     *sqlite.DB
+	Events *events.Log
+	Ledger Ledger
+	Clock  Clock
 
 	// Fault runs at the end of each write's transaction, before the commit,
 	// with the write's stage ("commit" for ReplacePlacements; "pin", "unpin",
@@ -91,7 +91,7 @@ type Options struct {
 type Store struct {
 	db     *sqlite.DB
 	events *events.Log
-	cat    Catalog
+	ledger Ledger
 	clock  Clock
 	fault  func(stage string) error
 }
@@ -99,14 +99,14 @@ type Store struct {
 // New returns a Store. It refuses a missing database, event log or catalog
 // rather than failing on the first exchange.
 func New(o Options) (*Store, error) {
-	if o.DB == nil || o.Events == nil || o.Catalog == nil {
-		return nil, errors.New("placementstore: DB, Events and Catalog are required")
+	if o.DB == nil || o.Events == nil || o.Ledger == nil {
+		return nil, errors.New("placementstore: DB, Events and Ledger are required")
 	}
 	clock := o.Clock
 	if clock == nil {
 		clock = systemClock{}
 	}
-	return &Store{db: o.DB, events: o.Events, cat: o.Catalog, clock: clock, fault: o.Fault}, nil
+	return &Store{db: o.DB, events: o.Events, ledger: o.Ledger, clock: clock, fault: o.Fault}, nil
 }
 
 // faultAt runs the test fault hook, if any, for stage.
@@ -133,7 +133,7 @@ func (s *Store) faultAt(stage string) error {
 func (s *Store) OfferPlacements(
 	ctx context.Context, asker string, sibling bool, r placementwire.Range,
 ) ([]placementwire.Entry, error) {
-	self, err := s.cat.SelfPeer(ctx)
+	self, err := s.ledger.SelfPeer(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +181,7 @@ func (s *Store) TakenPlacements(
 // is pinned: a blob unpinned here is still held until GC takes it, and a claim
 // that dropped it at unpin would tell the sibling this node had lost it.
 func (s *Store) HeldClaim(ctx context.Context, r placementwire.Range) ([]placementwire.Entry, error) {
-	self, err := s.cat.SelfPeer(ctx)
+	self, err := s.ledger.SelfPeer(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func (s *Store) PresentReplicasIn(ctx context.Context, peer string, r placementw
 // not in keep: a sibling the operator stopped listing no longer decides what is
 // kept here, and the bytes go only by GC's grace window (ADR-0018).
 func (s *Store) DropPlacementsFromOthers(ctx context.Context, keep []string) (int, error) {
-	self, err := s.cat.SelfPeer(ctx)
+	self, err := s.ledger.SelfPeer(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -299,7 +299,7 @@ func (s *Store) ReplacePlacements(
 	restated := 0
 	err = s.db.InTx(ctx, func(tx *sql.Tx) error {
 		added, removed, restated, pending = 0, 0, 0, nil
-		if err := s.cat.RequirePeerTx(ctx, tx, source); err != nil {
+		if err := s.ledger.RequirePeerTx(ctx, tx, source); err != nil {
 			return err
 		}
 
@@ -336,7 +336,7 @@ func (s *Store) ReplacePlacements(
 			}
 			// The blob row adopted from the size hint, and the blob wanted
 			// again: the catalog's rules, in this transaction.
-			takenEvs, err := s.cat.TakePlacementTx(ctx, tx, source, e.BlobHash, e.Size, now)
+			takenEvs, err := s.ledger.TakePlacementTx(ctx, tx, source, e.BlobHash, e.Size, now)
 			if err != nil {
 				return err
 			}
@@ -366,7 +366,7 @@ func (s *Store) ReplacePlacements(
 			// The source withdrawing its placement is its owner letting the
 			// blob go there; if nothing else here wants it, that is release
 			// intent (#779, ADR-0114).
-			releaseEvs, err := s.cat.WithdrawPlacementTx(ctx, tx, source, h, now)
+			releaseEvs, err := s.ledger.WithdrawPlacementTx(ctx, tx, source, h, now)
 			if err != nil {
 				return err
 			}
@@ -557,7 +557,7 @@ type PlacementStatus struct {
 // PlacementStatusOf reads a blob's placement status. siblings is this node's
 // placement.siblings, which a self-pinned blob is offered to.
 func (s *Store) PlacementStatusOf(ctx context.Context, blobHash string, siblings []string) (PlacementStatus, error) {
-	self, err := s.cat.SelfPeer(ctx)
+	self, err := s.ledger.SelfPeer(ctx)
 	if err != nil {
 		return PlacementStatus{}, err
 	}
@@ -668,7 +668,7 @@ type PlacementCounts struct {
 // node's placement.siblings; another site's copy counts only while its claim is
 // fresh (integrity.DefaultFreshness), the rule PlacementStatusOf uses.
 func (s *Store) PlacementDrift(ctx context.Context, siblings []string) (PlacementCounts, error) {
-	self, err := s.cat.SelfPeer(ctx)
+	self, err := s.ledger.SelfPeer(ctx)
 	if err != nil {
 		return PlacementCounts{}, err
 	}

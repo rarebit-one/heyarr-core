@@ -54,7 +54,7 @@ func (Service) PeerFanOut(service.PeerDeps) peerapi.FanOutSource { return nil }
 // PeerPlacements answers a sibling asking which blobs it wants kept there:
 // two-site vault placement (ADR-0114).
 func (Service) PeerPlacements(d service.PeerDeps) peerapi.PlacementSource {
-	store, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Catalog: d.Catalog})
+	store, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Ledger: d.Catalog})
 	if err != nil {
 		// Only a peer surface with no database gets here; it offers no
 		// placements, and the route answers 503.
@@ -121,7 +121,7 @@ func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
 
 	// The placement pins (ADR-0096), in the same database as the catalog: the
 	// store both vault routes below write them through (#958).
-	placements, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Catalog: d.Catalog})
+	placements, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Ledger: d.Catalog})
 	if err != nil {
 		return nil, fmt.Errorf("controller: opening the placement store: %w", err)
 	}
@@ -202,7 +202,7 @@ func placementDrift(d service.RouteDeps) (func(context.Context) (drift.Placement
 	if err != nil {
 		return nil, fmt.Errorf("controller: opening the catalog for placement drift: %w", err)
 	}
-	driftStore, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Catalog: driftCat})
+	driftStore, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Ledger: driftCat})
 	if err != nil {
 		return nil, fmt.Errorf("controller: opening the placement store for placement drift: %w", err)
 	}
