@@ -211,6 +211,7 @@ func (c *Catalog) RepairSatisfiedRowlessDownloads(ctx context.Context, grace tim
 		if err != nil {
 			return fmt.Errorf("catalog: listing satisfied rowless downloads: %w", err)
 		}
+		defer rows.Close()
 		var ids []string
 		for rows.Next() {
 			var id string
