@@ -47,6 +47,9 @@ media internal/webfeedparse
 media internal/scanner
 # The scanner's store: scan runs and the fingerprint cache (#959).
 media internal/persistence/scanstore
+# The legacy vault purge (`vault purge`, #823): the last writer of placement
+# rows outside Mnemosyne's store, which left persistence/catalog in #958.
+media internal/persistence/vaultpurge
 
 # Catalog convergence between heyarr sites (ADR-0073, ADR-0119).
 media internal/peer/catalogsync

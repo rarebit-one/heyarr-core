@@ -305,3 +305,12 @@ func mustDo(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func (h *harness) countRows(t *testing.T, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := h.db.Reader().QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatalf("counting (%s): %v", query, err)
+	}
+	return n
+}

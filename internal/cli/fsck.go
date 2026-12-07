@@ -36,6 +36,25 @@ import (
 func withIntegrity(ctx context.Context, configPath string,
 	fn func(context.Context, integrity.Options, *cas.FS, *catalog.Catalog, string) error,
 ) error {
+	return withHost(ctx, configPath, func(ctx context.Context, h Host) error {
+		return fn(ctx, h.Integrity, h.Store, h.Catalog, h.DataDir)
+	})
+}
+
+// Host is what withIntegrity opens, for host administration defined outside
+// this package: the integrity options, the content store, the catalog, and the
+// database and event log under them.
+type Host struct {
+	Integrity integrity.Options
+	Store     *cas.FS
+	Catalog   *catalog.Catalog
+	DB        *sqlite.DB
+	Events    *events.Log
+	DataDir   string
+}
+
+// withHost opens what withIntegrity describes and hands it to fn.
+func withHost(ctx context.Context, configPath string, fn func(context.Context, Host) error) error {
 	cfg, err := config.LoadFromContext(ctx, configPath)
 	if err != nil {
 		return err
@@ -72,15 +91,14 @@ func withIntegrity(ctx context.Context, configPath string,
 	if v := durabilityFor(ctx, cfg.DataDir, cat, db); v != nil {
 		opts.Durability = v
 	}
-	return fn(ctx, opts, store, cat, cfg.DataDir)
+	return fn(ctx, Host{Integrity: opts, Store: store, Catalog: cat, DB: db, Events: eventLog, DataDir: cfg.DataDir})
 }
 
-// WithIntegrity is withIntegrity for host administration defined outside this
-// package: heyarr's `vault purge` (internal/app/heyarr/mediacmd, #955).
-func WithIntegrity(ctx context.Context, configPath string,
-	fn func(context.Context, integrity.Options, *cas.FS, *catalog.Catalog, string) error,
-) error {
-	return withIntegrity(ctx, configPath, fn)
+// WithHost is withHost for host administration defined outside this package:
+// heyarr's `vault purge` (internal/app/heyarr/mediacmd, #955), which needs the
+// database and event log as well as the catalog (#958).
+func WithHost(ctx context.Context, configPath string, fn func(context.Context, Host) error) error {
+	return withHost(ctx, configPath, fn)
 }
 
 // durabilityFor builds the placement precondition's remote half, or nothing.

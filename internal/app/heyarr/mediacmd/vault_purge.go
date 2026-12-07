@@ -13,7 +13,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/internal/cli"
 	"github.com/rarebit-one/heyarr-core/internal/config"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/vaultpurge"
 )
 
 // newVaultAdminCommand builds `heyarr vault`, which on heyarr holds only host
@@ -57,8 +57,8 @@ them, and GC's last-copy rule would keep the bytes forever.
 Bytes from an upload that predates their catalog row (#659) are adopted first,
 so their release waits out the grace window like any other.
 
-Library media is never released. A pin on a blob that an asset or a scanned
-library file reaches is removed, and the bytes stay.
+Library media is never released. A pin on a blob that an asset, a scanned
+library file or a ready thumbnail reaches is removed, and the bytes stay.
 
 Like gc, this works on this node's database directly, as host administration,
 and changes nothing unless you pass --yes. Run it as the service's user.
@@ -82,17 +82,18 @@ decisions.`,
 					"pins are devices' live retention decisions; it retires a media node's legacy " +
 					"vault pins (#823)")
 			}
-			return cli.WithIntegrity(cmd.Context(), *configPath, func(
-				ctx context.Context, _ integrity.Options, store *cas.FS, cat *catalog.Catalog, _ string,
-			) error {
-				var (
-					p   catalog.PinPurge
-					err error
-				)
+			return cli.WithHost(cmd.Context(), *configPath, func(ctx context.Context, h cli.Host) error {
+				// The catalog is the ledger: its embedded corestore decides
+				// release intent with the media check (#958).
+				purger, err := vaultpurge.New(vaultpurge.Options{DB: h.DB, Events: h.Events, Ledger: h.Catalog})
+				if err != nil {
+					return err
+				}
+				var p vaultpurge.PinPurge
 				if yes {
-					p, err = cat.PurgePlacementPins(ctx, heldIn(store))
+					p, err = purger.Purge(ctx, heldIn(h.Store))
 				} else {
-					p, err = cat.PlacementPinPurgePreview(ctx, heldIn(store))
+					p, err = purger.Preview(ctx, heldIn(h.Store))
 				}
 				if err != nil {
 					return err
@@ -108,7 +109,7 @@ decisions.`,
 
 // heldIn reports the bytes this node's own store holds for a hash, so the purge
 // can adopt pinned bytes that have no catalog row.
-func heldIn(store *cas.FS) catalog.HeldSize {
+func heldIn(store *cas.FS) vaultpurge.HeldSize {
 	return func(ctx context.Context, hash string) (int64, bool, error) {
 		h, err := hashing.Parse(hash)
 		if err != nil {
@@ -125,11 +126,11 @@ func heldIn(store *cas.FS) catalog.HeldSize {
 	}
 }
 
-func printPinPurge(w io.Writer, p catalog.PinPurge, dryRun, asJSON bool) error {
+func printPinPurge(w io.Writer, p vaultpurge.PinPurge, dryRun, asJSON bool) error {
 	if asJSON {
 		return cli.EmitJSON(w, struct {
 			DryRun bool `json:"dry_run"`
-			catalog.PinPurge
+			vaultpurge.PinPurge
 		}{dryRun, p})
 	}
 	if dryRun {
@@ -152,8 +153,8 @@ func printPinPurge(w io.Writer, p catalog.PinPurge, dryRun, asJSON bool) error {
 		fmt.Fprintf(w, "  still wanted        %d\n", p.StillWanted)
 	}
 	if p.StillWanted > 0 {
-		fmt.Fprintf(w, "\nStill wanted: an asset or a scanned library file reaches them, so they are\n"+
-			"unpinned but not released. Library media is never released.\n")
+		fmt.Fprintf(w, "\nStill wanted: an asset, a scanned library file or a ready thumbnail reaches\n"+
+			"them, so they are unpinned but not released. Library media is never released.\n")
 	}
 	switch {
 	case dryRun && p.Pins+p.Taken > 0:

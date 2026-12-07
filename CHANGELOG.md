@@ -461,6 +461,13 @@ stable.
   alternative.
 
 ### Fixed
+- **`vault purge`'s dry run counts what the purge will release** (#958). Its
+  "would be released" count asked its own copy of the media check, which
+  omitted ready thumbnails. A pinned blob that only a ready thumbnail reaches
+  was therefore counted as releasable, although the purge (since the entry
+  below) unpins it and keeps it. The dry run now asks the same check the
+  purge's release does, so its count and the purge's agree. Such a blob is
+  listed as still wanted in both.
 - **A vault blob that only a ready thumbnail reaches is no longer released**
   (#958). Release intent (#779) checked assets and scanned library files but
   not ready derived thumbnails, which GC counts as references. Such a blob is
