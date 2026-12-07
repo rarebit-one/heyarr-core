@@ -6,9 +6,11 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/media"
 )
 
-// heyarr's service resolves the media toolchain and reports every tool on GET
-// /api/v1/system, available or not (ADR-0023, #959): a node with none still
-// lists ffprobe, ffmpeg and pdftoppm, each saying it is unavailable and why.
+// mediaInfo, the mapping heyarr's service reports its resolved toolchain
+// through, lists every tool, available or not (ADR-0023, #959): a node with
+// none still lists ffprobe, ffmpeg and pdftoppm, each saying it is unavailable
+// and why. That the endpoint carries it is the controller's test
+// (TestSystemReportsTheServicesMediaToolchain).
 func TestHeyarrReportsEveryMediaToolEvenWhenAbsent(t *testing.T) {
 	t.Parallel()
 	tc, err := media.Resolve(t.Context(), media.NoToolchain())

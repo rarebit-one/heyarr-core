@@ -569,9 +569,8 @@ func (h recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h recordingHandler) WithGroup(string) slog.Handler      { return h }
 
 // 🔴 Establishing this node's identity (RecordSelfPublicKey, moved here in
-// #959) commits peer.identity_established, publishes it to in-process
-// subscribers after the commit and logs it, once: a second, identical record
-// writes, publishes and logs nothing.
+// #959) publishes peer.identity_established to in-process subscribers and
+// logs it, once: a second, identical record publishes and logs nothing.
 func TestRecordingThePublicKeyPublishesAndLogsOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
