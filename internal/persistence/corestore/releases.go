@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 
 	"github.com/rarebit-one/heyarr-core/internal/events"
 )
@@ -42,7 +44,71 @@ type MediaReferences func(ctx context.Context, tx *sql.Tx, blobHash string) (boo
 // Mnemosyne's own, whose blobs are wanted only by pins and taken placements
 // (#975). It is a choice the caller makes by name; a store is never built
 // with a missing MediaReferences standing in for it.
-func NoMediaReferences(context.Context, *sql.Tx, string) (bool, error) { return false, nil }
+//
+// "No media tables" is checked, not assumed. On a database that has any of
+// them (an existing Mnemosyne database still carries the media tables of the
+// shared migration chain, and may hold rows in them), answering "none" would
+// release a blob a media record reaches. So New refuses to build a store with
+// NoMediaReferences on such a database, and NoMediaReferences itself checks
+// again inside each transaction it is asked in, so a caller that wrapped it
+// is refused too: ErrMediaTablesPresent, and the write fails closed.
+func NoMediaReferences(ctx context.Context, tx *sql.Tx, _ string) (bool, error) {
+	if err := refuseMediaTables(ctx, tx); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+// ErrMediaTablesPresent is NoMediaReferences on a database that has media
+// tables, at New or inside a transaction.
+var ErrMediaTablesPresent = errors.New("corestore: NoMediaReferences on a database that has media tables")
+
+// mediaTablesQuery lists the media tables present in a database: the tables a
+// media record could be in (catalog.MediaReferences reads all three).
+const mediaTablesQuery = `
+	SELECT name FROM sqlite_master
+	 WHERE type = 'table' AND name IN ('assets', 'derived_thumbnails', 'scanned_files')
+	 ORDER BY name`
+
+// queryer is what a *sql.DB and a *sql.Tx have in common for refuseMediaTables.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// refuseMediaTables fails, wrapping ErrMediaTablesPresent and naming them,
+// when the database q reads has any media table, and fails when it cannot
+// tell.
+func refuseMediaTables(ctx context.Context, q queryer) error {
+	rows, err := q.QueryContext(ctx, mediaTablesQuery)
+	if err != nil {
+		return fmt.Errorf("corestore: checking the database has no media tables: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var present []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return fmt.Errorf("corestore: checking the database has no media tables: %w", err)
+		}
+		present = append(present, name)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("corestore: checking the database has no media tables: %w", err)
+	}
+	if len(present) > 0 {
+		return fmt.Errorf("%w (%s): a media record there could reference a blob it would release; "+
+			"build the store with the media catalog's check instead", ErrMediaTablesPresent, strings.Join(present, ", "))
+	}
+	return nil
+}
+
+// isNoMediaReferences reports whether refs is NoMediaReferences itself, so New
+// can check the schema at construction. Function values cannot be compared
+// with ==; their code pointers can. A caller that wraps NoMediaReferences is
+// not recognised here, and is refused at its first transaction instead.
+func isNoMediaReferences(refs MediaReferences) bool {
+	return reflect.ValueOf(refs).Pointer() == reflect.ValueOf(MediaReferences(NoMediaReferences)).Pointer()
+}
 
 // MediaReferencedTx asks the store's MediaReferences about blobHash inside
 // tx: the same check release intent makes, for a caller that must predict it.

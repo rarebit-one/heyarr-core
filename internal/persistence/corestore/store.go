@@ -44,14 +44,16 @@ func (systemClock) Now() time.Time { return time.Now().UTC() }
 type Options struct {
 	DB     *sqlite.DB
 	Events *events.Log
-	// SelfPeer returns this node's peer id. It stays with the catalog, which
-	// owns the peer identity row and its cache; the store asks rather than
-	// keeping a second copy.
+	// SelfPeer returns this node's peer id, creating the self row on first
+	// use. The media catalog passes its own SelfPeer; a ledger built without
+	// the catalog passes a SelfPeerSource's (#975). The store asks rather
+	// than keeping a second copy.
 	SelfPeer func(context.Context) (string, error)
 	// MediaReferences is asked, inside the releasing transaction, whether a
 	// media record still references a blob that lost its last pin or taken
-	// placement. A media catalog checks its assets and scanned library files;
-	// a database with no media tables passes NoMediaReferences. It is
+	// placement. A media catalog checks its assets, scanned library files and
+	// ready thumbnails; a database with no media tables passes
+	// NoMediaReferences, which New refuses on a database that has them. It is
 	// required: a missing one is refused, never read as "none".
 	MediaReferences MediaReferences
 	// Clock defaults to the system clock.
@@ -77,13 +79,23 @@ type Store struct {
 }
 
 // New returns a Store. It refuses a missing database, event log, self-peer
-// source or media-reference check rather than failing on the first write.
+// source or media-reference check rather than failing on the first write, and
+// NoMediaReferences on a database that has media tables.
 func New(o Options) (*Store, error) {
 	if o.DB == nil || o.Events == nil || o.SelfPeer == nil {
 		return nil, errors.New("corestore: DB, Events and SelfPeer are required")
 	}
 	if o.MediaReferences == nil {
 		return nil, errMediaReferencesRequired
+	}
+	if isNoMediaReferences(o.MediaReferences) {
+		// Refused at startup rather than at the first release: a store that
+		// would answer "no media" on a database that has media tables is a
+		// wiring mistake, and it is cheapest to name before anything is
+		// written. New takes no context, so this one read uses its own.
+		if err := refuseMediaTables(context.Background(), o.DB.Reader()); err != nil {
+			return nil, err
+		}
 	}
 	clock := o.Clock
 	if clock == nil {
