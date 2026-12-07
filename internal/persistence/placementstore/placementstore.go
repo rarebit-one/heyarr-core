@@ -29,6 +29,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/fabric/peer/placementwire"
@@ -355,7 +357,11 @@ func (s *Store) ReplacePlacements(
 			pending = append(pending, evs...)
 			added++
 		}
-		for h := range current {
+		// Withdrawals in ascending hash order, the order the source offers its
+		// entries in (OfferPlacements) and so the order the take loop above
+		// applies them: a map's order would make the events of one exchange
+		// (blob.released per withdrawn blob) differ from run to run.
+		for _, h := range slices.Sorted(maps.Keys(current)) {
 			if _, keep := want[h]; keep {
 				continue
 			}

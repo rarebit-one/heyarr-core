@@ -762,3 +762,38 @@ func TestARepeatedReplaceChangesNothing(t *testing.T) {
 		t.Fatalf("taken = %v, want [%s]", hashesOf(taken), a)
 	}
 }
+
+// 🔴 A withdrawal of many placements in one exchange emits its events in
+// ascending hash order, the order the source offers them in, every run: the
+// event log of an exchange is reproducible, not a map's iteration order.
+func TestAWithdrawalEmitsItsEventsInHashOrder(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedRemotePeer(t)
+	// Offered, and so taken, in a scrambled order; withdrawn all at once.
+	var take []placementwire.Entry
+	var want []string
+	for _, c := range []byte("7c3a9e1f5b") {
+		take = append(take, placementwire.Entry{BlobHash: hashOf(c), Size: 1024, Held: true})
+		want = append(want, hashOf(c))
+	}
+	sort.Strings(want)
+	if _, _, err := h.store.ReplacePlacements(ctx, remotePeer, all, take); err != nil {
+		t.Fatal(err)
+	}
+	if _, removed, err := h.store.ReplacePlacements(ctx, remotePeer, all, nil); err != nil || removed != len(want) {
+		t.Fatalf("withdraw: removed %d, %v; want %d", removed, err, len(want))
+	}
+	evs, err := h.events.Since(ctx, 0, []string{events.TypeBlobReleased}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(evs))
+	for _, ev := range evs {
+		got = append(got, ev.SubjectID)
+	}
+	if !equalStrings(got, want) {
+		t.Fatalf("blob.released order = %v, want ascending hash order %v", got, want)
+	}
+}
