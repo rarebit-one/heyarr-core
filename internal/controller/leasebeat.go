@@ -29,7 +29,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -46,7 +46,7 @@ const deviceLeaseInterval = 5 * time.Minute
 // test. It runs at startup too: a node that was down past a refresh catches up
 // before its siblings next fetch.
 func startDeviceLeaseIssuer(ctx context.Context, db *sqlite.DB, eventLog *events.Log,
-	signer ed25519.PrivateKey, grants *catalog.Catalog, members *membership.Store,
+	signer ed25519.PrivateKey, grants *corestore.Store, members *membership.Store,
 	clock leases.Clock, log *slog.Logger, newTicker beat.Ticker,
 ) error {
 	store, err := leases.New(leases.Options{
@@ -56,7 +56,7 @@ func startDeviceLeaseIssuer(ctx context.Context, db *sqlite.DB, eventLog *events
 	if err != nil {
 		return fmt.Errorf("controller: opening the lease store for device write leases: %w", err)
 	}
-	issuer, err := leases.NewDeviceWriteIssuer(store, writeDeviceKeys{cat: grants}, siblingKeys{store: members})
+	issuer, err := leases.NewDeviceWriteIssuer(store, writeDeviceKeys{ledger: grants}, siblingKeys{store: members})
 	if err != nil {
 		return fmt.Errorf("controller: building the device write lease issuer: %w", err)
 	}
@@ -91,10 +91,10 @@ func runDeviceLeaseBeat(ctx context.Context, r deviceLeaseReconciler, interval t
 // writeDeviceKeys adapts the catalog's management grants (ADR-0065) to
 // leases.WriteDevices: the device keys this node authorised for write, in the
 // canonical form the grant stores.
-type writeDeviceKeys struct{ cat *catalog.Catalog }
+type writeDeviceKeys struct{ ledger *corestore.Store }
 
 func (w writeDeviceKeys) WriteDeviceKeys(ctx context.Context) ([]string, error) {
-	grants, err := w.cat.ListManagementGrants(ctx)
+	grants, err := w.ledger.ListManagementGrants(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -29,7 +29,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/peer/health"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/peer/reachability"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/protocol"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/replication"
@@ -46,14 +46,14 @@ import (
 // else's — which it would not be if the value could be supplied by whoever
 // asked for the snapshot.
 type snapshotSource struct {
-	cat  *catalog.Catalog
-	self string
+	ledger *corestore.Store
+	self   string
 }
 
 func (s snapshotSource) BuildSnapshot(
 	ctx context.Context, peerID string, holding int64, full bool,
 ) (*peercatalog.Snapshot, error) {
-	return s.cat.BuildSnapshot(ctx, catalog.SnapshotRequest{
+	return s.ledger.BuildSnapshot(ctx, corestore.SnapshotRequest{
 		PeerID:       peerID,
 		ControllerID: s.self,
 		Holding:      holding,
@@ -79,7 +79,7 @@ func (s snapshotSource) BuildSnapshot(
 // never to need one" are different facts, and the log line the handler writes
 // says which — which is the difference between an operator seeing a chunker
 // that never ran and one seeing a policy working as intended.
-type peerManifests struct{ cat *catalog.Catalog }
+type peerManifests struct{ ledger *corestore.Store }
 
 var _ peerapi.ManifestSource = peerManifests{}
 
@@ -87,9 +87,9 @@ var _ peerapi.ManifestSource = peerManifests{}
 func (p peerManifests) ChunkManifest(
 	ctx context.Context, blob hashing.Hash,
 ) (manifests.Manifest, manifests.State, error) {
-	state, err := p.cat.ChunkManifestState(ctx, blob)
+	state, err := p.ledger.ChunkManifestState(ctx, blob)
 	switch {
-	case errors.Is(err, catalog.ErrManifestBlobUnknown):
+	case errors.Is(err, corestore.ErrManifestBlobUnknown):
 		// The catalogue has never heard of these bytes. Translated into the
 		// peer surface's own sentinel, because the route answers it
 		// differently from "no manifest" and the destination acts on the
@@ -102,7 +102,7 @@ func (p peerManifests) ChunkManifest(
 		// The answer, not a condition to resolve.
 		return manifests.Manifest{}, state, nil
 	}
-	m, found, err := p.cat.ChunkManifest(ctx, blob)
+	m, found, err := p.ledger.ChunkManifest(ctx, blob)
 	if err != nil {
 		return manifests.Manifest{}, "", err
 	}
@@ -276,12 +276,9 @@ func (c *Controller) newPeerSurface(
 	if err != nil {
 		return nil, fmt.Errorf("controller: opening the event log for the peer surface: %w", err)
 	}
-	peerCatalog, err := catalog.New(catalog.Options{
-		DB: db, Events: peerEvents,
-		PeerName: c.cfg.Peer.Name, PeerSite: c.cfg.Peer.Site, Logger: c.log,
-	})
+	peerLedger, err := c.openLedger(db, peerEvents)
 	if err != nil {
-		return nil, fmt.Errorf("controller: opening the catalog for the peer surface: %w", err)
+		return nil, fmt.Errorf("controller: opening the ledger for the peer surface: %w", err)
 	}
 
 	// Byte serving on the peer fabric (M4-09). The SAME handler the client API
@@ -342,7 +339,7 @@ func (c *Controller) newPeerSurface(
 	// Two-site vault placement (ADR-0114): Mnemosyne's service answers a
 	// sibling asking which blobs it wants kept there. heyarr's offers none, and
 	// its route answers 503.
-	peerDeps := service.PeerDeps{Config: c.cfg, DB: db, Events: peerEvents, Catalog: peerCatalog}
+	peerDeps := service.PeerDeps{Config: c.cfg, DB: db, Events: peerEvents, Ledger: peerLedger}
 	placements := c.svc.PeerPlacements(peerDeps)
 	// What this node did with the acquire ops a sibling signed (ADR-0119 #924
 	// amendment): media fan-out, heyarr's service's. Mnemosyne's answers none,
@@ -357,9 +354,9 @@ func (c *Controller) newPeerSurface(
 		// The encrypted personal-state sync routes (§42, §44). Opaque changes
 		// only; the peer never decrypts one.
 		State:         personalStateBackend{store: psStore},
-		Inventory:     peerCatalog,
+		Inventory:     peerLedger,
 		ControlBackup: controlBackups,
-		Snapshots:     snapshotSource{cat: peerCatalog, self: self.PeerID},
+		Snapshots:     snapshotSource{ledger: peerLedger, self: self.PeerID},
 		ReturnPath:    returnPathProber{store: members},
 		Blobs:         blobHandler,
 		// The peer surface's own liveness observation (#184). Without it a
@@ -371,7 +368,7 @@ func (c *Controller) newPeerSurface(
 		// inventory and snapshot routes use, read-only — one store of record,
 		// and a manifest route reading a second one would be a second opinion
 		// about what this node holds.
-		Manifests: peerManifests{cat: peerCatalog},
+		Manifests: peerManifests{ledger: peerLedger},
 		// What this node holds of a blob, whole or in part (M6, ADR-0042).
 		// The same store the content route serves from, so availability and
 		// bytes cannot disagree about what is here.

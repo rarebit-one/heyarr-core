@@ -10,7 +10,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 )
 
 // blobTransferEnsurer is the client blob route's [blobs.TransferEnsurer]: it
@@ -35,9 +35,9 @@ import (
 // GET, and a reconciliation cycle that all want these bytes here collapse to one
 // transfer rather than stacking duplicates.
 type blobTransferEnsurer struct {
-	cat   *catalog.Catalog
-	queue *jobs.Queue
-	log   *slog.Logger
+	ledger *corestore.Store
+	queue  *jobs.Queue
+	log    *slog.Logger
 }
 
 var _ blobs.TransferEnsurer = blobTransferEnsurer{}
@@ -50,7 +50,7 @@ var _ blobs.TransferEnsurer = blobTransferEnsurer{}
 // the transfer chooses one when it runs, which may not be the best source now
 // (the same reason ReplicateBlobPayload carries none).
 func (e blobTransferEnsurer) EnsureTransfer(ctx context.Context, blob hashing.Hash) (bool, error) {
-	desired, err := e.cat.IsBlobDesired(ctx, blob.String())
+	desired, err := e.ledger.IsBlobDesired(ctx, blob.String())
 	if err != nil {
 		return false, err
 	}
@@ -60,7 +60,7 @@ func (e blobTransferEnsurer) EnsureTransfer(ctx context.Context, blob hashing.Ha
 		return false, nil
 	}
 
-	self, err := e.cat.SelfPeer(ctx)
+	self, err := e.ledger.SelfPeer(ctx)
 	if err != nil {
 		// Desired, but this node cannot name itself as the destination — surface
 		// it rather than silently declining to start the transfer.

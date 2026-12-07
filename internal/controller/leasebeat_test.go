@@ -62,7 +62,7 @@ func TestDeviceLeaseBeatIssuesAndRevokesFromTheControllersStores(t *testing.T) {
 	wantResource := leases.SiteResource(identity.FormatPublicKey(siblingPub))
 
 	ticker := beattest.New()
-	if err := startDeviceLeaseIssuer(ctx, db, eventLog, signer, cat, members, clock, discard(), ticker.NewTicker); err != nil {
+	if err := startDeviceLeaseIssuer(ctx, db, eventLog, signer, cat.Store, members, clock, discard(), ticker.NewTicker); err != nil {
 		t.Fatal(err)
 	}
 	if ticker.Made != 1 || ticker.Interval != deviceLeaseInterval {

@@ -10,6 +10,7 @@ package personalsvc
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	httpapi "github.com/rarebit-one/heyarr-core/internal/api/http"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
@@ -21,8 +22,10 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/controller/service"
 	"github.com/rarebit-one/heyarr-core/internal/discovery"
 	"github.com/rarebit-one/heyarr-core/internal/drift"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/events"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
 )
 
@@ -30,6 +33,14 @@ import (
 type Service struct{}
 
 var _ service.Service = Service{}
+
+// openLedger opens the shared ledger the personal service's beats and drift
+// read run on (#959), not the media catalog: this node's self peer, and
+// MediaTables, because a Mnemosyne database is still on the shared migration
+// chain and may hold legacy media rows; NoMedia waits for its own chain (#975).
+func openLedger(db *sqlite.DB, eventLog *events.Log, peerName, peerSite string, log *slog.Logger) (*corestore.Store, error) {
+	return corestore.OpenSharedChainLedger(db, eventLog, peerName, peerSite, log)
+}
 
 // New returns Mnemosyne's personal service, for controller.New.
 func New() Service { return Service{} }
@@ -54,13 +65,13 @@ func (Service) PeerFanOut(service.PeerDeps) peerapi.FanOutSource { return nil }
 // PeerPlacements answers a sibling asking which blobs it wants kept there:
 // two-site vault placement (ADR-0114).
 func (Service) PeerPlacements(d service.PeerDeps) peerapi.PlacementSource {
-	store, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Ledger: d.Catalog})
+	store, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Ledger: d.Ledger})
 	if err != nil {
 		// Only a peer surface with no database gets here; it offers no
 		// placements, and the route answers 503.
 		return nil
 	}
-	return newPlacementOffers(d.Catalog, store, d.Config.Placement.Siblings)
+	return newPlacementOffers(d.Ledger, store, d.Config.Placement.Siblings)
 }
 
 // Routes builds Mnemosyne's client API: blob content serving, vault blob
@@ -119,9 +130,9 @@ func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
 		return nil, fmt.Errorf("controller: %w", err)
 	}
 
-	// The placement pins (ADR-0096), in the same database as the catalog: the
+	// The placement pins (ADR-0096), in the same database as the ledger: the
 	// store both vault routes below write them through (#958).
-	placements, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Ledger: d.Catalog})
+	placements, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Ledger: d.Ledger})
 	if err != nil {
 		return nil, fmt.Errorf("controller: opening the placement store: %w", err)
 	}
@@ -173,13 +184,13 @@ func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
 // render route and the playback machinery a node with no library has no use
 // for. What the peer routes need is the membership store (enrolment and
 // revocation), the job queue (reconcile on demand, and cancelling the transfers
-// queued to a removed peer) and the catalog for the snapshot state `peers show`
+// queued to a removed peer) and the ledger for the snapshot state `peers show`
 // reports. The device tombstone needs only the identity store.
 func peersAPI(d service.RouteDeps) (*trust.API, error) {
 	api, err := trust.New(trust.Options{
 		DB:         d.DB,
 		Jobs:       d.Queue,
-		Catalog:    d.Catalog,
+		Ledger:     d.Ledger,
 		Membership: d.Members,
 		Identities: d.Identities,
 		Logger:     d.Log,
@@ -196,13 +207,11 @@ func placementDrift(d service.RouteDeps) (func(context.Context) (drift.Placement
 	if len(d.Config.Placement.Siblings) == 0 {
 		return nil, nil
 	}
-	driftCat, err := catalog.New(catalog.Options{
-		DB: d.DB, Events: d.Events, PeerName: d.Config.Peer.Name, PeerSite: d.Config.Peer.Site, Logger: d.Log,
-	})
+	driftLedger, err := openLedger(d.DB, d.Events, d.Config.Peer.Name, d.Config.Peer.Site, d.Log)
 	if err != nil {
-		return nil, fmt.Errorf("controller: opening the catalog for placement drift: %w", err)
+		return nil, fmt.Errorf("controller: opening the ledger for placement drift: %w", err)
 	}
-	driftStore, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Ledger: driftCat})
+	driftStore, err := placementstore.New(placementstore.Options{DB: d.DB, Events: d.Events, Ledger: driftLedger})
 	if err != nil {
 		return nil, fmt.Errorf("controller: opening the placement store for placement drift: %w", err)
 	}

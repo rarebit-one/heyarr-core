@@ -24,12 +24,11 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/peer/placementsync"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
-// inventoryReconciler folds an asker's held claim. *catalog.Catalog satisfies
+// inventoryReconciler folds an asker's held claim. *corestore.Store satisfies
 // it.
 type inventoryReconciler interface {
 	ReconcileInventory(ctx context.Context, peerID string, report inventory.Report) (inventory.Outcome, error)
@@ -151,12 +150,12 @@ func startSiblingPlacement(ctx context.Context, db *sqlite.DB, eventLog *events.
 	interval time.Duration, siblings []string, peerName, peerSite string, log *slog.Logger,
 	material *mtls.Material, members *membership.Store,
 ) {
-	cat, err := catalog.New(catalog.Options{DB: db, Events: eventLog, PeerName: peerName, PeerSite: peerSite, Logger: log})
+	ledger, err := openLedger(db, eventLog, peerName, peerSite, log)
 	if err != nil {
-		log.Error("sibling placement: opening the catalog failed; the beat will not run", "error", err)
+		log.Error("sibling placement: opening the ledger failed; the beat will not run", "error", err)
 		return
 	}
-	store, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Ledger: cat})
+	store, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Ledger: ledger})
 	if err != nil {
 		log.Error("sibling placement: opening the placement store failed; the beat will not run", "error", err)
 		return

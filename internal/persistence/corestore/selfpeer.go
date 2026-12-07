@@ -166,3 +166,49 @@ func (s *SelfPeerSource) create(ctx context.Context) (string, error) {
 	s.log.Info("registered this peer", "peer_id", id, "name", s.name, "site", s.site)
 	return id, nil
 }
+
+// LedgerOptions configures OpenLedger: a Store whose self peer is a
+// SelfPeerSource for Name and Site. DB, Events, Name and Media are required.
+type LedgerOptions struct {
+	DB     *sqlite.DB
+	Events *events.Log
+	// Name and Site describe this node, used only when its peer row does not
+	// exist yet (ADR-0010).
+	Name string
+	Site string
+	// Media is the ledger's media side: MediaTables on any database still on
+	// the shared migration chain (#975).
+	Media             Media
+	Clock             Clock
+	Logger            *slog.Logger
+	LocalStore        LocalHolder
+	PlacementSiblings []string
+}
+
+// OpenLedger is what every process that opens the ledger without the media
+// catalog does (#959): a SelfPeerSource for this node, and a Store over it.
+func OpenLedger(o LedgerOptions) (*Store, error) {
+	self, err := NewSelfPeerSource(SelfPeerOptions{
+		DB: o.DB, Events: o.Events, Name: o.Name, Site: o.Site, Clock: o.Clock, Logger: o.Logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return New(Options{
+		DB: o.DB, Events: o.Events, SelfPeer: self.SelfPeer, Media: o.Media,
+		Clock: o.Clock, Logger: o.Logger,
+		LocalStore: o.LocalStore, PlacementSiblings: o.PlacementSiblings,
+	})
+}
+
+// OpenSharedChainLedger opens the ledger for a database still on the shared
+// migration chain (#975), which is every database today: its media tables
+// exist, a media node uses them, and a personal node may hold legacy rows in
+// them. So its Media is always MediaTables, never NoMedia, and the callers that
+// open it (the controller, the personal service, the CLI) make no media choice
+// of their own to get wrong (#959).
+func OpenSharedChainLedger(db *sqlite.DB, eventLog *events.Log, name, site string, log *slog.Logger) (*Store, error) {
+	return OpenLedger(LedgerOptions{
+		DB: db, Events: eventLog, Name: name, Site: site, Logger: log, Media: MediaTables{},
+	})
+}

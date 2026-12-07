@@ -20,7 +20,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 )
 
 // Peer enrolment (§26, ADR-0012, M4-04).
@@ -189,16 +189,16 @@ func (a *API) getPeer(w http.ResponseWriter, r *http.Request) {
 // A nil return is "there is no snapshot", and it is deliberately not a
 // PeerSnapshot with a zero version. See the field comment on Peer.Snapshot.
 func (a *API) peerSnapshot(ctx context.Context, peerID string) (*PeerSnapshot, error) {
-	if a.catalog == nil {
+	if a.ledger == nil {
 		// A deployment with no catalogue wired cannot answer the question, and
 		// the honest answer to a question you cannot answer is not "no".
 		// Nothing in the controller constructs the API this way; the fixtures
 		// in this package's own tests do.
 		return nil, nil
 	}
-	rec, err := a.catalog.PeerSnapshot(ctx, peerID)
+	rec, err := a.ledger.PeerSnapshot(ctx, peerID)
 	switch {
-	case errors.Is(err, catalog.ErrNoPeerSnapshot):
+	case errors.Is(err, corestore.ErrNoPeerSnapshot):
 		return nil, nil
 	case err != nil:
 		return nil, err
@@ -209,7 +209,7 @@ func (a *API) peerSnapshot(ctx context.Context, peerID string) (*PeerSnapshot, e
 // renderSnapshot is the one place a SnapshotRecord becomes the wire shape, so
 // the single-peer view and the collection cannot disagree about the same
 // snapshot.
-func (a *API) renderSnapshot(rec catalog.SnapshotRecord) *PeerSnapshot {
+func (a *API) renderSnapshot(rec corestore.SnapshotRecord) *PeerSnapshot {
 	return &PeerSnapshot{
 		ControllerID:  rec.ControllerID,
 		Version:       rec.Version,
@@ -229,10 +229,10 @@ func (a *API) renderSnapshot(rec catalog.SnapshotRecord) *PeerSnapshot {
 // absent: a client would read "no snapshot" from a view that simply had not
 // looked.
 func (a *API) attachSnapshots(ctx context.Context, peers []Peer) ([]Peer, error) {
-	if a.catalog == nil || len(peers) == 0 {
+	if a.ledger == nil || len(peers) == 0 {
 		return peers, nil
 	}
-	records, err := a.catalog.AllPeerSnapshots(ctx)
+	records, err := a.ledger.AllPeerSnapshots(ctx)
 	if err != nil {
 		return nil, err
 	}

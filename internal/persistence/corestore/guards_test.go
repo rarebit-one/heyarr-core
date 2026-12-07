@@ -528,3 +528,25 @@ func hashingMustParse(t *testing.T, h string) hashing.Hash {
 	}
 	return parsed
 }
+
+// 🔴 OpenSharedChainLedger (#959), what the controller, the personal service
+// and the CLI open, is built on a database whose media tables hold rows and
+// answers from them: never NoMedia, which would refuse to open there, and
+// would count the asset as nothing.
+func TestTheSharedChainLedgerWeighsMediaRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, log := openDB(t)
+	seedMediaRow(t, db, "assets", "")
+	ledger, err := corestore.OpenSharedChainLedger(db, log, "peer-a", "site-a", nil)
+	if err != nil {
+		t.Fatalf("OpenSharedChainLedger on a database with media rows = %v, want it opened", err)
+	}
+	b, err := ledger.Blob(ctx, hashingMustParse(t, someBlob))
+	if err != nil || b.References != 1 {
+		t.Fatalf("Blob(asset) = %+v, %v; want the asset counted as one reference", b, err)
+	}
+	if self, err := ledger.SelfPeer(ctx); err != nil || self == "" {
+		t.Fatalf("SelfPeer = %q, %v; want this node's row created", self, err)
+	}
+}

@@ -17,7 +17,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/peer/backupsync"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/backup"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -83,13 +83,14 @@ func runBackupPush(ctx context.Context, configPath string, out io.Writer, asJSON
 	if err != nil {
 		return err
 	}
-	cat, err := catalog.New(catalog.Options{
-		DB: db, Events: eventLog, PeerName: cfg.Peer.Name, PeerSite: cfg.Peer.Site,
+	// Only this node's peer id is needed, not the catalog (#959).
+	selfPeer, err := corestore.NewSelfPeerSource(corestore.SelfPeerOptions{
+		DB: db, Events: eventLog, Name: cfg.Peer.Name, Site: cfg.Peer.Site,
 	})
 	if err != nil {
 		return err
 	}
-	self, err := cat.SelfPeer(ctx)
+	self, err := selfPeer.SelfPeer(ctx)
 	if err != nil {
 		return fmt.Errorf("resolving this peer's identity: %w", err)
 	}

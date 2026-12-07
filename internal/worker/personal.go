@@ -74,6 +74,25 @@ type PersonalWorker struct {
 	log *slog.Logger
 }
 
+// personalLedgerOptions is how the personal worker opens the shared ledger
+// (#959), not the media catalog. Its database is still on the shared migration
+// chain, so its media tables exist and may hold legacy rows: MediaTables answers
+// from them, exactly as the media catalog did, and must not become NoMedia until
+// the database has its own chain and that can be proved (#975). LocalStore and
+// PlacementSiblings are what peer convergence plans with (#720, ADR-0114).
+func personalLedgerOptions(
+	cfg config.Config, db *sqlite.DB, eventLog *events.Log, store corestore.LocalHolder, log *slog.Logger,
+) corestore.LedgerOptions {
+	return corestore.LedgerOptions{
+		DB: db, Events: eventLog, Name: cfg.Peer.Name, Site: cfg.Peer.Site, Logger: log,
+		Media:      corestore.MediaTables{},
+		LocalStore: store,
+		// Who this node's uploads are offered to (ADR-0114), so the planner
+		// chunks the large ones before a sibling tries to pull them whole.
+		PlacementSiblings: cfg.Placement.Siblings,
+	}
+}
+
 // NewPersonalWorker constructs the personal worker.
 func NewPersonalWorker(cfg config.Config, log *slog.Logger) *PersonalWorker {
 	return &PersonalWorker{cfg: cfg, log: log.With("role", "worker")}
@@ -127,31 +146,14 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 		return fmt.Errorf("worker: opening the event log: %w", err)
 	}
 
-	// The personal worker runs on the shared ledger, not the media catalog
-	// (#959). Its database is still on the shared migration chain, so its
-	// media tables exist and may hold legacy rows: MediaTables answers from
-	// them, exactly as the media catalog did, until the database has its own
-	// chain and NoMedia can be proved (#975).
-	self, err := corestore.NewSelfPeerSource(corestore.SelfPeerOptions{
-		DB: db, Events: eventLog, Name: pw.cfg.Peer.Name, Site: pw.cfg.Peer.Site, Logger: pw.log,
-	})
-	if err != nil {
-		return fmt.Errorf("worker: opening the ledger: %w", err)
-	}
-	cat, err := corestore.New(corestore.Options{
-		DB: db, Events: eventLog, Logger: pw.log, SelfPeer: self.SelfPeer, Media: corestore.MediaTables{},
-		LocalStore: store,
-		// Who this node's uploads are offered to (ADR-0114), so the planner
-		// chunks the large ones before a sibling tries to pull them whole.
-		PlacementSiblings: pw.cfg.Placement.Siblings,
-	})
+	ledger, err := corestore.OpenLedger(personalLedgerOptions(pw.cfg, db, eventLog, store, pw.log))
 	if err != nil {
 		return fmt.Errorf("worker: opening the ledger: %w", err)
 	}
 
 	// Resolve the self peer now, so a misconfigured peer name is a startup
 	// failure rather than a job failure (ADR-0010).
-	peerID, err := cat.SelfPeer(startupCtx)
+	peerID, err := ledger.SelfPeer(startupCtx)
 	if err != nil {
 		return fmt.Errorf("worker: resolving this peer: %w", err)
 	}
@@ -163,7 +165,7 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 
 	integrityOpts := integrity.Options{
 		Store:   store,
-		Catalog: cat,
+		Catalog: ledger,
 		Logger:  pw.log,
 		// ADR-0018's placement-pin durability guard. The personal worker runs GC
 		// on a node whose vault blobs carry placement pins, so the guard is
@@ -190,7 +192,7 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 	// authenticate peers. It is built here rather than stored in a struct so
 	// that the closure captures only what it uses.
 	members := func(ctx context.Context) (map[string]bool, error) {
-		peers, err := cat.Peers(ctx)
+		peers, err := ledger.Peers(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -203,7 +205,7 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 	// LazyPuller defers private-key resolution until the first transfer, for the
 	// same reason NewLazyDurability does: the controller writes the key and the
 	// roles start concurrently (ADR-0002, ADR-0010).
-	puller := LazyPuller(pw.cfg.DataDir, peerID, store, cat, members, pw.log)
+	puller := LazyPuller(pw.cfg.DataDir, peerID, store, ledger, members, pw.log)
 
 	registry := NewRegistry()
 
@@ -214,10 +216,10 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 	})
 	// reconcile_peer — one cycle at a time; see ReconcilePeerRegistration for why.
 	registry.Register(replication.ReconcilePeerJobType,
-		ReconcilePeerRegistration(cat, queue, pw.log))
+		ReconcilePeerRegistration(ledger, queue, pw.log))
 	// replicate_blob — bounded concurrency; see ReplicateBlobRegistration for why.
 	registry.Register(replication.ReplicateBlobJobType, ReplicateBlobRegistration(TransferDeps{
-		Catalog: cat,
+		Catalog: ledger,
 		Store:   store,
 		Puller:  puller,
 		Logger:  pw.log,
@@ -225,8 +227,8 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 	// chunk_blob — bounded concurrency; see ChunkBlobRegistration for why.
 	registry.Register(manifests.ChunkBlobJobType, ChunkBlobRegistration(ChunkDeps{
 		Store:     store,
-		Manifests: cat,
-		Index:     cat,
+		Manifests: ledger,
+		Index:     ledger,
 		Checker:   checker,
 		Logger:    pw.log,
 	}))

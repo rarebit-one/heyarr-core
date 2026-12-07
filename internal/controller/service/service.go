@@ -42,7 +42,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/media"
 	"github.com/rarebit-one/heyarr-core/internal/peer/health"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -68,12 +68,12 @@ type Service interface {
 	PrepareSchema(ctx context.Context, d SchemaDeps) error
 
 	// PeerPlacements answers a sibling asking which blobs it wants kept there
-	// (ADR-0114), over the peer surface's catalog. Nil means this service keeps
+	// (ADR-0114), over the peer surface's ledger. Nil means this service keeps
 	// no placement, and the peer route answers 503.
 	PeerPlacements(d PeerDeps) peerapi.PlacementSource
 
 	// PeerFanOut answers a sibling asking what this node did with the acquire
-	// ops it signed (ADR-0119 #924 amendment), over the peer surface's catalog.
+	// ops it signed (ADR-0119 #924 amendment), over the peer surface's ledger.
 	// Nil means this service evaluates no siblings' acquire ops, and the peer
 	// route answers 503.
 	PeerFanOut(d PeerDeps) peerapi.FanOutSource
@@ -105,7 +105,7 @@ type RouteDeps struct {
 	BlobStore  cas.Store
 	Events     *events.Log
 	Queue      *jobs.Queue
-	Catalog    *catalog.Catalog
+	Ledger     *corestore.Store
 	Members    *membership.Store
 	Identities *deviceauth.Store
 	SelfPeerID string
@@ -144,16 +144,17 @@ type Routes struct {
 }
 
 // PeerDeps is what a service's peer-surface sources are built from: the peer
-// surface's own catalog and event log over the controller database.
+// surface's own ledger and event log over the controller database. A service
+// that needs the media catalog builds it from DB and Events itself (#959).
 type PeerDeps struct {
-	Config  config.Config
-	DB      *sqlite.DB
-	Events  *events.Log
-	Catalog *catalog.Catalog
+	Config config.Config
+	DB     *sqlite.DB
+	Events *events.Log
+	Ledger *corestore.Store
 }
 
-// BeatDeps is what a service's beats run on: the queue, catalog and event log
-// every beat shares, and this node's identity and peer fabric.
+// BeatDeps is what a service's beats run on: the queue and event log every
+// beat shares, and this node's identity and peer fabric.
 type BeatDeps struct {
 	Config config.Config
 	Log    *slog.Logger

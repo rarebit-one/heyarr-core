@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/testutil"
 )
 
@@ -15,7 +15,7 @@ import (
 func authorised(t *testing.T, cfg, key string) bool {
 	t.Helper()
 	var ok bool
-	if err := withCatalog(context.Background(), cfg, func(ctx context.Context, c *catalog.Catalog) error {
+	if err := withLedger(context.Background(), cfg, func(ctx context.Context, c *corestore.Store) error {
 		var err error
 		ok, err = c.ManagementAuthorized(ctx, key)
 		return err

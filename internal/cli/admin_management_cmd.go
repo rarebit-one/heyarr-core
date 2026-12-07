@@ -14,7 +14,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -44,9 +44,10 @@ revoke it when the device is retired. Grants are local to this controller.`,
 	return cmd
 }
 
-// withCatalog opens and migrates the controller database and hands the catalog
-// to fn, the management-grant counterpart of withDeviceAuth.
-func withCatalog(ctx context.Context, configPath string, fn func(context.Context, *catalog.Catalog) error) error {
+// withLedger opens and migrates the controller database and hands the shared
+// ledger, which holds the management grants (#959), to fn: the management-grant
+// counterpart of withDeviceAuth.
+func withLedger(ctx context.Context, configPath string, fn func(context.Context, *corestore.Store) error) error {
 	cfg, err := config.LoadFromContext(ctx, configPath)
 	if err != nil {
 		return err
@@ -66,14 +67,11 @@ func withCatalog(ctx context.Context, configPath string, fn func(context.Context
 	if err != nil {
 		return err
 	}
-	cat, err := catalog.New(catalog.Options{
-		DB: db, Events: eventLog, PeerName: cfg.Peer.Name, PeerSite: cfg.Peer.Site,
-		Logger: slog.New(slog.DiscardHandler),
-	})
+	ledger, err := corestore.OpenSharedChainLedger(db, eventLog, cfg.Peer.Name, cfg.Peer.Site, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return err
 	}
-	return fn(ctx, cat)
+	return fn(ctx, ledger)
 }
 
 // canonicalDeviceKey validates a device key and renders it the way the auth path
@@ -105,8 +103,8 @@ updates its reason. --reason is required, so the event log says why.`,
 			if strings.TrimSpace(reason) == "" {
 				return errors.New("admin: --reason is required (recorded with the grant and its event)")
 			}
-			return withCatalog(cmd.Context(), *configPath, func(ctx context.Context, cat *catalog.Catalog) error {
-				g, err := cat.GrantManagement(ctx, key, strings.TrimSpace(reason))
+			return withLedger(cmd.Context(), *configPath, func(ctx context.Context, ledger *corestore.Store) error {
+				g, err := ledger.GrantManagement(ctx, key, strings.TrimSpace(reason))
 				if err != nil {
 					return err
 				}
@@ -133,8 +131,8 @@ func newAdminManagementRevokeCommand(_ Options, configPath *string) *cobra.Comma
 			if err != nil {
 				return err
 			}
-			return withCatalog(cmd.Context(), *configPath, func(ctx context.Context, cat *catalog.Catalog) error {
-				existed, err := cat.RevokeManagement(ctx, key)
+			return withLedger(cmd.Context(), *configPath, func(ctx context.Context, ledger *corestore.Store) error {
+				existed, err := ledger.RevokeManagement(ctx, key)
 				if err != nil {
 					return err
 				}
@@ -156,8 +154,8 @@ func newAdminManagementListCommand(_ Options, configPath *string) *cobra.Command
 		Short: "List the devices authorised for write",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return withCatalog(cmd.Context(), *configPath, func(ctx context.Context, cat *catalog.Catalog) error {
-				grants, err := cat.ListManagementGrants(ctx)
+			return withLedger(cmd.Context(), *configPath, func(ctx context.Context, ledger *corestore.Store) error {
+				grants, err := ledger.ListManagementGrants(ctx)
 				if err != nil {
 					return err
 				}
@@ -169,10 +167,10 @@ func newAdminManagementListCommand(_ Options, configPath *string) *cobra.Command
 	return cmd
 }
 
-func printManagementGrants(w io.Writer, grants []catalog.ManagementGrant, asJSON bool) error {
+func printManagementGrants(w io.Writer, grants []corestore.ManagementGrant, asJSON bool) error {
 	if asJSON {
 		if grants == nil {
-			grants = []catalog.ManagementGrant{}
+			grants = []corestore.ManagementGrant{}
 		}
 		return emitJSON(w, grants)
 	}
