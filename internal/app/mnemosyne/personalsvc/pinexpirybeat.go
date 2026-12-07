@@ -41,7 +41,7 @@ func startPinExpiry(ctx context.Context, db *sqlite.DB, eventLog *events.Log, en
 		log.Error("pin expiry: opening the catalog failed; the beat will not run", "error", err)
 		return
 	}
-	pins, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Catalog: cat})
+	pins, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Ledger: cat})
 	if err != nil {
 		log.Error("pin expiry: opening the placement store failed; the beat will not run", "error", err)
 		return

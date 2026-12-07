@@ -156,7 +156,7 @@ func startSiblingPlacement(ctx context.Context, db *sqlite.DB, eventLog *events.
 		log.Error("sibling placement: opening the catalog failed; the beat will not run", "error", err)
 		return
 	}
-	store, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Catalog: cat})
+	store, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Ledger: cat})
 	if err != nil {
 		log.Error("sibling placement: opening the placement store failed; the beat will not run", "error", err)
 		return

@@ -72,7 +72,7 @@ func newHarnessWith(t *testing.T, fault func(stage string) error) *harness {
 		t.Fatal(err)
 	}
 	store, err := placementstore.New(placementstore.Options{
-		DB: db, Events: eventLog, Catalog: cat, Clock: clock, Fault: fault,
+		DB: db, Events: eventLog, Ledger: cat, Clock: clock, Fault: fault,
 	})
 	if err != nil {
 		t.Fatal(err)

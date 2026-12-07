@@ -49,7 +49,7 @@ func newLedgerHarness(t *testing.T, db *sqlite.DB, refs corestore.MediaReference
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Catalog: ledger, Clock: clock})
+	store, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Ledger: ledger, Clock: clock})
 	if err != nil {
 		t.Fatal(err)
 	}

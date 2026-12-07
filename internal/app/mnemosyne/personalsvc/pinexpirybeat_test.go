@@ -35,7 +35,7 @@ func expiredUploadPin(t *testing.T) (*sqlite.DB, *events.Log, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pins, err := placementstore.New(placementstore.Options{DB: db, Events: log, Catalog: cat})
+	pins, err := placementstore.New(placementstore.Options{DB: db, Events: log, Ledger: cat})
 	if err != nil {
 		t.Fatal(err)
 	}

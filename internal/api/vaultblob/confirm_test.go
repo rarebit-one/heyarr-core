@@ -47,7 +47,7 @@ func realPinner(t *testing.T) (*placementstore.Store, *sqlite.DB, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pins, err := placementstore.New(placementstore.Options{DB: db, Events: log, Catalog: cat})
+	pins, err := placementstore.New(placementstore.Options{DB: db, Events: log, Ledger: cat})
 	if err != nil {
 		t.Fatal(err)
 	}
