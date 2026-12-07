@@ -125,9 +125,13 @@ func newPeer(t *testing.T, clock *testClock) *peer {
 // Credentialer). pin controls whether the peer
 // pins the user and enrols the device — an unpinned pair is the unpinned-user
 // refusal.
+//
+// The store reads the shared clock too: it re-validates the cert's expiry on
+// every load, and on its default wall clock a cert signed at epoch lapsed the
+// day epoch+CertLifetime passed in real time.
 func enrolledDevice(t *testing.T, p *peer, clock *testClock, pin bool) *device.Store {
 	t.Helper()
-	store, err := device.NewStore(device.StoreOptions{Dir: t.TempDir()})
+	store, err := device.NewStore(device.StoreOptions{Dir: t.TempDir(), Clock: clock})
 	if err != nil {
 		t.Fatal(err)
 	}
