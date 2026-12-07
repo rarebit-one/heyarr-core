@@ -59,6 +59,7 @@ type PollDownloadsStore interface {
 	DropAcquisitionOf(ctx context.Context, desiredItemID, provider, externalID string) (bool, error)
 	OrphanedDownloads(ctx context.Context, grace time.Duration) ([]catalog.OrphanedDownload, error)
 	RecordAcquisition(ctx context.Context, a catalog.Acquisition) (bool, error)
+	RepairSatisfiedRowlessDownloads(ctx context.Context, grace time.Duration) (int, error)
 	SearchContextFor(ctx context.Context, desiredItemID string) (catalog.SearchContext, error)
 	StuckGrabs(ctx context.Context, grace time.Duration) ([]catalog.StuckGrab, error)
 	StuckIngests(ctx context.Context, grace time.Duration) ([]catalog.StuckIngest, error)
@@ -144,6 +145,17 @@ func PollDownloadsHandler(
 		advanced += a
 		failed += f
 
+		// Older shared-transfer collisions could leave a satisfied want queued
+		// without any acquisition. Repair only after the grab grace, without
+		// touching its selection, the shared transfer, or unsatisfied wants.
+		// An unsatisfied rowless collision remains for operator review: resetting
+		// it here could repeatedly select a sibling's existing transfer.
+		repaired, err := cat.RepairSatisfiedRowlessDownloads(ctx, orphanDownloadGrace)
+		if err != nil {
+			log.Warn("could not repair satisfied rowless downloads", "error", err)
+			failed++
+		}
+
 		// The other end of the pipeline: wants whose download finished but whose
 		// ingest wedged. Independent of whether any client answered this pass —
 		// the bytes are already local — so it runs unconditionally.
@@ -170,10 +182,10 @@ func PollDownloadsHandler(
 
 		// Logged only when something happened. A pass over a steady queue is
 		// the normal case and should be invisible.
-		if advanced > 0 || failed > 0 || reingested > 0 || redriven > 0 {
+		if advanced > 0 || failed > 0 || reingested > 0 || redriven > 0 || repaired > 0 {
 			log.Info("polled download clients",
 				"clients", len(clients), "advanced", advanced, "failed", failed,
-				"reingested", reingested, "redriven", redriven)
+				"reingested", reingested, "redriven", redriven, "rowless_repaired", repaired)
 		}
 		return nil
 	}
