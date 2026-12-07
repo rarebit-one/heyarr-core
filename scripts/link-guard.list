@@ -76,10 +76,13 @@ media internal/media/capability
 media internal/media/ffmpeg
 media internal/media/probe
 
+# The media toolchain itself (ffmpeg, ffprobe, pdftoppm; ADR-0023): heyarr's
+# service resolves it, and the core's route deps no longer carry it (#959).
+media internal/media
+
 # --- media packages Mnemosyne still links ----------------------------------
 
-# None allowlisted. internal/media itself (the resolved toolchain type the
-# core's route deps carry) is shared, not classified: TODO(#959 slice 3).
+# None (#959).
 
 # ---------------------------------------------------------------------------
 # Mnemosyne's personal-media service

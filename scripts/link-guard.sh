@@ -47,7 +47,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
 	# A package Mnemosyne links, classified media and not allowlisted: a leak.
 	# Mnemosyne has no allow entries left (#959), so classify one it links.
 	expect_refused leak-into-mnemosyne '$a\
-media internal/media'
+media internal/events'
 	# A personal package heyarr links, not allowlisted: a leak. heyarr has no
 	# allow entries left (#957, #958), so classify one it links as personal.
 	expect_refused leak-into-heyarr '$a\

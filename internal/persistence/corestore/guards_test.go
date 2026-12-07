@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -548,5 +549,77 @@ func TestTheSharedChainLedgerWeighsMediaRows(t *testing.T) {
 	}
 	if self, err := ledger.SelfPeer(ctx); err != nil || self == "" {
 		t.Fatalf("SelfPeer = %q, %v; want this node's row created", self, err)
+	}
+}
+
+// recordingHandler is a slog handler that keeps every record's message.
+type recordingHandler struct {
+	mu   *sync.Mutex
+	msgs *[]string
+}
+
+func (h recordingHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h recordingHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	*h.msgs = append(*h.msgs, r.Message)
+	return nil
+}
+func (h recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h recordingHandler) WithGroup(string) slog.Handler      { return h }
+
+// 🔴 Establishing this node's identity (RecordSelfPublicKey, moved here in
+// #959) publishes peer.identity_established to in-process subscribers and
+// logs it, once: a second, identical record publishes and logs nothing.
+func TestRecordingThePublicKeyPublishesAndLogsOnce(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, log := openDB(t)
+	var (
+		mu   sync.Mutex
+		msgs []string
+	)
+	ledger, err := corestore.OpenLedger(corestore.LedgerOptions{
+		DB: db, Events: log, Name: "peer-a", Site: "site-a", Media: corestore.MediaTables{},
+		Logger: slog.New(recordingHandler{mu: &mu, msgs: &msgs}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.SelfPeer(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sub := log.Subscribe(16, string(events.TypePeerIdentityEstablished))
+	defer sub.Close()
+
+	pub := []byte(strings.Repeat("k", 32))
+	for range 2 {
+		if err := ledger.RecordSelfPublicKey(ctx, "ed25519", pub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var published int
+	for {
+		select {
+		case <-sub.Events():
+			published++
+			continue
+		default:
+		}
+		break
+	}
+	if published != 1 {
+		t.Errorf("%d peer.identity_established events published in-process, want 1", published)
+	}
+	mu.Lock()
+	logged := 0
+	for _, m := range msgs {
+		if m == "established this peer's identity" {
+			logged++
+		}
+	}
+	mu.Unlock()
+	if logged != 1 {
+		t.Errorf("logged the established identity %d times, want 1 (messages: %q)", logged, msgs)
 	}
 }

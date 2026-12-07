@@ -12,7 +12,7 @@ import (
 // MediaTables is the Media that answers from the shared migration chain's
 // media tables (#975 option c): assets, scanned library files and derived
 // thumbnails, read with neutral SQL and no media-package import. On a media
-// node those tables are live (persistence/catalog's Media is this type); on a
+// node those tables are live (persistence/catalog builds its ledger with it); on a
 // Mnemosyne database still on the shared chain they are legacy, empty or not,
 // and this is what keeps its release intent and GC exactly as they were until
 // the database has its own chain and NoMedia can be proved (#975 Stage 1).

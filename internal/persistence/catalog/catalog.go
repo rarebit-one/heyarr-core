@@ -133,7 +133,7 @@ func New(opts Options) (*Catalog, error) {
 	}
 	c.self = self
 	store, err := corestore.New(corestore.Options{
-		DB: opts.DB, Events: opts.Events, Clock: clock, Logger: logger, SelfPeer: c.SelfPeer, Media: Media{},
+		DB: opts.DB, Events: opts.Events, Clock: clock, Logger: logger, SelfPeer: c.SelfPeer, Media: corestore.MediaTables{},
 		LocalStore: opts.LocalStore, PlacementSiblings: opts.PlacementSiblings,
 	})
 	if err != nil {

@@ -21,7 +21,7 @@ import (
 
 // The store on the shared ledger alone (#958): release intent is decided in
 // corestore, in this store's transaction, and the media side of it is the
-// Media the ledger was built with. A media catalog's (catalog.Media) checks
+// Media the ledger was built with. corestore.MediaTables (the media catalog's) checks
 // its assets, scanned library files and ready thumbnails; a personal database
 // with no media rows says so by passing corestore.NoMedia. These build the
 // store on a bare *corestore.Store, without the media catalog in between.
@@ -180,7 +180,7 @@ func TestAMediaReferencePreventsRelease(t *testing.T) {
 			return h
 		},
 		"bare ledger": func(t *testing.T) *harness {
-			return newLedgerHarness(t, testdb.Migrated(t), catalog.Media{})
+			return newLedgerHarness(t, testdb.Migrated(t), corestore.MediaTables{})
 		},
 	}
 	refs := map[string]func(h *harness, t *testing.T, blob string){
@@ -279,7 +279,7 @@ func TestAPersonalSchemaWithoutMediaTablesWorks(t *testing.T) {
 
 	t.Run("the media catalog's check fails closed", func(t *testing.T) {
 		t.Parallel()
-		h := newLedgerHarness(t, noMediaDB(t), catalog.Media{})
+		h := newLedgerHarness(t, noMediaDB(t), corestore.MediaTables{})
 		blob := hashOf('a')
 		h.seedBlobs(t, blob)
 		mustDo(t, h.store.PinPlacement(ctx, blob, selfPeer))
@@ -363,7 +363,7 @@ func TestPinningAgainInTheGraceWindowThroughTheLedgerStopsTheReclaim(t *testing.
 	t.Parallel()
 	ctx := context.Background()
 	db := testdb.Migrated(t)
-	h := newLedgerHarness(t, db, catalog.Media{})
+	h := newLedgerHarness(t, db, corestore.MediaTables{})
 	// GC is still the media catalog's (#958 slice 4), on the same database and
 	// event log.
 	cat, err := catalog.New(catalog.Options{DB: db, Events: h.events, PeerName: "test", PeerSite: "test-site"})

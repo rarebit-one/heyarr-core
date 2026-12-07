@@ -53,8 +53,8 @@ type Options struct {
 	// Media is the media side of release intent and GC (media.go): whether a
 	// media record references a blob, as a transaction check and as SQL, and
 	// the media rows a reclaim or a lost blob changes. Any database still on
-	// the shared migration chain passes MediaTables (the media catalog's
-	// Media is that type); a database with no media rows passes NoMedia,
+	// the shared migration chain passes MediaTables (the media catalog
+	// included); a database with no media rows passes NoMedia,
 	// which New refuses on a database that has them. It is required: a
 	// missing one is refused, never read as "none".
 	Media Media

@@ -10115,6 +10115,9 @@ components:
             request, not the fleet — the worker that would claim a probe job may
             be another machine. `/api/v1/jobs` showing pending probes is the
             other half of that picture.
+
+            A Mnemosyne node does no media work and resolves no toolchain, so it
+            reports an empty list (never null).
           items: { $ref: "#/components/schemas/ToolInfo" }
         auth_enabled: { type: boolean }
         guest:

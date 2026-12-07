@@ -33,7 +33,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/guest"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
-	"github.com/rarebit-one/heyarr-core/internal/media"
 	"github.com/rarebit-one/heyarr-core/internal/peer/health"
 	"github.com/rarebit-one/heyarr-core/internal/peer/leasesync"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
@@ -483,19 +482,6 @@ func (c *Controller) newServer(ctx context.Context, db *sqlite.DB, blobStore cas
 	if err != nil {
 		return nil, nil, fmt.Errorf("controller: %w", err)
 	}
-	// Resolved here so a misconfigured path stops startup rather than being
-	// discovered later, and so GET /api/v1/system can report what this node
-	// can actually do (ADR-0023). An absent toolchain is not an error.
-	toolchain, err := media.Resolve(context.Background(), media.Options{
-		FFprobePath:  c.cfg.Media.FFprobePath,
-		FFmpegPath:   c.cfg.Media.FFmpegPath,
-		PdftoppmPath: c.cfg.Media.PdftoppmPath,
-		Logger:       c.log,
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("controller: %w", err)
-	}
-
 	// The log is built here rather than inside routes because it now has two
 	// consumers: the resource API, which appends to it, and GET /api/v1/system,
 	// which reports its head. One log, so the head the endpoint reports is the
@@ -561,7 +547,7 @@ func (c *Controller) newServer(ctx context.Context, db *sqlite.DB, blobStore cas
 	routes, err := c.routes(ctx, routeDeps{
 		db: db, tokens: store, verifier: verifier, blobStore: blobStore, eventLog: eventLog,
 		members: members, identities: deviceIdentities, selfPeerID: selfPeerID, material: material,
-		toolchain: toolchain, notify: plane,
+		notify: plane,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -645,7 +631,7 @@ func (c *Controller) newServer(ctx context.Context, db *sqlite.DB, blobStore cas
 		ManagementAuthorizer: grantAuthorizer,
 		DeviceWriteLeases:    writeLeases,
 		Events:               eventLog,
-		Media:                mediaInfo(toolchain),
+		Media:                routes.Media,
 		Build:                buildinfo.Get(),
 		SchemaVersion:        schemaVersion,
 		KnownSchemaVersion:   knownSchema,
@@ -680,7 +666,6 @@ type routeDeps struct {
 	identities *deviceauth.Store
 	selfPeerID string
 	material   *mtls.Material
-	toolchain  media.Toolchain
 	notify     *notify.EnqueueClient
 }
 
@@ -727,7 +712,7 @@ func (c *Controller) routes(ctx context.Context, d routeDeps) (service.Routes, e
 		DB: d.db, Tokens: d.tokens, Verifier: d.verifier, BlobStore: d.blobStore,
 		Events: d.eventLog, Queue: queue, Ledger: ledger,
 		Members: d.members, Identities: d.identities, SelfPeerID: d.selfPeerID,
-		Material: d.material, Toolchain: d.toolchain, Notify: d.notify,
+		Material: d.material, Notify: d.notify,
 		Blobs: blobHandler, PersonalState: psAPI,
 	})
 }
@@ -836,25 +821,4 @@ func liveness(t *health.Tracker) httpapi.PeerLiveness {
 		return nil
 	}
 	return t
-}
-
-// mediaInfo renders a resolved toolchain for GET /api/v1/system.
-//
-// The mapping lives here rather than in internal/media so that the media
-// package stays free of the API's wire shape, and in the controller rather
-// than in the HTTP package so that the HTTP foundation does not import the
-// toolchain to describe it.
-func mediaInfo(tc media.Toolchain) []httpapi.ToolInfo {
-	tools := tc.Tools()
-	out := make([]httpapi.ToolInfo, 0, len(tools))
-	for _, t := range tools {
-		out = append(out, httpapi.ToolInfo{
-			Name:      t.Name,
-			Path:      t.Path,
-			Version:   t.Version,
-			Available: t.Available,
-			Detail:    t.Detail,
-		})
-	}
-	return out
 }
