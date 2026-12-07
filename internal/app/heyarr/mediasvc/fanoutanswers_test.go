@@ -73,7 +73,7 @@ func TestPeerFanOutAnswersTheSignersOwnOps(t *testing.T) {
 		}
 	}
 
-	src := New().PeerFanOut(service.PeerDeps{Config: cfg, Catalog: cat})
+	src := New().PeerFanOut(service.PeerDeps{Config: cfg, DB: db, Events: eventLog, Ledger: cat.Store})
 	if src == nil {
 		t.Fatal("heyarr's service answers no fan-out; the peer route would 503")
 	}

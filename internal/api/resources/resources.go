@@ -39,6 +39,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
 )
@@ -317,10 +318,16 @@ func New(opts Options) (*API, error) {
 			return nil, err
 		}
 	}
+	// The trust routes read peers' snapshot state from the shared ledger the
+	// catalog embeds (#959).
+	var ledger *corestore.Store
+	if opts.Catalog != nil {
+		ledger = opts.Catalog.Store
+	}
 	trustAPI, err := trust.New(trust.Options{
 		DB:         opts.DB,
 		Jobs:       opts.Jobs,
-		Catalog:    opts.Catalog,
+		Ledger:     ledger,
 		Membership: opts.Membership,
 		Identities: opts.Identities,
 		Logger:     log,

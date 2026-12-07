@@ -9,6 +9,7 @@ package mediasvc
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -34,11 +35,14 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/controller/service"
 	"github.com/rarebit-one/heyarr-core/internal/discovery"
 	"github.com/rarebit-one/heyarr-core/internal/downloads"
+	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/indexers"
 	"github.com/rarebit-one/heyarr-core/internal/media/ffmpeg"
 	"github.com/rarebit-one/heyarr-core/internal/media/hls"
 	"github.com/rarebit-one/heyarr-core/internal/media/probe"
 	"github.com/rarebit-one/heyarr-core/internal/peer/catalogsync"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/client/cruciform"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
 	"github.com/rarebit-one/heyarr-core/internal/providers/musicbrainz"
@@ -65,7 +69,22 @@ func (Service) Discovery() discovery.Service { return discovery.ServiceMedia }
 // PeerFanOut answers a sibling asking what this node did with the acquire ops
 // it signed: media fan-out (ADR-0119), heyarr's alone.
 func (Service) PeerFanOut(d service.PeerDeps) peerapi.FanOutSource {
-	return fanOutAnswers{cat: d.Catalog, site: d.Config.Peer.Site}
+	cat, err := mediaCatalog(d.Config, d.DB, d.Events, nil)
+	if err != nil {
+		// Only a peer surface with no database gets here; it answers no
+		// fan-out asks, and the route answers 503.
+		return nil
+	}
+	return fanOutAnswers{cat: cat, site: d.Config.Peer.Site}
+}
+
+// mediaCatalog opens heyarr's media catalog over the controller database.
+// The core hands every service the shared ledger (#959); the media catalog,
+// with its works, libraries, wants and providers, is heyarr's to open.
+func mediaCatalog(cfg config.Config, db *sqlite.DB, eventLog *events.Log, log *slog.Logger) (*catalog.Catalog, error) {
+	return catalog.New(catalog.Options{
+		DB: db, Events: eventLog, PeerName: cfg.Peer.Name, PeerSite: cfg.Peer.Site, Logger: log,
+	})
 }
 
 // PrepareSchema converges the rows heyarr's configuration owns, after the core
@@ -326,13 +345,17 @@ func (s *Service) resourceAPI(ctx context.Context, d service.RouteDeps, legs str
 		return nil, nil, fmt.Errorf("controller: %w", err)
 	}
 
+	cat, err := mediaCatalog(d.Config, d.DB, d.Events, d.Log)
+	if err != nil {
+		return nil, nil, fmt.Errorf("controller: opening the catalog: %w", err)
+	}
 	apiOpts := resources.Options{
 		AudioLanguages: d.Config.Media.AudioLanguages,
 		DB:             d.DB,
 		Jobs:           d.Queue,
 		Events:         d.Events,
 		Tokens:         d.Tokens,
-		Catalog:        d.Catalog,
+		Catalog:        cat,
 		Providers:      providerRegistry,
 		Membership:     d.Members,
 		Identities:     d.Identities,

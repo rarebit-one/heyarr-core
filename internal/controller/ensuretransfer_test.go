@@ -47,7 +47,7 @@ func TestEnsureTransferGatesAndIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ens := blobTransferEnsurer{cat: h.cat, queue: h.queue, log: slog.New(slog.DiscardHandler)}
+	ens := blobTransferEnsurer{ledger: h.cat.Store, queue: h.queue, log: slog.New(slog.DiscardHandler)}
 
 	// A desired blob: the gate passes and a transfer is enqueued.
 	desired, err := ens.EnsureTransfer(ctx, hash)

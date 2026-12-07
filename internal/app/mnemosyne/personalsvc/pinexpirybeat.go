@@ -7,7 +7,6 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/internal/controller/beat"
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
@@ -36,12 +35,12 @@ func startPinExpiry(ctx context.Context, db *sqlite.DB, eventLog *events.Log, en
 	if !enabled {
 		return
 	}
-	cat, err := catalog.New(catalog.Options{DB: db, Events: eventLog, PeerName: peerName, PeerSite: peerSite, Logger: log})
+	ledger, err := openLedger(db, eventLog, peerName, peerSite, log)
 	if err != nil {
-		log.Error("pin expiry: opening the catalog failed; the beat will not run", "error", err)
+		log.Error("pin expiry: opening the ledger failed; the beat will not run", "error", err)
 		return
 	}
-	pins, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Ledger: cat})
+	pins, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Ledger: ledger})
 	if err != nil {
 		log.Error("pin expiry: opening the placement store failed; the beat will not run", "error", err)
 		return

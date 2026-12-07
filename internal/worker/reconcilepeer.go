@@ -30,8 +30,9 @@ import (
 // practice — it only stops the pathological first cycle.
 const replicateBatch = 250
 
-// ReconcilePeerStore is the part of the catalog peer convergence uses. A
-// *corestore.Store satisfies it (and so the media catalog, which embeds one); the handler depends on no more than it calls.
+// ReconcilePeerStore is the part of the shared ledger peer convergence uses. A
+// *corestore.Store satisfies it, as does the media catalog, which embeds one;
+// the handler depends on no more than it calls.
 type ReconcilePeerStore interface {
 	ChunkManifestStates(ctx context.Context) (map[string]manifests.State, error)
 	PlanPeerConvergence(ctx context.Context, scope string) (corestore.PeerConvergence, error)
@@ -64,8 +65,8 @@ type ReconcilePeerStore interface {
 // it is looping, and the two are indistinguishable in one pass. Across cycles
 // they are not — the work count of a converging system falls, and only ever
 // falls, as inventories report the transfers landing.
-func ReconcilePeerHandler(cat ReconcilePeerStore, queue *jobs.Queue, log *slog.Logger) HandlerFunc {
-	return reconcilePeerHandler(cat, queue, log, replicateBatch)
+func ReconcilePeerHandler(ledger ReconcilePeerStore, queue *jobs.Queue, log *slog.Logger) HandlerFunc {
+	return reconcilePeerHandler(ledger, queue, log, replicateBatch)
 }
 
 // ReconcilePeerRegistration is how this job is registered, as one value.
@@ -86,9 +87,9 @@ func ReconcilePeerHandler(cat ReconcilePeerStore, queue *jobs.Queue, log *slog.L
 // MaxConcurrent 1: two concurrent cycles would each read the fabric while the
 // other enqueued against it, and the loser would spend the pass deciding
 // against a picture that had already moved.
-func ReconcilePeerRegistration(cat ReconcilePeerStore, queue *jobs.Queue, log *slog.Logger) Registration {
+func ReconcilePeerRegistration(ledger ReconcilePeerStore, queue *jobs.Queue, log *slog.Logger) Registration {
 	return Registration{
-		Handler:       ReconcilePeerHandler(cat, queue, log),
+		Handler:       ReconcilePeerHandler(ledger, queue, log),
 		MaxConcurrent: 1,
 	}
 }
@@ -100,7 +101,7 @@ func ReconcilePeerRegistration(cat ReconcilePeerStore, queue *jobs.Queue, log *s
 // mechanism and not of the number — and a test that had to enqueue
 // replicateBatch+1 transfers to reach it would be a test nobody runs.
 func reconcilePeerHandler(
-	cat ReconcilePeerStore, queue *jobs.Queue, log *slog.Logger, limit int,
+	ledger ReconcilePeerStore, queue *jobs.Queue, log *slog.Logger, limit int,
 ) HandlerFunc {
 	return func(ctx context.Context, job jobs.Job) error {
 		payload, err := DecodeOptionalPayload[replication.ReconcilePeerPayload](job)
@@ -108,7 +109,7 @@ func reconcilePeerHandler(
 			return err
 		}
 
-		plan, err := cat.PlanPeerConvergence(ctx, payload.PeerID)
+		plan, err := ledger.PlanPeerConvergence(ctx, payload.PeerID)
 		if err != nil {
 			return err
 		}
@@ -164,13 +165,13 @@ func reconcilePeerHandler(
 		// scan the catalogue to discover that.
 		chunkStates := map[string]manifests.State{}
 		if len(taken) > 0 || len(plan.OfferedBlobs) > 0 {
-			chunkStates, err = cat.ChunkManifestStates(ctx)
+			chunkStates, err = ledger.ChunkManifestStates(ctx)
 			if err != nil {
 				return err
 			}
 		}
 		chunkAsked := make(map[string]struct{}, len(taken))
-		self, err := cat.SelfPeer(ctx)
+		self, err := ledger.SelfPeer(ctx)
 		if err != nil {
 			return err
 		}
@@ -340,6 +341,6 @@ func reconcilePeerHandler(
 		// One event per cycle, always — including the cycle that decided to do
 		// nothing, which is the outcome that leaves no job rows behind to
 		// prove it happened.
-		return cat.RecordPeerReconciled(ctx, summary)
+		return ledger.RecordPeerReconciled(ctx, summary)
 	}
 }

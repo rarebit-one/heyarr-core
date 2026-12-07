@@ -350,7 +350,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 		trustAPI, err := trust.New(trust.Options{
 			DB:         db,
 			Jobs:       queue,
-			Catalog:    cat,
+			Ledger:     cat.Store,
 			Membership: members,
 			Identities: identities,
 			Logger:     slog.New(slog.DiscardHandler),

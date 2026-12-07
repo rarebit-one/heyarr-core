@@ -31,7 +31,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/deviceauth"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -42,9 +42,10 @@ type Options struct {
 	// Jobs enqueues reconcile on demand and cancels the transfers queued to a
 	// removed peer.
 	Jobs *jobs.Queue
-	// Catalog reports each peer's catalog snapshot state (§52, M4-13).
-	// Optional: nil leaves `snapshot` null on every peer.
-	Catalog *catalog.Catalog
+	// Ledger reports each peer's catalog snapshot state (§52, M4-13), from
+	// the shared ledger (#959). Optional: nil leaves `snapshot` null on every
+	// peer.
+	Ledger *corestore.Store
 	// Membership is the peer fabric's trust root (ADR-0012, M4-04). It backs
 	// enrolment and revocation.
 	//
@@ -66,7 +67,7 @@ type Options struct {
 type API struct {
 	reader     *sql.DB
 	jobs       *jobs.Queue
-	catalog    *catalog.Catalog
+	ledger     *corestore.Store
 	membership *membership.Store
 	identities *deviceauth.Store
 	log        *slog.Logger
@@ -92,7 +93,7 @@ func New(opts Options) (*API, error) {
 	return &API{
 		reader:     opts.DB.Reader(),
 		jobs:       opts.Jobs,
-		catalog:    opts.Catalog,
+		ledger:     opts.Ledger,
 		membership: opts.Membership,
 		identities: opts.Identities,
 		log:        log.With("component", "api"),

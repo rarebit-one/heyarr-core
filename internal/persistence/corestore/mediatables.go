@@ -150,14 +150,6 @@ func (MediaTables) MissingTx(
 	return pending, nil
 }
 
-// DeleteThumbnailsForSourceTx removes every derived_thumbnails row of
-// sourceHash inside tx, emitting thumbnail.deleted per row on log, and returns
-// the events for the caller to publish after the commit. It is MediaTables'
-// ReclaimedTx; the media catalog's DeleteThumbnailsForSource wraps it.
-func DeleteThumbnailsForSourceTx(ctx context.Context, tx *sql.Tx, log *events.Log, sourceHash string) ([]events.Event, error) {
-	return deleteThumbnailsForSource(ctx, tx, log, sourceHash)
-}
-
 func deleteThumbnailsForSource(
 	ctx context.Context, tx *sql.Tx, log *events.Log, sourceHash string,
 ) ([]events.Event, error) {

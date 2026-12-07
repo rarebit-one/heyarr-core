@@ -79,15 +79,7 @@ func withHost(ctx context.Context, configPath string, fn func(context.Context, H
 	// MediaTables: on a media node the media tables are live, and a personal
 	// database still on the shared chain may hold legacy rows in them, so both
 	// weigh media exactly as the media catalog did (#975).
-	self, err := corestore.NewSelfPeerSource(corestore.SelfPeerOptions{
-		DB: db, Events: eventLog, Name: cfg.Peer.Name, Site: cfg.Peer.Site,
-	})
-	if err != nil {
-		return err
-	}
-	cat, err := corestore.New(corestore.Options{
-		DB: db, Events: eventLog, SelfPeer: self.SelfPeer, Media: corestore.MediaTables{},
-	})
+	ledger, err := corestore.OpenSharedChainLedger(db, eventLog, cfg.Peer.Name, cfg.Peer.Site, nil)
 	if err != nil {
 		return err
 	}
@@ -97,11 +89,11 @@ func withHost(ctx context.Context, configPath string, fn func(context.Context, H
 	}
 	// Release intent is honoured where the worker honours it: the personal
 	// profile (#779, ADR-0114). `gc --honour-releases` can change it per run.
-	opts := integrity.Options{Store: store, Catalog: cat, HonourReleases: cfg.Profile == config.ProfilePersonal}
-	if v := durabilityFor(ctx, cfg.DataDir, cat, db); v != nil {
+	opts := integrity.Options{Store: store, Catalog: ledger, HonourReleases: cfg.Profile == config.ProfilePersonal}
+	if v := durabilityFor(ctx, cfg.DataDir, ledger, db); v != nil {
 		opts.Durability = v
 	}
-	return fn(ctx, Host{Integrity: opts, Store: store, Ledger: cat, DB: db, Events: eventLog, DataDir: cfg.DataDir})
+	return fn(ctx, Host{Integrity: opts, Store: store, Ledger: ledger, DB: db, Events: eventLog, DataDir: cfg.DataDir})
 }
 
 // WithHost is withHost for host administration defined outside this package:
@@ -123,8 +115,8 @@ func WithHost(ctx context.Context, configPath string, fn func(context.Context, H
 //
 // That asymmetry is the whole reason this returns nil instead of an error: an
 // unavailable check must never be indistinguishable from a passed one.
-func durabilityFor(ctx context.Context, dataDir string, cat *corestore.Store, db *sqlite.DB) integrity.Durability {
-	self, err := cat.SelfPeer(ctx)
+func durabilityFor(ctx context.Context, dataDir string, ledger *corestore.Store, db *sqlite.DB) integrity.Durability {
+	self, err := ledger.SelfPeer(ctx)
 	if err != nil {
 		return nil
 	}
@@ -199,7 +191,7 @@ says which of those it was.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return withIntegrity(cmd.Context(), *configPath, func(
-				ctx context.Context, opts integrity.Options, store *cas.FS, cat *corestore.Store,
+				ctx context.Context, opts integrity.Options, store *cas.FS, ledger *corestore.Store,
 				dataDir string,
 			) error {
 				checker, err := integrity.NewChecker(opts)
@@ -221,7 +213,7 @@ says which of those it was.`,
 					return nil
 				}
 
-				results, faults, err := repairDamage(ctx, opts, store, cat, dataDir, report)
+				results, faults, err := repairDamage(ctx, opts, store, ledger, dataDir, report)
 				if err != nil {
 					return err
 				}
@@ -263,7 +255,7 @@ says which of those it was.`,
 // collection reclaims them; running a repair over them would fetch from a peer
 // to rebuild something nothing references.
 func repairDamage(
-	ctx context.Context, opts integrity.Options, store *cas.FS, cat *corestore.Store,
+	ctx context.Context, opts integrity.Options, store *cas.FS, ledger *corestore.Store,
 	dataDir string, report integrity.Report,
 ) ([]integrity.RepairResult, []repairsource.SourceFault, error) {
 	// Collected rather than returned by the repairer, and deliberately: a peer
@@ -281,14 +273,14 @@ func repairDamage(
 	}
 	repairer, err := integrity.NewRepairer(integrity.RepairOptions{
 		Store:     store,
-		Manifests: cat,
-		Catalog:   cat,
+		Manifests: ledger,
+		Catalog:   ledger,
 		// May still be nil, and a nil one REFUSES rather than permits: every
 		// damaged blob is reported as unreachable, with the reason, instead of
 		// the command appearing to have tried. That is now the answer for a
 		// node with no peer identity on disk rather than the answer for every
 		// node.
-		Source: chunkSourceFor(ctx, dataDir, store, cat, opts.Logger, collect),
+		Source: chunkSourceFor(ctx, dataDir, store, ledger, opts.Logger, collect),
 		Clock:  opts.Clock,
 		Logger: opts.Logger,
 	})
@@ -336,10 +328,10 @@ func repairDamage(
 // source a replacement from another blob, which is a storage-level decision
 // nobody has taken (#194's stance, and ADR-0034 does not reach it).
 func chunkSourceFor(
-	ctx context.Context, dataDir string, store *cas.FS, cat *corestore.Store, log *slog.Logger,
+	ctx context.Context, dataDir string, store *cas.FS, ledger *corestore.Store, log *slog.Logger,
 	onFault func(repairsource.SourceFault),
 ) integrity.ChunkSource {
-	self, err := cat.SelfPeer(ctx)
+	self, err := ledger.SelfPeer(ctx)
 	if err != nil {
 		return nil
 	}
@@ -360,7 +352,7 @@ func chunkSourceFor(
 		return nil
 	}
 	src, err := repairsource.New(repairsource.Options{
-		Sources: cat,
+		Sources: ledger,
 		Fetcher: puller,
 		OnFault: onFault,
 		Logger:  log,

@@ -120,7 +120,7 @@ func (c *Catalog) UpsertThumbnailUndecodable(
 
 // DeleteThumbnailsForSource removes all derived_thumbnails rows for the given
 // source blob (the ledger's Reclaim does, through Media, when a source blob is
-// collected, ADR-0018). It is corestore.DeleteThumbnailsForSourceTx on the
+// collected, ADR-0018). It is corestore.MediaTables' ReclaimedTx on the
 // catalog's event log.
 // It emits TypeThumbnailDeleted per row, all within the same transaction.
 // The returned events must be Publish-ed by the caller after the transaction
@@ -128,7 +128,7 @@ func (c *Catalog) UpsertThumbnailUndecodable(
 func (c *Catalog) DeleteThumbnailsForSource(
 	ctx context.Context, tx *sql.Tx, sourceHash string,
 ) ([]events.Event, error) {
-	return corestore.DeleteThumbnailsForSourceTx(ctx, tx, c.events, sourceHash)
+	return corestore.MediaTables{}.ReclaimedTx(ctx, tx, c.events, sourceHash)
 }
 
 // deleteStaleRecipeRows removes derived_thumbnails rows for (source_hash,

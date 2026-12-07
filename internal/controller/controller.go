@@ -37,7 +37,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/peer/health"
 	"github.com/rarebit-one/heyarr-core/internal/peer/leasesync"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/replication"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
@@ -271,16 +271,13 @@ func (c *Controller) bootstrapNode(startupCtx context.Context, db *sqlite.DB) (n
 	if err != nil {
 		return nodeBootstrap{}, fmt.Errorf("controller: opening the event log for the peer identity: %w", err)
 	}
-	identityCatalog, err := catalog.New(catalog.Options{
-		DB: db, Events: identityEvents,
-		PeerName: c.cfg.Peer.Name, PeerSite: c.cfg.Peer.Site, Logger: c.log,
-	})
+	identityLedger, err := c.openLedger(db, identityEvents)
 	if err != nil {
-		return nodeBootstrap{}, fmt.Errorf("controller: opening the catalog for the peer identity: %w", err)
+		return nodeBootstrap{}, fmt.Errorf("controller: opening the ledger for the peer identity: %w", err)
 	}
 	self, err := identity.Ensure(startupCtx, identity.Options{
 		DataDir: c.cfg.DataDir,
-		Peers:   identityCatalog,
+		Peers:   identityLedger,
 		CAS:     blobStore,
 		Logger:  c.log,
 	})
@@ -403,6 +400,14 @@ func (c *Controller) startLeaseFetch(ctx context.Context, db *sqlite.DB, eventLo
 		leasesync.NewClient(material, c.log), nil, c.log, beat.Wall)
 }
 
+// openLedger opens the shared ledger over db for the core (#959): this node's
+// self peer, and MediaTables, because every database the core opens is still
+// on the shared migration chain, whose media tables a media node uses and a
+// personal node may hold legacy rows in (#975).
+func (c *Controller) openLedger(db *sqlite.DB, eventLog *events.Log) (*corestore.Store, error) {
+	return corestore.OpenSharedChainLedger(db, eventLog, c.cfg.Peer.Name, c.cfg.Peer.Site, c.log)
+}
+
 // startDeviceLeases starts the device write lease beat on the serving context,
 // signing with this node's identity key. A node with no membership store has no
 // siblings to issue for.
@@ -414,10 +419,7 @@ func (c *Controller) startDeviceLeases(ctx context.Context, db *sqlite.DB, event
 	if err != nil {
 		return fmt.Errorf("controller: loading the identity key for device write leases: %w", err)
 	}
-	grants, err := catalog.New(catalog.Options{
-		DB: db, Events: eventLog,
-		PeerName: c.cfg.Peer.Name, PeerSite: c.cfg.Peer.Site, Logger: c.log,
-	})
+	grants, err := c.openLedger(db, eventLog)
 	if err != nil {
 		return fmt.Errorf("controller: opening the management-grant store for device write leases: %w", err)
 	}
@@ -593,10 +595,7 @@ func (c *Controller) newServer(ctx context.Context, db *sqlite.DB, blobStore cas
 	// floor without threading the resource API back out of routes. It is consulted
 	// only on the session path, so a node with no broker (sessions == nil) pays it
 	// nothing.
-	grantAuthorizer, err := catalog.New(catalog.Options{
-		DB: db, Events: eventLog,
-		PeerName: c.cfg.Peer.Name, PeerSite: c.cfg.Peer.Site, Logger: c.log,
-	})
+	grantAuthorizer, err := c.openLedger(db, eventLog)
 	if err != nil {
 		return nil, nil, fmt.Errorf("controller: opening the management-grant store: %w", err)
 	}
@@ -708,17 +707,14 @@ func (c *Controller) routes(ctx context.Context, d routeDeps) (service.Routes, e
 	if err != nil {
 		return service.Routes{}, fmt.Errorf("controller: %w", err)
 	}
-	// The catalog answers §56's satisfaction questions for the API. It is the
-	// same construction heyarr's library reconcile and the worker use — one catalog
-	// per process would be tidier, and is a refactor rather than this issue.
-	cat, err := catalog.New(catalog.Options{
-		DB: d.db, Events: d.eventLog,
-		PeerName: c.cfg.Peer.Name, PeerSite: c.cfg.Peer.Site, Logger: c.log,
-	})
+	// The shared ledger (#959): blob transfer, the canonical set and vault
+	// placement, over the media tables still on the shared chain. A service
+	// that needs the media catalog builds it from DB and Events itself.
+	ledger, err := c.openLedger(d.db, d.eventLog)
 	if err != nil {
-		return service.Routes{}, fmt.Errorf("controller: opening the catalog: %w", err)
+		return service.Routes{}, fmt.Errorf("controller: opening the ledger: %w", err)
 	}
-	blobHandler, err := c.blobRoute(d, queue, cat)
+	blobHandler, err := c.blobRoute(d, queue, ledger)
 	if err != nil {
 		return service.Routes{}, err
 	}
@@ -729,7 +725,7 @@ func (c *Controller) routes(ctx context.Context, d routeDeps) (service.Routes, e
 	return c.svc.Routes(ctx, service.RouteDeps{
 		Config: c.cfg, Log: c.log,
 		DB: d.db, Tokens: d.tokens, Verifier: d.verifier, BlobStore: d.blobStore,
-		Events: d.eventLog, Queue: queue, Catalog: cat,
+		Events: d.eventLog, Queue: queue, Ledger: ledger,
 		Members: d.members, Identities: d.identities, SelfPeerID: d.selfPeerID,
 		Material: d.material, Toolchain: d.toolchain, Notify: d.notify,
 		Blobs: blobHandler, PersonalState: psAPI,
@@ -739,7 +735,7 @@ func (c *Controller) routes(ctx context.Context, d routeDeps) (service.Routes, e
 // blobRoute builds the client blob route. Both services mount it — heyarr's to
 // serve the library, Mnemosyne's to serve vault ciphertext — and heyarr's
 // renderer and compatibility adapters delegate byte serving to it.
-func (c *Controller) blobRoute(d routeDeps, queue *jobs.Queue, cat *catalog.Catalog) (*blobs.Handler, error) {
+func (c *Controller) blobRoute(d routeDeps, queue *jobs.Queue, ledger *corestore.Store) (*blobs.Handler, error) {
 	// The CLIENT blob route may serve a blob that is still arriving, blocking
 	// until the requested range lands (§33, §84, ADR-0044). That capability is
 	// wired HERE and nowhere else: the peer surface builds its own handler with
@@ -758,7 +754,7 @@ func (c *Controller) blobRoute(d routeDeps, queue *jobs.Queue, cat *catalog.Cata
 	// the gate (a want/replica intent already exists) keeps it from becoming
 	// fetch-on-request, and the peer surface builds its own handler with neither
 	// this nor Partial, so its whole-blob contract is untouched (ADR-0042).
-	ensurer := blobTransferEnsurer{cat: cat, queue: queue, log: c.log}
+	ensurer := blobTransferEnsurer{ledger: ledger, queue: queue, log: c.log}
 	// A restricted principal (ADR-0104) reads only vault blobs. The grant store
 	// is a second handle over the personal-state tables, stateless over the
 	// pools like every other one here.
@@ -771,7 +767,7 @@ func (c *Controller) blobRoute(d routeDeps, queue *jobs.Queue, cat *catalog.Cata
 		Logger:     c.log,
 		Partial:    partialSource,
 		Ensure:     ensurer,
-		VaultBlobs: cat,
+		VaultBlobs: ledger,
 		Grants:     grants,
 	})
 	if err != nil {
