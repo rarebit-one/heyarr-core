@@ -140,3 +140,21 @@ func TestATransferObservedInProgressStillWalksOneEdgeAtATime(t *testing.T) {
 		t.Errorf("phase = %s, want verifying", got)
 	}
 }
+
+// A historical duplicate grab can leave a satisfied want queued without its
+// own acquisition: the poll must clear the stale phase without taking any
+// action on a shared transfer.
+func TestPollRepairsSatisfiedRowlessWant(t *testing.T) {
+	t.Parallel()
+	h := newPollHarness(t)
+	h.exec(t, `UPDATE acquisition_state SET phase='queued', managed=1, content='satisfied', placement='unknown', phase_entered_at='2020-01-01T00:00:00Z' WHERE desired_item_id=?`, h.want)
+	h.poll(t)
+	state := h.state(t)
+	if state.Phase != acquisition.PhaseIdle || !state.Managed || state.Content != acquisition.SatisfactionSatisfied {
+		t.Fatalf("after poll state = %+v, want satisfied idle", state)
+	}
+	transfers, err := h.client.Transfers(t.Context())
+	if err != nil || len(transfers) != 0 {
+		t.Fatalf("poll transfers = %v, %v", transfers, err)
+	}
+}

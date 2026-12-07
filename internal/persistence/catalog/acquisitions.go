@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
+	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
 )
@@ -182,6 +183,76 @@ func (c *Catalog) RecordAcquisition(ctx context.Context, a Acquisition) (bool, e
 		return nil
 	})
 	return created, err
+}
+
+// RepairSatisfiedRowlessDownloads restores satisfied wants stranded in a
+// download phase without an acquisition row. It does not touch any transfer,
+// selection, block or unsatisfied want. A grace period and live-grab check
+// protect the grab handler's row/phase handoff, and the guards and phase/event
+// write share one transaction so an arriving acquisition cannot race repair.
+func (c *Catalog) RepairSatisfiedRowlessDownloads(ctx context.Context, grace time.Duration) (int, error) {
+	if grace <= 0 {
+		return 0, errors.New("catalog: rowless download repair needs a positive grace period")
+	}
+	now := c.clock.Now()
+	cutoff := sqlite.FormatTimestamp(now.Add(-grace))
+	stamp := sqlite.FormatTimestamp(now)
+	var pending []events.Event
+	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT s.desired_item_id FROM acquisition_state s
+			WHERE s.phase IN ('queued','downloading') AND s.managed=1
+			  AND s.content='satisfied' AND s.phase_entered_at < ?
+			  AND NOT EXISTS (SELECT 1 FROM acquisitions a WHERE a.desired_item_id=s.desired_item_id)
+			  AND NOT EXISTS (SELECT 1 FROM acquisition_repair_holds h WHERE h.desired_item_id=s.desired_item_id)
+			  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.type='grab_release'
+			    AND j.state IN ('pending','leased') AND json_extract(j.payload,'$.desired_item_id')=s.desired_item_id)
+			ORDER BY s.phase_entered_at, s.desired_item_id LIMIT 100`, cutoff)
+		if err != nil {
+			return fmt.Errorf("catalog: listing satisfied rowless downloads: %w", err)
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			before, err := acquisitionInTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			after, err := before.State.Apply(acquisition.TransitionCancel)
+			if err != nil {
+				return err
+			}
+			detail := "satisfied want had no acquisition row; cleared stale download phase"
+			if err := writeAcquisition(ctx, tx, id, after, detail, stamp, true); err != nil {
+				return err
+			}
+			ev, err := emitPhaseChange(ctx, c.events, tx, id, acquisition.TransitionCancel, before.State, after, detail)
+			if err != nil {
+				return err
+			}
+			pending = append(pending, ev)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	c.events.Publish(pending...)
+	return len(pending), nil
 }
 
 // AcquisitionFor reads a want's in-flight transfer.
