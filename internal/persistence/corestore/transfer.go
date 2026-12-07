@@ -226,7 +226,7 @@ func (c *Store) RecordBlobTransferred(ctx context.Context, t BlobTransfer) error
 		pending = nil
 		if t.Present != nil {
 			if err := t.Present(ctx); err != nil {
-				return fmt.Errorf("%w: %s: %w", c.bytesGone, t.BlobHash, err)
+				return fmt.Errorf("%w: %s: %w", ErrBytesGone, t.BlobHash, err)
 			}
 		}
 		adopted, err := adoptBlob(ctx, tx, t.BlobHash, t.Bytes, now)

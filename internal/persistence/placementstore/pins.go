@@ -8,21 +8,21 @@ import (
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/events"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
 // Placement pins (ADR-0096): a device's pin and unpin, a vault upload's pin,
 // its confirmation and its expiry (#714). The rows are placement_pins, in the
 // same database as the catalog (migration 00050). What a pin does to its blob
-// (the blob facts, release intent and its grace window, #779) is the
-// catalog's, and runs inside the transaction that writes or removes the pin,
+// (the blob facts, release intent and its grace window, #779) is the shared
+// ledger's, and runs inside the transaction that writes or removes the pin,
 // so the pin and the release it records or clears commit together.
 
-// ErrBytesGone is catalog.ErrBytesGone: a vault upload found its bytes gone
-// from the store before it could record them (#779). The same value, so
-// errors.Is holds whichever name a caller uses.
-var ErrBytesGone = catalog.ErrBytesGone
+// ErrBytesGone is corestore.ErrBytesGone (and catalog.ErrBytesGone): a vault
+// upload found its bytes gone from the store before it could record them
+// (#779). The same value, so errors.Is holds whichever name a caller uses.
+var ErrBytesGone = corestore.ErrBytesGone
 
 // PinPlacement records an opaque placement pin: a ciphertext blob should live on
 // a peer (ADR-0096). It carries no space, path or asset link, so the control

@@ -22,9 +22,10 @@ import (
 // device's unpin or a sibling's withdrawal would have.
 //
 // Every pin and taken placement on a media node is legacy vault: nothing on the
-// media profile writes one any more. Library media is never released
-// (recordReleaseIfUnwanted refuses a blob an asset or scanned library file
-// reaches), so a stray pin on library bytes is removed and the bytes stay.
+// media profile writes one any more. Library media is never released (the
+// release check refuses a blob an asset or scanned library file reaches, see
+// MediaReferences), so a stray pin on library bytes is removed and the bytes
+// stay.
 //
 // A pre-#659 vault upload left bytes and a pin but no blobs row. GC spares such
 // bytes only while the pin stands and judges an untracked file by its own age,
@@ -241,7 +242,7 @@ func (c *Catalog) retireTakenPlacements(
 				return err
 			}
 			taken += int(n)
-			evs, err = c.recordReleaseIfUnwanted(ctx, tx, hash, releaseWithdrawn, "", now)
+			evs, err = c.WithdrawPlacementTx(ctx, tx, "", hash, now)
 			if err != nil {
 				return err
 			}
@@ -344,7 +345,7 @@ func (c *Catalog) unpinBlob(ctx context.Context, hash string, held HeldSize) (pi
 		if ok {
 			adopted = 1
 		}
-		evs, err = c.recordReleaseIfUnwanted(ctx, tx, hash, releaseUnpinned, "", now)
+		evs, err = c.UnpinTx(ctx, tx, hash, now)
 		if err != nil {
 			return err
 		}

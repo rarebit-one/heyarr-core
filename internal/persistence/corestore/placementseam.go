@@ -1,4 +1,4 @@
-package catalog
+package corestore
 
 import (
 	"context"
@@ -8,20 +8,27 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/events"
 )
 
-// The catalog's half of a write to placements taken from a sibling (ADR-0114).
+// The shared ledger's half of a write to placements taken from a sibling
+// (ADR-0114).
 //
 // The taken placements themselves are the placement store's
 // (internal/persistence/placementstore, Mnemosyne's), in the same database. What
-// a taken or withdrawn placement does to a blob is the catalog's, because the
+// a taken or withdrawn placement does to a blob is the ledger's, because the
 // same rules serve placement pins and media references: the blob row, release
-// intent and its grace window (#779). The store calls these inside ITS
-// transaction, so the placement row, the blob facts, release intent and every
-// event they emit commit together or not at all; each returns the events it
-// emitted, for the caller to publish after the commit.
+// intent and its grace window (#779). They left the media catalog (#958) so
+// the placement store can be built on this package alone; the media references
+// they weigh are the store's MediaReferences. The placement store calls these
+// inside ITS transaction, so the placement row, the blob facts, release intent
+// and every event they emit commit together or not at all; each returns the
+// events it emitted, for the caller to publish after the commit.
+
+// SelfPeer returns this node's peer id, from the source the store was built
+// with.
+func (c *Store) SelfPeer(ctx context.Context) (string, error) { return c.selfPeer(ctx) }
 
 // RequirePeerTx fails, wrapping inventory.ErrUnknownPeer, when peerID has no
-// catalog row.
-func (c *Catalog) RequirePeerTx(ctx context.Context, tx *sql.Tx, peerID string) error {
+// peers row.
+func (c *Store) RequirePeerTx(ctx context.Context, tx *sql.Tx, peerID string) error {
 	return peerExists(ctx, tx, peerID)
 }
 
@@ -29,7 +36,7 @@ func (c *Catalog) RequirePeerTx(ctx context.Context, tx *sql.Tx, peerID string) 
 // the size hint when there is none (metadata only: the pull verifies the bytes,
 // invariant 1), with blob.created, and the blob wanted again, so any release
 // intent is cleared and its grace window starts afresh.
-func (c *Catalog) TakePlacementTx(
+func (c *Store) TakePlacementTx(
 	ctx context.Context, tx *sql.Tx, source, blobHash string, size int64, now string,
 ) ([]events.Event, error) {
 	var pending []events.Event
@@ -56,15 +63,15 @@ func (c *Catalog) TakePlacementTx(
 // WithdrawPlacementTx is a placement source withdrew, called after the caller
 // deleted its row in the same transaction so the check sees the removal: the
 // owner letting the blob go there. If nothing else here wants it (no pin, no
-// other taken placement, no asset, no scanned library file), that is release
-// intent (#779); the bytes go only by GC and its grace window (invariant 8).
-func (c *Catalog) WithdrawPlacementTx(
+// other taken placement, no media reference), that is release intent (#779);
+// the bytes go only by GC and its grace window (invariant 8).
+func (c *Store) WithdrawPlacementTx(
 	ctx context.Context, tx *sql.Tx, source, blobHash, now string,
 ) ([]events.Event, error) {
 	return c.recordReleaseIfUnwanted(ctx, tx, blobHash, releaseWithdrawn, source, now)
 }
 
-// The catalog's half of a placement pin write (ADR-0096, #714). The pins
+// The ledger's half of a placement pin write (ADR-0096, #714). The pins
 // themselves are the placement store's, like the taken placements above, and
 // these run inside its transaction for the same reason: a pin, the blob facts
 // it retains and the release it records or clears commit together.
@@ -73,7 +80,7 @@ func (c *Catalog) WithdrawPlacementTx(
 // `blobs` row (with blob.created when it is new) and peerID's `present`
 // replica (with replica.present when that changed). It writes nothing that is
 // already so, so a re-upload emits nothing (invariant 9).
-func (c *Catalog) HoldVaultBlobTx(
+func (c *Store) HoldVaultBlobTx(
 	ctx context.Context, tx *sql.Tx, blobHash string, size int64, peerID, now string,
 ) ([]events.Event, error) {
 	var pending []events.Event
@@ -120,15 +127,15 @@ func (c *Catalog) HoldVaultBlobTx(
 // PinTx is a blob pinned (again): whatever release it carried no longer
 // stands, and its grace window starts afresh the next time it goes
 // unreferenced (#779).
-func (c *Catalog) PinTx(ctx context.Context, tx *sql.Tx, blobHash string) ([]events.Event, error) {
+func (c *Store) PinTx(ctx context.Context, tx *sql.Tx, blobHash string) ([]events.Event, error) {
 	return c.markWanted(ctx, tx, blobHash, wantedByPin)
 }
 
 // UnpinTx is a pin removed, called after the caller deleted its row in the
 // same transaction so the check sees the removal. If nothing else here wants
-// the blob (no other pin, no taken placement, no asset, no scanned library
-// file), that is release intent (#779); the bytes go only by GC and its grace
-// window (invariant 8).
-func (c *Catalog) UnpinTx(ctx context.Context, tx *sql.Tx, blobHash, now string) ([]events.Event, error) {
+// the blob (no other pin, no taken placement, no media reference), that is
+// release intent (#779); the bytes go only by GC and its grace window
+// (invariant 8).
+func (c *Store) UnpinTx(ctx context.Context, tx *sql.Tx, blobHash, now string) ([]events.Event, error) {
 	return c.recordReleaseIfUnwanted(ctx, tx, blobHash, releaseUnpinned, "", now)
 }

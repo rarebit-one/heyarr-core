@@ -17,8 +17,6 @@ type fixedClock struct{ t time.Time }
 
 func (f fixedClock) Now() time.Time { return f.t }
 
-var errGone = errors.New("the bytes are gone")
-
 type harness struct {
 	db     *sqlite.DB
 	events *events.Log
@@ -41,7 +39,7 @@ func newHarness(t *testing.T) harness {
 	}
 	asked := new(int)
 	store, err := corestore.New(corestore.Options{
-		DB: db, Events: log, BytesGone: errGone,
+		DB: db, Events: log, MediaReferences: corestore.NoMediaReferences,
 		Clock:    fixedClock{time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)},
 		SelfPeer: func(context.Context) (string, error) { *asked++; return "self-peer", nil },
 	})
@@ -65,10 +63,10 @@ func TestNewRefusesAMissingDependency(t *testing.T) {
 	h := newHarness(t)
 	self := func(context.Context) (string, error) { return "", nil }
 	for name, o := range map[string]corestore.Options{
-		"no database":       {Events: h.events, SelfPeer: self, BytesGone: errGone},
-		"no event log":      {DB: h.db, SelfPeer: self, BytesGone: errGone},
-		"no self peer":      {DB: h.db, Events: h.events, BytesGone: errGone},
-		"no bytes-gone err": {DB: h.db, Events: h.events, SelfPeer: self},
+		"no database":         {Events: h.events, SelfPeer: self, MediaReferences: corestore.NoMediaReferences},
+		"no event log":        {DB: h.db, SelfPeer: self, MediaReferences: corestore.NoMediaReferences},
+		"no self peer":        {DB: h.db, Events: h.events, MediaReferences: corestore.NoMediaReferences},
+		"no media references": {DB: h.db, Events: h.events, SelfPeer: self},
 	} {
 		if _, err := corestore.New(o); err == nil {
 			t.Errorf("%s: New accepted it", name)
@@ -76,18 +74,19 @@ func TestNewRefusesAMissingDependency(t *testing.T) {
 	}
 }
 
-// A transfer whose bytes left the store before it was recorded wraps the
-// error the catalog handed in — the catalog's own ErrBytesGone — so a caller's
-// errors.Is still holds after the move (#959). Nothing is recorded.
-func TestATransferWhoseBytesAreGoneWrapsTheGivenError(t *testing.T) {
+// A transfer whose bytes left the store before it was recorded wraps
+// ErrBytesGone, the value catalog.ErrBytesGone and placementstore.ErrBytesGone
+// also name, so a caller's errors.Is still holds after the moves (#959, #958).
+// Nothing is recorded.
+func TestATransferWhoseBytesAreGoneWrapsErrBytesGone(t *testing.T) {
 	h := newHarness(t)
 	hash := "0000000000000000000000000000000000000000000000000000000000000001"
 	err := h.store.RecordBlobTransferred(t.Context(), corestore.BlobTransfer{
 		BlobHash: hash, Bytes: 3,
 		Present: func(context.Context) error { return errors.New("stat: no such file") },
 	})
-	if !errors.Is(err, errGone) {
-		t.Fatalf("RecordBlobTransferred = %v, want it to wrap the injected error", err)
+	if !errors.Is(err, corestore.ErrBytesGone) {
+		t.Fatalf("RecordBlobTransferred = %v, want it to wrap ErrBytesGone", err)
 	}
 	if got := h.count(t, `SELECT count(*) FROM blobs WHERE hash = ?`, hash); got != 0 {
 		t.Errorf("%d blobs rows after a refused transfer, want 0 (one transaction)", got)

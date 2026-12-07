@@ -2,8 +2,9 @@ package catalog
 
 import (
 	"context"
-	"errors"
 	"fmt"
+
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 )
 
 // Placement pins (ADR-0096) as the shared catalog reads them.
@@ -15,17 +16,14 @@ import (
 // SQL in the reader's own query or transaction: convergence unions the pins
 // into replication targets (AllPlacementPins), GC counts them as references
 // (Blobs, wantedAtReclaim, GuardUnlink), release intent checks them in the
-// transaction that removed one (recordReleaseIfUnwanted), and a restricted
-// read asks whether a blob is vault ciphertext (IsVaultBlob). A media node's
-// legacy purge (purge.go) is the one writer left here, and it only removes
-// pins.
+// transaction that removed one (corestore, asking MediaReferences for the
+// media side), and a restricted read asks whether a blob is vault ciphertext
+// (IsVaultBlob). A media node's legacy purge (purge.go) is the one writer left
+// here, and it only removes pins.
 
-// ErrBytesGone is a vault upload (internal/persistence/placementstore) or
-// RecordBlobTransferred finding the bytes it was asked to record no longer in
-// the store: GC reclaimed a released blob of the same hash between the store
-// write and this commit (#779). Nothing was recorded; the upload or transfer
-// should be retried.
-var ErrBytesGone = errors.New("catalog: the blob's bytes are no longer in the store")
+// ErrBytesGone is corestore.ErrBytesGone, the same value, so errors.Is holds
+// across the move (#958).
+var ErrBytesGone = corestore.ErrBytesGone
 
 // PlacementPin is one recorded pin: a ciphertext blob a peer should hold
 // (ADR-0096). It is the (blob, peer) pair and nothing else — the table carries a
