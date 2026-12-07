@@ -76,7 +76,7 @@ func (c *Store) IsVaultBlob(ctx context.Context, blobHash string) (bool, error) 
 	if !placed {
 		return false, nil
 	}
-	media, err := c.media.ReferencedTx(ctx, tx, blobHash)
+	media, err := c.mediaReferencedTx(ctx, tx, blobHash)
 	if err != nil {
 		return false, fmt.Errorf("catalog: checking whether %s is a vault blob: %w", blobHash, err)
 	}

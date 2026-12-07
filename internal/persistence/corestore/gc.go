@@ -33,10 +33,18 @@ const wantedByReference = "referenced"
 // The reference count is computed rather than stored. A denormalised counter is
 // faster and is exactly the kind of thing that drifts silently: one missed
 // decrement and garbage collection deletes content somebody is still using,
-// irreversibly and with no error anywhere. The count comes from the assets
-// table, which is the only thing that can be right, and assets_by_blob makes it
-// an index scan.
+// irreversibly and with no error anywhere. The count is read from the rows that
+// hold the references (pins, taken placements, and the media records the
+// store's Media counts; see blobRecordsQuery), which are the only things that
+// can be right. On a media node those media lookups are index scans
+// (assets_by_blob for assets).
+//
+// Under a no-media claim it first probes for media rows, so a dry run's counts
+// fail closed on a database where "no media" is false.
 func (c *Store) Blobs(ctx context.Context) ([]integrity.Blob, error) {
+	if err := c.probeNoMediaRead(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := c.db.Reader().QueryContext(ctx, c.blobRecordsQuery+` ORDER BY b.hash`)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: listing blobs: %w", err)
@@ -59,6 +67,9 @@ func (c *Store) Blobs(ctx context.Context) ([]integrity.Blob, error) {
 
 // Blob reads one blob's integrity record.
 func (c *Store) Blob(ctx context.Context, h hashing.Hash) (integrity.Blob, error) {
+	if err := c.probeNoMediaRead(ctx); err != nil {
+		return integrity.Blob{}, err
+	}
 	row := c.db.Reader().QueryRowContext(ctx, c.blobRecordsQuery+` WHERE b.hash = ?`, h.String())
 	b, err := scanBlob(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -354,7 +365,7 @@ func (c *Store) MarkMissing(ctx context.Context, h hashing.Hash, at time.Time) e
 		// The media half: the records these bytes backed (on a media node,
 		// its assets) are marked missing in this transaction, their events
 		// after the replica's.
-		evs, err := c.media.MissingTx(ctx, tx, c.events, hash, peerID, stamp)
+		evs, err := c.mediaMissingTx(ctx, tx, hash, peerID, stamp)
 		if err != nil {
 			return err
 		}
@@ -512,7 +523,7 @@ func (c *Store) Reclaim(ctx context.Context, h hashing.Hash, size int64, tracked
 			// (Media.ReclaimedTx: on a media node its derived thumbnails,
 			// ADR-0109). Their thumb_hash loses its only reference and will be
 			// collected by the normal GC grace-window sweep.
-			derivedEvs, err := c.media.ReclaimedTx(ctx, tx, c.events, hash)
+			derivedEvs, err := c.mediaReclaimedTx(ctx, tx, hash)
 			if err != nil {
 				return err
 			}
@@ -603,7 +614,7 @@ func (c *Store) wantedAtReclaim(ctx context.Context, tx *sql.Tx, blobHash, stamp
 		return false, fmt.Errorf("catalog: checking %s is still garbage before reclaiming it: %w", blobHash, err)
 	}
 	if !wanted {
-		media, err := c.media.ReferencedTx(ctx, tx, blobHash)
+		media, err := c.mediaReferencedTx(ctx, tx, blobHash)
 		if err != nil {
 			return false, fmt.Errorf("catalog: checking %s is still garbage before reclaiming it: %w", blobHash, err)
 		}
@@ -655,7 +666,7 @@ func (c *Store) GuardUnlink(ctx context.Context, h hashing.Hash, unlink func() e
 			return fmt.Errorf("catalog: checking %s is unreferenced before unlinking it: %w", hash, err)
 		}
 		if !wanted {
-			media, err := c.media.ReferencedTx(ctx, tx, hash)
+			media, err := c.mediaReferencedTx(ctx, tx, hash)
 			if err != nil {
 				return fmt.Errorf("catalog: checking %s is unreferenced before unlinking it: %w", hash, err)
 			}

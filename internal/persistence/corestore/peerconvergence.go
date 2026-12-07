@@ -1,9 +1,7 @@
-package catalog
+package corestore
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"sort"
 
@@ -11,7 +9,9 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/events"
 )
 
-// Peer convergence (§19, §57, M4-08).
+// Peer convergence (§19, §57, M4-08). It left the media catalog (#959) so the
+// personal worker's reconcile runs on the ledger; the canonical set it diffs
+// against is the store's Media's.
 //
 // # This file is the EDGE, and the diff is in the domain
 //
@@ -21,10 +21,10 @@ import (
 // blob set, and what each peer is known to hold — and nothing here decides
 // anything.
 //
-// # requiredPeers is reused deliberately
+// # RequiredPeers is reused deliberately
 //
-// The Full Peer set is already computed, in reconcile.go, for placement
-// evaluation. It is §19's whole placement policy and it is correct: every peer
+// The Full Peer set is the same one the media catalog's placement evaluation
+// uses (its reconcile.go). It is §19's whole placement policy and it is correct: every peer
 // in `full` mode holds everything. What changes in this milestone is not the
 // query but its result — it returns two rows for the first time, and every
 // branch downstream of it that was written against a hypothetical second peer
@@ -85,11 +85,11 @@ type PeerConvergence struct {
 // naming a peer that is not a Full Peer yields no peers and no gaps rather
 // than an error: a peer removed or demoted between enqueue and run is an
 // ordinary race, and failing the job would retry it five times to no purpose.
-func (c *Catalog) PlanPeerConvergence(ctx context.Context, scope string) (PeerConvergence, error) {
+func (c *Store) PlanPeerConvergence(ctx context.Context, scope string) (PeerConvergence, error) {
 	// The single-peer answer requiredPeers also returns is placement's to
 	// report, not convergence's: a fabric of one peer simply has nothing to
 	// converge, which the empty gap set below already says plainly.
-	required, _, err := c.requiredPeers(ctx)
+	required, _, err := c.RequiredPeers(ctx)
 	if err != nil {
 		return PeerConvergence{}, err
 	}
@@ -159,35 +159,16 @@ func (c *Catalog) PlanPeerConvergence(ctx context.Context, scope string) (PeerCo
 	return plan, nil
 }
 
-// canonicalBlobs is the canonical blob set: every blob the catalog still
-// accounts for through a live asset.
-//
-// # Why assets and not the blobs table
-//
-// `blobs` is every blob this node has ever hashed, including ones nothing
-// references any more — which is exactly what garbage collection is about to
-// reclaim (ADR-0018). Replicating those would mean shipping bytes to a second
-// site so that a sweep can delete them at both ends, and worse, it would race
-// the sweep: a blob could be transferred and collected in either order.
-//
-// So the canonical set is what the CATALOG still claims, which is what a
-// second site is for.
-//
-// # Linked assets are absent by construction (ADR-0020)
-//
-// There is no source_class filter in this query and there must not be one. A
-// linked asset has no blob — the schema's own CHECK enforces blob_hash IS NULL
-// for it — so `blob_hash IS NOT NULL` excludes it as a consequence of the data
-// model rather than as a rule someone remembered to write. Replication, as the
-// ADR promises, needs no special case: there is simply nothing to operate on.
-//
-// missing_since is respected for the same reason: an asset whose bytes have
-// gone is not something to go and replicate.
-func (c *Catalog) canonicalBlobs(ctx context.Context) ([]string, error) {
-	rows, err := c.db.Reader().QueryContext(ctx, `
-		SELECT DISTINCT blob_hash FROM assets
-		 WHERE blob_hash IS NOT NULL AND missing_since IS NULL
-		 ORDER BY blob_hash`)
+// canonicalBlobs is the canonical blob set: every blob a live media record
+// still accounts for, from the store's Media (Media.DesiredBlobsQuery; on a
+// media node and on a shared-chain database, live assets — see MediaTables
+// for why assets and not the blobs table). Under a no-media claim it probes
+// for media rows first, like the integrity read.
+func (c *Store) canonicalBlobs(ctx context.Context) ([]string, error) {
+	if err := c.probeNoMediaRead(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := c.db.Reader().QueryContext(ctx, c.media.DesiredBlobsQuery())
 	if err != nil {
 		return nil, fmt.Errorf("catalog: reading the canonical blob set: %w", err)
 	}
@@ -205,8 +186,8 @@ func (c *Catalog) canonicalBlobs(ctx context.Context) ([]string, error) {
 }
 
 // IsBlobDesired reports whether this node still accounts for a blob through a
-// live asset — §19's canonical blob set membership, asked for one hash rather
-// than materialised as a set.
+// live media record (on a media node, a live asset) — §19's canonical blob set
+// membership, asked for one hash rather than materialised as a set.
 //
 // # It is the load-bearing gate on ensure-on-GET (#371)
 //
@@ -218,28 +199,24 @@ func (c *Catalog) canonicalBlobs(ctx context.Context) ([]string, error) {
 // moment a player reaches for it — not fetching on request. A hash nobody
 // desires still 404s and starts nothing.
 //
-// # It reuses canonicalBlobs's exact predicate, and that is the point
+// # It asks canonicalBlobs's predicate, and that is the point
 //
-// The same rule that puts a blob in the replication desired set — a live asset
-// (`blob_hash` naming it, ADR-0020's linked assets excluded by construction),
-// whose bytes have not gone missing — is the rule that lets a GET start its
-// transfer. Asking the question for one hash rather than diffing the whole set
-// keeps the two from ever drifting: the gate and the set answer out of one
-// predicate, so a blob a reconcile cycle would replicate is exactly a blob a GET
-// may ensure, and no third notion of "desired" can grow between them.
-func (c *Catalog) IsBlobDesired(ctx context.Context, blobHash string) (bool, error) {
-	var one int
-	err := c.db.Reader().QueryRowContext(ctx, `
-		SELECT 1 FROM assets
-		 WHERE blob_hash = ? AND missing_since IS NULL
-		 LIMIT 1`, blobHash).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+// The same rule that puts a blob in the replication desired set (the Media's
+// DesiredBlobsQuery: on a media node a live asset naming it, ADR-0020's linked
+// assets excluded by construction, whose bytes have not gone missing) is the
+// rule that lets a GET start its transfer (its DesiredSQL). The Media defines
+// both side by side, so the gate and the set answer out of one predicate: a
+// blob a reconcile cycle would replicate is exactly a blob a GET may ensure,
+// and no third notion of "desired" can grow between them.
+func (c *Store) IsBlobDesired(ctx context.Context, blobHash string) (bool, error) {
+	if err := c.probeNoMediaRead(ctx); err != nil {
+		return false, err
 	}
-	if err != nil {
+	var desired bool
+	if err := c.db.Reader().QueryRowContext(ctx, `SELECT `+c.media.DesiredSQL("?1"), blobHash).Scan(&desired); err != nil {
 		return false, fmt.Errorf("catalog: checking whether a blob is desired: %w", err)
 	}
-	return true, nil
+	return desired, nil
 }
 
 // presentReplicas is what every peer is known to hold.
@@ -250,7 +227,7 @@ func (c *Catalog) IsBlobDesired(ctx context.Context, blobHash string) (bool, err
 // would make the fabric report convergence it has not reached — and a `missing`
 // row, which is a peer telling us it lost the bytes, is the very case
 // reconciliation exists to notice.
-func (c *Catalog) presentReplicas(ctx context.Context) (replication.Holdings, error) {
+func (c *Store) presentReplicas(ctx context.Context) (replication.Holdings, error) {
 	rows, err := c.db.Reader().QueryContext(ctx,
 		`SELECT peer_id, blob_hash FROM replicas WHERE state = 'present'`)
 	if err != nil {
@@ -310,7 +287,7 @@ type PeerReconcileSummary struct {
 // that leaves no job rows behind to prove it happened — and it is also the
 // observation that distinguishes a converged fabric from a reconciler that has
 // silently stopped running.
-func (c *Catalog) RecordPeerReconciled(ctx context.Context, s PeerReconcileSummary) error {
+func (c *Store) RecordPeerReconciled(ctx context.Context, s PeerReconcileSummary) error {
 	// The subject is this node: the cycle is something the controller did,
 	// and the peers it decided about are counted in the payload. A cycle
 	// scoped to one peer names it in `scope` rather than in the subject, so
@@ -337,4 +314,55 @@ func (c *Catalog) RecordPeerReconciled(ctx context.Context, s PeerReconcileSumma
 		return fmt.Errorf("catalog: recording a peer reconciliation cycle: %w", err)
 	}
 	return nil
+}
+
+// RequiredPeers is §56's Full Peer target set, and whether that set is this
+// node alone.
+//
+// Every peer in `full` mode, which is the whole of placement policy until
+// §34's placement policies land. Until then "every full peer holds everything"
+// is the §19 full-replica default, and saying so here is more honest than
+// inventing a policy table nothing writes.
+//
+// ## The single-peer answer, and why it is read here
+//
+// This returned exactly one peer in every deployment that existed before
+// Milestone 4, and it still does in most of them: a Heyarr on one machine is a
+// supported, permanent configuration, not a stage on the way to something. In
+// that deployment placement is satisfied the moment content is and `converging`
+// is unreachable — not because replication worked, but because there is nowhere
+// for bytes to converge to.
+//
+// `soleSelf` is that condition, and it is the value the API's `unproven` field
+// is computed from (ADR-0027, M4-11). It is read from the same row set as the
+// target set, in the same query, because the two answers have to be about the
+// same fabric: computing them from separate reads would let a peer enrolled
+// between them make the pair disagree.
+func (c *Store) RequiredPeers(ctx context.Context) (peers []string, soleSelf bool, err error) {
+	rows, err := c.db.Reader().QueryContext(ctx,
+		`SELECT id, is_self FROM peers WHERE mode = 'full' ORDER BY id`)
+	if err != nil {
+		return nil, false, fmt.Errorf("catalog: reading the full peers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []string
+	var selves int
+	for rows.Next() {
+		var id string
+		var isSelf int
+		if err := rows.Scan(&id, &isSelf); err != nil {
+			return nil, false, err
+		}
+		out = append(out, id)
+		selves += isSelf
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	// One member, and it is this node. Both halves matter: a target set of one
+	// peer that is NOT this node is a real replication question with a real
+	// answer, and calling that unproven would be the same lie in the other
+	// direction.
+	return out, len(out) == 1 && selves == 1, nil
 }

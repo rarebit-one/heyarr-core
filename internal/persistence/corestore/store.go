@@ -9,7 +9,7 @@
 // It left persistence/catalog (#959, #757) so that the personal service can be
 // built on it without linking the media catalog: the placement store's writes
 // need only a *Store (#958). Where release intent must weigh media references,
-// the store asks the MediaReferences it was built with, in the same
+// the store asks the Media it was built with, in the same
 // transaction. persistence/catalog embeds a *Store and keeps every name it
 // had, so no caller changes: the same database, the same event log and the
 // same transactions.
@@ -41,7 +41,7 @@ type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
-// Options configures a Store. Every field but Clock and Logger is required.
+// Options configures a Store. DB, Events, SelfPeer and Media are required.
 type Options struct {
 	DB     *sqlite.DB
 	Events *events.Log
@@ -61,6 +61,16 @@ type Options struct {
 	Clock Clock
 	// Logger defaults to discarding.
 	Logger *slog.Logger
+
+	// LocalStore, when set, lets peer convergence check whether this node's
+	// content store holds a blob whose blobs row is missing. Without it a
+	// self-pin for an unknown, unheld blob is planned (the adoption path,
+	// #658); with it such a pin is skipped and counted as Missing (#720).
+	LocalStore LocalHolder
+	// PlacementSiblings is this node's placement.siblings (ADR-0114): the
+	// peers its uploads are offered to. Peer convergence chunks an upload a
+	// sibling lacks, since that sibling is about to pull it from here.
+	PlacementSiblings []string
 }
 
 // ErrBytesGone is a vault upload (internal/persistence/placementstore) or
@@ -80,8 +90,18 @@ type Store struct {
 	selfPeer func(context.Context) (string, error)
 	media    Media
 	log      *slog.Logger
+	// localStore and placementSiblings are peer convergence's (Options).
+	localStore        LocalHolder
+	placementSiblings []string
 	// blobRecordsQuery is the integrity read over this store's Media (gc.go).
 	blobRecordsQuery string
+	// claimsNoMedia is a Media carrying the no-media marker: reads that
+	// answer from its SQL fragments probe for media rows first.
+	claimsNoMedia bool
+	// guardNoMedia is a Media that claims no media but is not NoMedia itself
+	// (a struct embedding it): the store probes before each of its media
+	// calls rather than trusting its overrides. NoMedia probes itself.
+	guardNoMedia bool
 }
 
 // New returns a Store. It refuses a missing database, event log, self-peer
@@ -91,10 +111,11 @@ func New(o Options) (*Store, error) {
 	if o.DB == nil || o.Events == nil || o.SelfPeer == nil {
 		return nil, errors.New("corestore: DB, Events and SelfPeer are required")
 	}
-	if o.Media == nil {
+	if isNilMedia(o.Media) {
 		return nil, errMediaRequired
 	}
-	if _, claims := o.Media.(noMediaClaim); claims {
+	_, claims := o.Media.(noMediaClaim)
+	if claims {
 		// Refused at startup rather than at the first release: a store that
 		// would answer "no media" on a database with media rows is a wiring
 		// mistake, and it is cheapest to name before anything is written.
@@ -114,6 +135,9 @@ func New(o Options) (*Store, error) {
 	return &Store{
 		db: o.DB, events: o.Events, clock: clock, selfPeer: o.SelfPeer, media: o.Media, log: logger,
 		blobRecordsQuery: blobRecordsQuery(o.Media),
+		claimsNoMedia:    claims,
+		localStore:       o.LocalStore, placementSiblings: o.PlacementSiblings,
+		guardNoMedia: claims && !isNoMediaItself(o.Media),
 	}, nil
 }
 

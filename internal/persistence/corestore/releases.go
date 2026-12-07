@@ -50,7 +50,7 @@ const (
 func (c *Store) recordReleaseIfUnwanted(
 	ctx context.Context, tx *sql.Tx, blobHash, cause, source, now string,
 ) ([]events.Event, error) {
-	referenced, err := c.media.ReferencedTx(ctx, tx, blobHash)
+	referenced, err := c.mediaReferencedTx(ctx, tx, blobHash)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: checking %s for media references before releasing it: %w", blobHash, err)
 	}

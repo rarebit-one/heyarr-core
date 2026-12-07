@@ -48,14 +48,10 @@ type Catalog struct {
 	// (#959). Same database, same event log.
 	*corestore.Store
 
-	db         *sqlite.DB
-	events     *events.Log
-	clock      Clock
-	log        *slog.Logger
-	localStore LocalHolder
-	// placementSiblings is this node's configured placement siblings
-	// (ADR-0114): who its uploads are offered to.
-	placementSiblings []string
+	db     *sqlite.DB
+	events *events.Log
+	clock  Clock
+	log    *slog.Logger
 
 	// self answers this node's peer id, creating the row on first use.
 	self *corestore.SelfPeerSource
@@ -125,13 +121,11 @@ func New(opts Options) (*Catalog, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	c := &Catalog{
-		db:                opts.DB,
-		events:            opts.Events,
-		clock:             clock,
-		log:               logger,
-		fault:             opts.RecordFault,
-		localStore:        opts.LocalStore,
-		placementSiblings: opts.PlacementSiblings,
+		db:     opts.DB,
+		events: opts.Events,
+		clock:  clock,
+		log:    logger,
+		fault:  opts.RecordFault,
 	}
 	self, err := corestore.NewSelfPeerSource(corestore.SelfPeerOptions{
 		DB: opts.DB, Events: opts.Events, Name: opts.PeerName, Site: opts.PeerSite, Clock: clock, Logger: logger,
@@ -142,6 +136,7 @@ func New(opts Options) (*Catalog, error) {
 	c.self = self
 	store, err := corestore.New(corestore.Options{
 		DB: opts.DB, Events: opts.Events, Clock: clock, Logger: logger, SelfPeer: c.SelfPeer, Media: Media{},
+		LocalStore: opts.LocalStore, PlacementSiblings: opts.PlacementSiblings,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("catalog: %w", err)

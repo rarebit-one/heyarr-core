@@ -44,7 +44,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/domain/replication"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -127,19 +127,26 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 		return fmt.Errorf("worker: opening the event log: %w", err)
 	}
 
-	cat, err := catalog.New(catalog.Options{
-		DB:         db,
-		Events:     eventLog,
-		PeerName:   pw.cfg.Peer.Name,
-		PeerSite:   pw.cfg.Peer.Site,
-		Logger:     pw.log,
+	// The personal worker runs on the shared ledger, not the media catalog
+	// (#959). Its database is still on the shared migration chain, so its
+	// media tables exist and may hold legacy rows: MediaTables answers from
+	// them, exactly as the media catalog did, until the database has its own
+	// chain and NoMedia can be proved (#975).
+	self, err := corestore.NewSelfPeerSource(corestore.SelfPeerOptions{
+		DB: db, Events: eventLog, Name: pw.cfg.Peer.Name, Site: pw.cfg.Peer.Site, Logger: pw.log,
+	})
+	if err != nil {
+		return fmt.Errorf("worker: opening the ledger: %w", err)
+	}
+	cat, err := corestore.New(corestore.Options{
+		DB: db, Events: eventLog, Logger: pw.log, SelfPeer: self.SelfPeer, Media: corestore.MediaTables{},
 		LocalStore: store,
 		// Who this node's uploads are offered to (ADR-0114), so the planner
 		// chunks the large ones before a sibling tries to pull them whole.
 		PlacementSiblings: pw.cfg.Placement.Siblings,
 	})
 	if err != nil {
-		return fmt.Errorf("worker: opening the catalog: %w", err)
+		return fmt.Errorf("worker: opening the ledger: %w", err)
 	}
 
 	// Resolve the self peer now, so a misconfigured peer name is a startup
