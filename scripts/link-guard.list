@@ -62,17 +62,24 @@ media internal/peer/siblingfanout
 media internal/device/gateway
 media internal/device/personalmcp
 
+# The media catalog and what only it imports: works, editions, wants,
+# acquisition and the media toolchain's probes. Mnemosyne's core, worker,
+# personal service and CLI run on the shared ledger
+# (internal/persistence/corestore) with its MediaTables media side instead
+# (#959), so none of these reaches cmd/mnemosyne any more.
+media internal/persistence/catalog
+media internal/domain/acquisition
+media internal/domain/desired
+media internal/domain/followed
+media internal/domain/strategy
+media internal/media/capability
+media internal/media/ffmpeg
+media internal/media/probe
+
 # --- media packages Mnemosyne still links ----------------------------------
 
-# persistence/catalog is one store for both services, and it still holds the
-# provider-health and acquisition rows, which name the provider registry's
-# types: that is the one path left that links the registry into Mnemosyne.
-# internal/config no longer does — it carries the providers block's neutral
-# shape (internal/providerconfig), and heyarr's loader validates it (#959).
-# The scan store (scan runs and the fingerprint cache) left the catalog for
-# internal/persistence/scanstore, so the scanner is heyarr's alone (#959).
-# TODO(#959): split the remaining media tables out of persistence/catalog.
-allow-mnemosyne internal/providers
+# None allowlisted. internal/media itself (the resolved toolchain type the
+# core's route deps carry) is shared, not classified: TODO(#959 slice 3).
 
 # ---------------------------------------------------------------------------
 # Mnemosyne's personal-media service
