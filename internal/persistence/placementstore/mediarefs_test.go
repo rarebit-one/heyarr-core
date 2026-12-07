@@ -21,10 +21,10 @@ import (
 
 // The store on the shared ledger alone (#958): release intent is decided in
 // corestore, in this store's transaction, and the media side of it is the
-// MediaReferences the ledger was built with. A media catalog's checks its
-// assets and scanned library files; a personal database with no media tables
-// says so by passing corestore.NoMediaReferences. These build the store on a
-// bare *corestore.Store, without the media catalog in between.
+// Media the ledger was built with. A media catalog's (catalog.Media) checks
+// its assets, scanned library files and ready thumbnails; a personal database
+// with no media rows says so by passing corestore.NoMedia. These build the
+// store on a bare *corestore.Store, without the media catalog in between.
 
 // selfPeer is the self peer a bare-ledger harness seeds.
 const selfPeer = "01990000-0000-7000-8000-00000000self"
@@ -32,10 +32,28 @@ const selfPeer = "01990000-0000-7000-8000-00000000self"
 // errRefs is a media-reference check that cannot answer.
 var errRefs = errors.New("injected media-reference failure")
 
-// newLedgerHarness builds the store over a bare ledger on db, with refs as
-// its media-reference check. Both peers are seeded. h.cat is nil: the media
+// failingMedia is a Media whose every question fails with errRefs, counting
+// the transaction checks it was asked.
+type failingMedia struct{ asked *int }
+
+func (f failingMedia) ReferencedTx(context.Context, *sql.Tx, string) (bool, error) {
+	*f.asked++
+	return false, errRefs
+}
+func (failingMedia) ReferencedSQL(string) string     { return "0" }
+func (failingMedia) ReferenceCountSQL(string) string { return "0" }
+func (failingMedia) ReclaimedTx(context.Context, *sql.Tx, *events.Log, string) ([]events.Event, error) {
+	return nil, errRefs
+}
+
+func (failingMedia) MissingTx(context.Context, *sql.Tx, *events.Log, string, string, string) ([]events.Event, error) {
+	return nil, errRefs
+}
+
+// newLedgerHarness builds the store over a bare ledger on db, with media as
+// its Media. Both peers are seeded. h.cat is nil: the media
 // catalog is not built, so nothing here can reach it by accident.
-func newLedgerHarness(t *testing.T, db *sqlite.DB, refs corestore.MediaReferences) *harness {
+func newLedgerHarness(t *testing.T, db *sqlite.DB, media corestore.Media) *harness {
 	t.Helper()
 	clock := fixedClock{t: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)}
 	eventLog, err := events.New(events.Options{Writer: db.Writer(), Reader: db.Reader(), Clock: clock})
@@ -43,7 +61,7 @@ func newLedgerHarness(t *testing.T, db *sqlite.DB, refs corestore.MediaReference
 		t.Fatal(err)
 	}
 	ledger, err := corestore.New(corestore.Options{
-		DB: db, Events: eventLog, Clock: clock, MediaReferences: refs,
+		DB: db, Events: eventLog, Clock: clock, Media: media,
 		SelfPeer: func(context.Context) (string, error) { return selfPeer, nil },
 	})
 	if err != nil {
@@ -63,7 +81,7 @@ func newLedgerHarness(t *testing.T, db *sqlite.DB, refs corestore.MediaReference
 
 // noMediaDB is a migrated database without the media tables a personal
 // database on its own chain will not have (#975): no assets, scanned_files or
-// derived_thumbnails. NoMediaReferences refuses a database with any of them.
+// derived_thumbnails. NoMedia passes it (absent tables hold no media rows).
 func noMediaDB(t *testing.T) *sqlite.DB {
 	t.Helper()
 	db := testdb.Migrated(t)
@@ -160,7 +178,7 @@ func TestAMediaReferencePreventsRelease(t *testing.T) {
 			return h
 		},
 		"bare ledger": func(t *testing.T) *harness {
-			return newLedgerHarness(t, testdb.Migrated(t), catalog.MediaReferences)
+			return newLedgerHarness(t, testdb.Migrated(t), catalog.Media{})
 		},
 	}
 	refs := map[string]func(h *harness, t *testing.T, blob string){
@@ -217,7 +235,7 @@ func TestAMediaReferencePreventsRelease(t *testing.T) {
 }
 
 // 🔴 A personal database with no media tables runs the whole pin and
-// placement life on a ledger built with NoMediaReferences: pin, unpin and
+// placement life on a ledger built with NoMedia: pin, unpin and
 // release; pin again and clear it; take, withdraw and release. Handed the
 // media catalog's check instead, the same database fails closed: the check
 // cannot read tables that are not there, and the unpin leaves nothing behind.
@@ -225,9 +243,9 @@ func TestAPersonalSchemaWithoutMediaTablesWorks(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	t.Run("NoMediaReferences", func(t *testing.T) {
+	t.Run("NoMedia", func(t *testing.T) {
 		t.Parallel()
-		h := newLedgerHarness(t, noMediaDB(t), corestore.NoMediaReferences)
+		h := newLedgerHarness(t, noMediaDB(t), corestore.NoMedia{})
 		pinned, taken := hashOf('a'), hashOf('b')
 		h.seedBlobs(t, pinned)
 
@@ -259,7 +277,7 @@ func TestAPersonalSchemaWithoutMediaTablesWorks(t *testing.T) {
 
 	t.Run("the media catalog's check fails closed", func(t *testing.T) {
 		t.Parallel()
-		h := newLedgerHarness(t, noMediaDB(t), catalog.MediaReferences)
+		h := newLedgerHarness(t, noMediaDB(t), catalog.Media{})
 		blob := hashOf('a')
 		h.seedBlobs(t, blob)
 		mustDo(t, h.store.PinPlacement(ctx, blob, selfPeer))
@@ -309,10 +327,7 @@ func TestAMediaReferenceErrorRollsTheWriteBack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			asked := 0
-			failing := func(context.Context, *sql.Tx, string) (bool, error) {
-				asked++
-				return false, errRefs
-			}
+			failing := failingMedia{asked: &asked}
 			h := newLedgerHarness(t, testdb.Migrated(t), failing)
 			blob := hashOf('a')
 			h.seedBlobs(t, blob)
@@ -346,7 +361,7 @@ func TestPinningAgainInTheGraceWindowThroughTheLedgerStopsTheReclaim(t *testing.
 	t.Parallel()
 	ctx := context.Background()
 	db := testdb.Migrated(t)
-	h := newLedgerHarness(t, db, catalog.MediaReferences)
+	h := newLedgerHarness(t, db, catalog.Media{})
 	// GC is still the media catalog's (#958 slice 4), on the same database and
 	// event log.
 	cat, err := catalog.New(catalog.Options{DB: db, Events: h.events, PeerName: "test", PeerSite: "test-site"})
@@ -407,9 +422,9 @@ func TestIsVaultBlobOnTheLedger(t *testing.T) {
 	ctx := context.Background()
 	pinned, taken, neither := hashOf('a'), hashOf('b'), hashOf('c')
 
-	t.Run("NoMediaReferences", func(t *testing.T) {
+	t.Run("NoMedia", func(t *testing.T) {
 		t.Parallel()
-		h := newLedgerHarness(t, noMediaDB(t), corestore.NoMediaReferences)
+		h := newLedgerHarness(t, noMediaDB(t), corestore.NoMedia{})
 		ledger := h.ledger(t)
 		h.seedBlobs(t, pinned)
 		mustDo(t, h.store.PinPlacement(ctx, pinned, selfPeer))
@@ -423,8 +438,7 @@ func TestIsVaultBlobOnTheLedger(t *testing.T) {
 
 	t.Run("a failing check", func(t *testing.T) {
 		t.Parallel()
-		failing := func(context.Context, *sql.Tx, string) (bool, error) { return false, errRefs }
-		h := newLedgerHarness(t, testdb.Migrated(t), failing)
+		h := newLedgerHarness(t, testdb.Migrated(t), failingMedia{asked: new(int)})
 		ledger := h.ledger(t)
 		h.seedBlobs(t, pinned)
 		mustDo(t, h.store.PinPlacement(ctx, pinned, selfPeer))
@@ -438,10 +452,12 @@ func TestIsVaultBlobOnTheLedger(t *testing.T) {
 }
 
 // 🔴 The first upload on a fresh bare-ledger database (#975): no catalog, no
-// self row seeded. The ledger's SelfPeerSource creates the self row on first
-// use, once, so the upload records its replica against a known peer rather
-// than failing on an unknown one.
-func TestTheFirstUploadOnAFreshBareLedgerCreatesTheSelfRow(t *testing.T) {
+// self row seeded. The personal service resolves its self peer id from the
+// ledger when it starts (personalsvc hands the upload route SelfPeerID), and
+// the ledger's SelfPeerSource creates the row on that first use, once; the
+// upload then records its replica against a known peer rather than failing
+// on an unknown one.
+func TestABareLedgerCreatesItsSelfRowForTheFirstUpload(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := noMediaDB(t)
@@ -457,7 +473,7 @@ func TestTheFirstUploadOnAFreshBareLedgerCreatesTheSelfRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	ledger, err := corestore.New(corestore.Options{
-		DB: db, Events: eventLog, Clock: clock, SelfPeer: self.SelfPeer, MediaReferences: corestore.NoMediaReferences,
+		DB: db, Events: eventLog, Clock: clock, SelfPeer: self.SelfPeer, Media: corestore.NoMedia{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +484,10 @@ func TestTheFirstUploadOnAFreshBareLedgerCreatesTheSelfRow(t *testing.T) {
 	}
 	h := &harness{db: db, events: eventLog, store: store, ledgerStore: ledger}
 
-	peer, err := ledger.SelfPeer(ctx)
+	if n := h.count(t, `SELECT count(*) FROM peers WHERE is_self = 1`); n != 0 {
+		t.Fatalf("setup: %d self rows before first use, want 0", n)
+	}
+	peer, err := ledger.SelfPeer(ctx) // what the service does at startup
 	if err != nil {
 		t.Fatalf("SelfPeer on a fresh bare ledger: %v", err)
 	}

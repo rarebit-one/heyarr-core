@@ -19,6 +19,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/events"
@@ -40,7 +41,7 @@ type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
-// Options configures a Store. Every field but Clock is required.
+// Options configures a Store. Every field but Clock and Logger is required.
 type Options struct {
 	DB     *sqlite.DB
 	Events *events.Log
@@ -49,15 +50,17 @@ type Options struct {
 	// the catalog passes a SelfPeerSource's (#975). The store asks rather
 	// than keeping a second copy.
 	SelfPeer func(context.Context) (string, error)
-	// MediaReferences is asked, inside the releasing transaction, whether a
-	// media record still references a blob that lost its last pin or taken
-	// placement. A media catalog checks its assets, scanned library files and
-	// ready thumbnails; a database with no media tables passes
-	// NoMediaReferences, which New refuses on a database that has them. It is
-	// required: a missing one is refused, never read as "none".
-	MediaReferences MediaReferences
+	// Media is the media side of release intent and GC (media.go): whether a
+	// media record references a blob, as a transaction check and as SQL, and
+	// the media rows a reclaim or a lost blob changes. The media catalog
+	// passes catalog.Media; a database with no media rows passes NoMedia,
+	// which New refuses on a database that has them. It is required: a
+	// missing one is refused, never read as "none".
+	Media Media
 	// Clock defaults to the system clock.
 	Clock Clock
+	// Logger defaults to discarding.
+	Logger *slog.Logger
 }
 
 // ErrBytesGone is a vault upload (internal/persistence/placementstore) or
@@ -71,29 +74,32 @@ var ErrBytesGone = errors.New("catalog: the blob's bytes are no longer in the st
 // Store is the shared ledger. Its methods are the ones persistence/catalog's
 // Catalog exposed for the same tables; Catalog embeds a *Store.
 type Store struct {
-	db        *sqlite.DB
-	events    *events.Log
-	clock     Clock
-	selfPeer  func(context.Context) (string, error)
-	mediaRefs MediaReferences
+	db       *sqlite.DB
+	events   *events.Log
+	clock    Clock
+	selfPeer func(context.Context) (string, error)
+	media    Media
+	log      *slog.Logger
+	// blobRecordsQuery is the integrity read over this store's Media (gc.go).
+	blobRecordsQuery string
 }
 
 // New returns a Store. It refuses a missing database, event log, self-peer
-// source or media-reference check rather than failing on the first write, and
-// NoMediaReferences on a database that has media tables.
+// source or Media rather than failing on the first write, and NoMedia on a
+// database that has media rows.
 func New(o Options) (*Store, error) {
 	if o.DB == nil || o.Events == nil || o.SelfPeer == nil {
 		return nil, errors.New("corestore: DB, Events and SelfPeer are required")
 	}
-	if o.MediaReferences == nil {
-		return nil, errMediaReferencesRequired
+	if o.Media == nil {
+		return nil, errMediaRequired
 	}
-	if isNoMediaReferences(o.MediaReferences) {
+	if _, claims := o.Media.(noMediaClaim); claims {
 		// Refused at startup rather than at the first release: a store that
-		// would answer "no media" on a database that has media tables is a
-		// wiring mistake, and it is cheapest to name before anything is
-		// written. New takes no context, so this one read uses its own.
-		if err := refuseMediaTables(context.Background(), o.DB.Reader()); err != nil {
+		// would answer "no media" on a database with media rows is a wiring
+		// mistake, and it is cheapest to name before anything is written.
+		// New takes no context, so this one read uses its own.
+		if err := refuseMediaRows(context.Background(), o.DB.Reader()); err != nil {
 			return nil, err
 		}
 	}
@@ -101,22 +107,23 @@ func New(o Options) (*Store, error) {
 	if clock == nil {
 		clock = systemClock{}
 	}
-	return &Store{db: o.DB, events: o.Events, clock: clock, selfPeer: o.SelfPeer, mediaRefs: o.MediaReferences}, nil
+	logger := o.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &Store{
+		db: o.DB, events: o.Events, clock: clock, selfPeer: o.SelfPeer, media: o.Media, log: logger,
+		blobRecordsQuery: blobRecordsQuery(o.Media),
+	}, nil
 }
 
-// The transaction-scoped helpers the rest of the catalog runs inside its own
-// transactions. Exported so persistence/catalog can keep calling them by
-// their old names (it wraps each), and so the legacy vault purge
+// The transaction-scoped helper the rest of the catalog runs inside its own
+// transactions. Exported so persistence/catalog can keep calling it by its old
+// name (it wraps it), and so the legacy vault purge
 // (internal/persistence/vaultpurge) can — a placement, purge or thumbnail
 // write adopts a blob in the same transaction as the rest of its rows.
 
 // AdoptBlobTx records that a blob exists, inside tx; see adoptBlob.
 func AdoptBlobTx(ctx context.Context, tx *sql.Tx, hash string, size int64, now string) (bool, error) {
 	return adoptBlob(ctx, tx, hash, size, now)
-}
-
-// HasDurabilityEvidenceTx reports whether a blob has durability evidence,
-// inside tx; see hasDurabilityEvidence.
-func HasDurabilityEvidenceTx(ctx context.Context, tx *sql.Tx, hash string) (bool, error) {
-	return hasDurabilityEvidence(ctx, tx, hash)
 }

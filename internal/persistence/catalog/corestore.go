@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/integrity"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
-	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 )
 
@@ -34,27 +34,17 @@ var (
 	ErrBlobSizeUnknown     = corestore.ErrBlobSizeUnknown
 )
 
-// Catalog still satisfies the manifest interfaces, through the embedded store.
+// Catalog still satisfies the manifest interfaces and GC's catalog, through
+// the embedded store.
 var (
-	_ manifests.Store = (*Catalog)(nil)
-	_ manifests.Index = (*Catalog)(nil)
+	_ manifests.Store   = (*Catalog)(nil)
+	_ manifests.Index   = (*Catalog)(nil)
+	_ integrity.Catalog = (*Catalog)(nil)
 )
 
-// The transaction-scoped helpers, under the names the rest of this package
-// calls them by.
+// The transaction-scoped helper, under the name the rest of this package
+// calls it by.
 
 func adoptBlob(ctx context.Context, tx *sql.Tx, hash string, size int64, now string) (bool, error) {
 	return corestore.AdoptBlobTx(ctx, tx, hash, size, now)
-}
-
-func hasDurabilityEvidence(ctx context.Context, tx *sql.Tx, hash string) (bool, error) {
-	return corestore.HasDurabilityEvidenceTx(ctx, tx, hash)
-}
-
-func (c *Catalog) clearRelease(ctx context.Context, tx *sql.Tx, hash, why string) ([]events.Event, error) {
-	return c.ClearReleaseTx(ctx, tx, hash, why)
-}
-
-func deleteRelease(ctx context.Context, tx *sql.Tx, hash string) (int64, error) {
-	return corestore.DeleteReleaseTx(ctx, tx, hash)
 }

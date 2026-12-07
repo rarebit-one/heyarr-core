@@ -118,12 +118,21 @@ func (c *Catalog) UpsertThumbnailUndecodable(
 }
 
 // DeleteThumbnailsForSource removes all derived_thumbnails rows for the given
-// source blob (called by Reclaim when a source blob is collected, ADR-0018).
+// source blob (the ledger's Reclaim does, through Media, when a source blob is
+// collected, ADR-0018).
 // It emits TypeThumbnailDeleted per row, all within the same transaction.
 // The returned events must be Publish-ed by the caller after the transaction
 // commits.
 func (c *Catalog) DeleteThumbnailsForSource(
 	ctx context.Context, tx *sql.Tx, sourceHash string,
+) ([]events.Event, error) {
+	return deleteThumbnailsForSource(ctx, tx, c.events, sourceHash)
+}
+
+// deleteThumbnailsForSource is DeleteThumbnailsForSource emitting on log: it is
+// also Media.ReclaimedTx, which the ledger calls with its event log.
+func deleteThumbnailsForSource(
+	ctx context.Context, tx *sql.Tx, log *events.Log, sourceHash string,
 ) ([]events.Event, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT bucket, recipe, status, thumb_hash
@@ -173,7 +182,7 @@ func (c *Catalog) DeleteThumbnailsForSource(
 		if r.thumbHash.Valid {
 			payload["thumb_hash"] = r.thumbHash.String
 		}
-		ev, err := c.events.EmitTx(ctx, tx, events.TypeThumbnailDeleted, "blob", sourceHash, payload)
+		ev, err := log.EmitTx(ctx, tx, events.TypeThumbnailDeleted, "blob", sourceHash, payload)
 		if err != nil {
 			return nil, fmt.Errorf("catalog: emitting thumbnail deleted event for source %s bucket %d: %w", sourceHash, r.bucket, err)
 		}

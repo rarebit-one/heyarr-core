@@ -2,7 +2,6 @@ package corestore_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -17,11 +16,6 @@ import (
 type fixedClock struct{ t time.Time }
 
 func (f fixedClock) Now() time.Time { return f.t }
-
-// answerNone is a media check that finds nothing. It is not NoMediaReferences,
-// which New refuses on this fully migrated schema (it has the media tables):
-// these tests exercise the rest of the store, on the shared chain's schema.
-func answerNone(context.Context, *sql.Tx, string) (bool, error) { return false, nil }
 
 type harness struct {
 	db     *sqlite.DB
@@ -45,7 +39,7 @@ func newHarness(t *testing.T) harness {
 	}
 	asked := new(int)
 	store, err := corestore.New(corestore.Options{
-		DB: db, Events: log, MediaReferences: answerNone,
+		DB: db, Events: log, Media: corestore.NoMedia{},
 		Clock:    fixedClock{time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)},
 		SelfPeer: func(context.Context) (string, error) { *asked++; return "self-peer", nil },
 	})
@@ -69,10 +63,10 @@ func TestNewRefusesAMissingDependency(t *testing.T) {
 	h := newHarness(t)
 	self := func(context.Context) (string, error) { return "", nil }
 	for name, o := range map[string]corestore.Options{
-		"no database":         {Events: h.events, SelfPeer: self, MediaReferences: answerNone},
-		"no event log":        {DB: h.db, SelfPeer: self, MediaReferences: answerNone},
-		"no self peer":        {DB: h.db, Events: h.events, MediaReferences: answerNone},
-		"no media references": {DB: h.db, Events: h.events, SelfPeer: self},
+		"no database":  {Events: h.events, SelfPeer: self, Media: corestore.NoMedia{}},
+		"no event log": {DB: h.db, SelfPeer: self, Media: corestore.NoMedia{}},
+		"no self peer": {DB: h.db, Events: h.events, Media: corestore.NoMedia{}},
+		"no media":     {DB: h.db, Events: h.events, SelfPeer: self},
 	} {
 		if _, err := corestore.New(o); err == nil {
 			t.Errorf("%s: New accepted it", name)

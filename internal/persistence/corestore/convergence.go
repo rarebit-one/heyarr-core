@@ -53,7 +53,7 @@ func (c *Store) AllPlacementPins(ctx context.Context) ([]PlacementPin, error) {
 
 // IsVaultBlob reports whether a blob is a vault blob: pinned to some peer
 // (ADR-0096) or taken from a sibling site (ADR-0114), and referenced by no
-// media record (the store's MediaReferences: on the media catalog an asset, a
+// media record (the store's Media: on the media catalog an asset, a
 // scanned library file or a ready thumbnail). It is what confines a restricted
 // principal's blob reads to ciphertext (ADR-0104): media is never a vault blob,
 // even if someone pins its hash.
@@ -76,7 +76,7 @@ func (c *Store) IsVaultBlob(ctx context.Context, blobHash string) (bool, error) 
 	if !placed {
 		return false, nil
 	}
-	media, err := c.mediaRefs(ctx, tx, blobHash)
+	media, err := c.media.ReferencedTx(ctx, tx, blobHash)
 	if err != nil {
 		return false, fmt.Errorf("catalog: checking whether %s is a vault blob: %w", blobHash, err)
 	}

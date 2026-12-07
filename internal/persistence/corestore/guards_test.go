@@ -16,15 +16,21 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 
-// The guards a ledger built without the media catalog needs (#975): it must
-// not answer "no media" on a database that has media tables, and it must be
-// able to create its own self peer row.
+// The guards a ledger built without the media catalog needs (#975): NoMedia
+// must not answer "no media" on a database whose media tables hold media rows
+// (empty legacy tables are no media, and pass), and the ledger must be able to
+// create its own self peer row.
 
 var mediaTables = []string{"assets", "derived_thumbnails", "scanned_files"}
 
+const (
+	stamp    = "2026-12-07T00:00:00Z"
+	someBlob = "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+)
+
 // openDB opens a fresh, fully migrated database (the shared chain's schema,
-// media tables included) and drops the media tables not in keep.
-func openDB(t *testing.T, keep ...string) (*sqlite.DB, *events.Log) {
+// media tables included, all empty) and drops the media tables in drop.
+func openDB(t *testing.T, drop ...string) (*sqlite.DB, *events.Log) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "heyarr.db")
 	testdb.WriteMigrated(t, path)
@@ -33,10 +39,7 @@ func openDB(t *testing.T, keep ...string) (*sqlite.DB, *events.Log) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	for _, table := range mediaTables {
-		if contains(keep, table) {
-			continue
-		}
+	for _, table := range drop {
 		if _, err := db.Writer().Exec(`DROP TABLE ` + table); err != nil {
 			t.Fatalf("dropping %s: %v", table, err)
 		}
@@ -48,120 +51,228 @@ func openDB(t *testing.T, keep ...string) (*sqlite.DB, *events.Log) {
 	return db, log
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
+func exec(t *testing.T, db *sqlite.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.Writer().Exec(query, args...); err != nil {
+		t.Fatalf("seeding (%s): %v", query, err)
 	}
-	return false
 }
 
-func newLedger(db *sqlite.DB, log *events.Log, refs corestore.MediaReferences) (*corestore.Store, error) {
+// seedMediaRow writes one row to a media table: an asset, a scanned library
+// file, or a derived thumbnail in status (ready or undecodable).
+func seedMediaRow(t *testing.T, db *sqlite.DB, table, status string) {
+	t.Helper()
+	exec(t, db, `INSERT OR IGNORE INTO blobs (hash, size, first_seen_at) VALUES (?, 1024, ?)`, someBlob, stamp)
+	switch table {
+	case "assets":
+		exec(t, db, `INSERT INTO libraries (id, name, content_type, created_at) VALUES ('lib-a', 'Films', 'movie', ?)`, stamp)
+		exec(t, db, `INSERT INTO works (id, content_type, work_key, title, sort_title, created_at, updated_at)
+			VALUES ('work-a', 'movie', 'movie:a', 'A', 'a', ?, ?)`, stamp, stamp)
+		exec(t, db, `INSERT INTO editions (id, work_id, edition_key, created_at) VALUES ('edition-a', 'work-a', '', ?)`, stamp)
+		exec(t, db, `INSERT INTO assets (id, edition_id, library_id, source_class, blob_hash, source_path,
+				role, filename, identification_source, created_at, updated_at)
+			VALUES ('asset-a', 'edition-a', 'lib-a', 'managed', ?, '/srv/media/a.mkv', 'primary', 'a.mkv', 'seeded', ?, ?)`,
+			someBlob, stamp, stamp)
+	case "scanned_files":
+		exec(t, db, `INSERT INTO libraries (id, name, content_type, enabled, created_at) VALUES ('lib-s', 'Shows', 'movie', 1, ?)`, stamp)
+		exec(t, db, `INSERT INTO library_roots (id, library_id, path, ingest_mode, enabled, created_at)
+			VALUES ('root-s', 'lib-s', '/srv/media', 'link', 1, ?)`, stamp)
+		exec(t, db, `INSERT INTO scanned_files (root_id, path, size, mtime_ns, blob_hash, scanned_at)
+			VALUES ('root-s', 's.mkv', 1024, 1, ?, ?)`, someBlob, stamp)
+	case "derived_thumbnails":
+		exec(t, db, `INSERT INTO derived_thumbnails (source_hash, bucket, recipe, status, thumb_hash, created_at)
+			VALUES (?, 1, 1, ?, ?, ?)`, "blake3:"+strings.Repeat("0", 64), status, someBlob, stamp)
+	default:
+		t.Fatalf("no seed for %s", table)
+	}
+}
+
+// answerNone is a Media answering nothing and changing nothing that is not
+// NoMedia, so it makes no claim New checks.
+type answerNone struct{}
+
+func (answerNone) ReferencedTx(context.Context, *sql.Tx, string) (bool, error) { return false, nil }
+func (answerNone) ReferencedSQL(string) string                                 { return "0" }
+func (answerNone) ReferenceCountSQL(string) string                             { return "0" }
+func (answerNone) ReclaimedTx(context.Context, *sql.Tx, *events.Log, string) ([]events.Event, error) {
+	return nil, nil
+}
+
+func (answerNone) MissingTx(context.Context, *sql.Tx, *events.Log, string, string, string) ([]events.Event, error) {
+	return nil, nil
+}
+
+// delegating is a Media that forwards every call to NoMedia without embedding
+// it, so New cannot recognise the claim.
+type delegating struct{ inner corestore.NoMedia }
+
+func (d delegating) ReferencedTx(ctx context.Context, tx *sql.Tx, h string) (bool, error) {
+	return d.inner.ReferencedTx(ctx, tx, h)
+}
+func (d delegating) ReferencedSQL(b string) string     { return d.inner.ReferencedSQL(b) }
+func (d delegating) ReferenceCountSQL(b string) string { return d.inner.ReferenceCountSQL(b) }
+func (d delegating) ReclaimedTx(ctx context.Context, tx *sql.Tx, log *events.Log, h string) ([]events.Event, error) {
+	return d.inner.ReclaimedTx(ctx, tx, log, h)
+}
+
+func (d delegating) MissingTx(ctx context.Context, tx *sql.Tx, log *events.Log, h, p, s string) ([]events.Event, error) {
+	return d.inner.MissingTx(ctx, tx, log, h, p, s)
+}
+
+// embedding is a Media that embeds NoMedia: it inherits the claim, and New
+// checks it.
+type embedding struct{ corestore.NoMedia }
+
+func newLedger(db *sqlite.DB, log *events.Log, media corestore.Media) (*corestore.Store, error) {
 	return corestore.New(corestore.Options{
-		DB: db, Events: log, MediaReferences: refs,
+		DB: db, Events: log, Media: media,
 		SelfPeer: func(context.Context) (string, error) { return "self-peer", nil },
 	})
 }
 
-// 🔴 New refuses NoMediaReferences on a database that has any one media table,
-// naming it, and builds the store on a database that has none.
-func TestNoMediaReferencesIsRefusedWhereMediaTablesExist(t *testing.T) {
+// 🔴 New keys the guard on media ROWS (#975): NoMedia is built on a database
+// whose media tables are absent, or present and empty (an adopted database's
+// inert legacy tables), and refused, naming the table, when assets, scanned
+// files or ready thumbnails hold a row. An undecodable thumbnail references
+// nothing and does not refuse.
+func TestNoMediaIsRefusedOnlyWhereMediaRowsExist(t *testing.T) {
 	t.Parallel()
-	for _, table := range append([]string{"none"}, mediaTables...) {
-		t.Run(table, func(t *testing.T) {
+	cases := []struct {
+		name    string
+		drop    []string
+		seed    string // a media table to give a row, or ""
+		status  string
+		refused bool
+	}{
+		{name: "no media tables", drop: mediaTables},
+		{name: "empty legacy media tables"},
+		{name: "an asset", seed: "assets", refused: true},
+		{name: "a scanned file", seed: "scanned_files", refused: true},
+		{name: "a ready thumbnail", seed: "derived_thumbnails", status: "ready", refused: true},
+		{name: "an undecodable thumbnail", seed: "derived_thumbnails", status: "undecodable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var keep []string
-			if table != "none" {
-				keep = []string{table}
+			db, log := openDB(t, tc.drop...)
+			if tc.seed != "" {
+				seedMediaRow(t, db, tc.seed, tc.status)
 			}
-			db, log := openDB(t, keep...)
-			_, err := newLedger(db, log, corestore.NoMediaReferences)
-			if table == "none" {
+			_, err := newLedger(db, log, corestore.NoMedia{})
+			if !tc.refused {
 				if err != nil {
-					t.Fatalf("New on a database with no media tables = %v, want it built", err)
+					t.Fatalf("New = %v, want it built", err)
 				}
 				return
 			}
-			if !errors.Is(err, corestore.ErrMediaTablesPresent) || !strings.Contains(err.Error(), table) {
-				t.Fatalf("New with only %s = %v, want ErrMediaTablesPresent naming it", table, err)
+			if !errors.Is(err, corestore.ErrMediaRowsPresent) || !strings.Contains(err.Error(), tc.seed) {
+				t.Fatalf("New = %v, want ErrMediaRowsPresent naming %s", err, tc.seed)
+			}
+			if !errors.Is(err, corestore.ErrMediaTablesPresent) {
+				t.Error("the refusal does not match ErrMediaTablesPresent, #985's name for it")
+			}
+			if _, err := newLedger(db, log, answerNone{}); err != nil {
+				t.Fatalf("New with a Media that is not NoMedia = %v, want it built", err)
 			}
 		})
 	}
 }
 
-// 🔴 The real migrated schema (the shared chain, which every database has
-// today) carries all three media tables, so NoMediaReferences is refused on
-// it. Any other check is not: the guard is about NoMediaReferences' claim.
-func TestNoMediaReferencesIsRefusedOnTheSharedChainsSchema(t *testing.T) {
+// 🔴 The claim is found by type, not by luck: a Media that embeds NoMedia
+// inherits it and is checked at New; one that delegates without embedding is
+// not recognised there, and is refused at its first transaction instead.
+func TestNoMediaIsRecognisedByType(t *testing.T) {
 	t.Parallel()
-	db, log := openDB(t, mediaTables...)
-	_, err := newLedger(db, log, corestore.NoMediaReferences)
-	if !errors.Is(err, corestore.ErrMediaTablesPresent) {
-		t.Fatalf("New = %v, want ErrMediaTablesPresent", err)
+	db, log := openDB(t)
+	seedMediaRow(t, db, "assets", "")
+	if _, err := newLedger(db, log, embedding{}); !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Fatalf("New with a Media embedding NoMedia = %v, want ErrMediaRowsPresent", err)
 	}
-	for _, table := range mediaTables {
-		if !strings.Contains(err.Error(), table) {
-			t.Errorf("the refusal does not name %s: %v", table, err)
-		}
+	store, err := newLedger(db, log, delegating{})
+	if err != nil {
+		t.Fatalf("New with a delegating Media = %v; it makes no claim New can see", err)
 	}
-	if _, err := newLedger(db, log, answerNone); err != nil {
-		t.Fatalf("New with another check = %v, want it built", err)
+	if err := ask(t, store, db); !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Fatalf("asked inside a transaction = %v, want ErrMediaRowsPresent", err)
 	}
 }
 
-// 🔴 NoMediaReferences checks again inside each transaction it is asked in, so
-// a caller that wrapped it (which New cannot recognise) is refused at its
-// first use, and so is a database that grew a media table after the store
-// was built.
-func TestNoMediaReferencesRefusesInsideTheTransaction(t *testing.T) {
-	t.Parallel()
-	ask := func(t *testing.T, store *corestore.Store, db *sqlite.DB) error {
-		t.Helper()
-		tx, err := db.Reader().BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		referenced, err := store.MediaReferencedTx(t.Context(), tx, "blake3:"+strings.Repeat("a", 64))
-		if err == nil && referenced {
-			t.Fatal("NoMediaReferences answered yes")
-		}
-		return err
+// ask runs the store's media check inside a read transaction.
+func ask(t *testing.T, store *corestore.Store, db *sqlite.DB) error {
+	t.Helper()
+	tx, err := db.Reader().BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer func() { _ = tx.Rollback() }()
+	referenced, err := store.MediaReferencedTx(t.Context(), tx, someBlob)
+	if err == nil && referenced {
+		t.Fatal("NoMedia answered yes")
+	}
+	return err
+}
 
-	t.Run("wrapped", func(t *testing.T) {
-		t.Parallel()
-		db, log := openDB(t, mediaTables...)
-		wrapped := func(ctx context.Context, tx *sql.Tx, h string) (bool, error) {
-			return corestore.NoMediaReferences(ctx, tx, h)
-		}
-		store, err := newLedger(db, log, wrapped)
-		if err != nil {
-			t.Fatalf("New with a wrapped NoMediaReferences = %v; it is not recognised at construction", err)
-		}
-		if err := ask(t, store, db); !errors.Is(err, corestore.ErrMediaTablesPresent) {
-			t.Fatalf("asked inside a transaction = %v, want ErrMediaTablesPresent", err)
-		}
-	})
+// 🔴 Every NoMedia hook re-checks inside the transaction it runs in, against
+// that transaction's snapshot: a media row written after the store was built
+// refuses the release check, the reclaim hook and the missing hook alike.
+func TestNoMediaRefusesInsideTheTransaction(t *testing.T) {
+	t.Parallel()
+	hooks := map[string]func(ctx context.Context, tx *sql.Tx, log *events.Log) error{
+		"ReferencedTx": func(ctx context.Context, tx *sql.Tx, _ *events.Log) error {
+			_, err := corestore.NoMedia{}.ReferencedTx(ctx, tx, someBlob)
+			return err
+		},
+		"ReclaimedTx": func(ctx context.Context, tx *sql.Tx, log *events.Log) error {
+			_, err := corestore.NoMedia{}.ReclaimedTx(ctx, tx, log, someBlob)
+			return err
+		},
+		"MissingTx": func(ctx context.Context, tx *sql.Tx, log *events.Log) error {
+			_, err := corestore.NoMedia{}.MissingTx(ctx, tx, log, someBlob, "self-peer", stamp)
+			return err
+		},
+	}
+	for name, hook := range hooks {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db, log := openDB(t)
+			if _, err := newLedger(db, log, corestore.NoMedia{}); err != nil {
+				t.Fatal(err)
+			}
+			run := func() error {
+				var err error
+				_ = db.InTx(t.Context(), func(tx *sql.Tx) error {
+					err = hook(t.Context(), tx, log)
+					return err
+				})
+				return err
+			}
+			if err := run(); err != nil {
+				t.Fatalf("%s with empty media tables = %v, want no error", name, err)
+			}
+			seedMediaRow(t, db, "scanned_files", "")
+			if err := run(); !errors.Is(err, corestore.ErrMediaRowsPresent) {
+				t.Fatalf("%s after a scanned file appeared = %v, want ErrMediaRowsPresent", name, err)
+			}
+		})
+	}
+}
 
-	t.Run("a media table created later", func(t *testing.T) {
-		t.Parallel()
-		db, log := openDB(t)
-		store, err := newLedger(db, log, corestore.NoMediaReferences)
-		if err != nil {
-			t.Fatal(err)
+// The check reads the transaction's own snapshot: a row the transaction
+// itself wrote refuses inside it.
+func TestNoMediaSeesItsOwnTransactionsRows(t *testing.T) {
+	t.Parallel()
+	db, _ := openDB(t, "assets", "scanned_files")
+	err := db.InTx(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO derived_thumbnails (source_hash, bucket, recipe, status, thumb_hash, created_at)
+			VALUES (?, 1, 1, 'ready', ?, ?)`, "blake3:"+strings.Repeat("0", 64), someBlob, stamp); err != nil {
+			return err
 		}
-		if err := ask(t, store, db); err != nil {
-			t.Fatalf("asked on a database with no media tables = %v, want no error", err)
-		}
-		if _, err := db.Writer().Exec(`CREATE TABLE scanned_files (blob_hash TEXT)`); err != nil {
-			t.Fatal(err)
-		}
-		if err := ask(t, store, db); !errors.Is(err, corestore.ErrMediaTablesPresent) {
-			t.Fatalf("asked after scanned_files appeared = %v, want ErrMediaTablesPresent", err)
-		}
+		_, err := corestore.NoMedia{}.ReferencedTx(t.Context(), tx, someBlob)
+		return err
 	})
+	if !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Fatalf("NoMedia in a transaction that wrote a ready thumbnail = %v, want ErrMediaRowsPresent", err)
+	}
 }
 
 // newSource is a self peer source over db, as a ledger built without the

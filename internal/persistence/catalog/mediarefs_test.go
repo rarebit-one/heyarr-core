@@ -314,3 +314,41 @@ func (h *harness) countRows(t *testing.T, query string, args ...any) int {
 	}
 	return n
 }
+
+// 🔴 Reclaiming a source blob removes the thumbnails derived from it, in the
+// reclaim's transaction (the media hook, Media.ReclaimedTx, ADR-0109), with
+// one thumbnail.deleted per row; a refused reclaim removes nothing.
+func TestReclaimingASourceRemovesItsThumbnails(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := context.Background()
+	source, thumb, other := hashOf('5'), hashOf('6'), hashOf('7')
+	h.seedBlobs(t, source, thumb, other)
+	for _, row := range []struct {
+		src    string
+		bucket int
+		status string
+		thumb  any
+	}{{source, 1, "ready", thumb}, {source, 2, "undecodable", nil}, {other, 1, "ready", hashOf('8')}} {
+		h.exec(t, `INSERT INTO derived_thumbnails (source_hash, bucket, recipe, status, thumb_hash, created_at)
+			VALUES (?, ?, 1, ?, ?, ?)`, row.src, row.bucket, row.status, row.thumb, stamp)
+	}
+	at := time.Date(2026, 8, 9, 0, 0, 0, 0, time.UTC)
+	mustDo(t, h.cat.RecordDurability(ctx, integrity.Evidence{
+		BlobHash: hashing.MustParse(source), Size: 1024, Basis: integrity.BasisSolePeer, RecordedAt: at,
+	}))
+	mustDo(t, h.cat.Reclaim(ctx, hashing.MustParse(source), 1024, true, at))
+
+	if n := h.countRows(t, `SELECT count(*) FROM derived_thumbnails WHERE source_hash = ?`, source); n != 0 {
+		t.Fatalf("%d thumbnail rows of the reclaimed source left, want 0", n)
+	}
+	if n := h.countRows(t, `SELECT count(*) FROM derived_thumbnails WHERE source_hash = ?`, other); n != 1 {
+		t.Fatalf("%d thumbnail rows of another source left, want 1", n)
+	}
+	if got := h.eventsOfType(t, events.TypeThumbnailDeleted); got != 2 {
+		t.Fatalf("%d thumbnail.deleted events, want 2 (one per row of the source)", got)
+	}
+	if n := h.countRows(t, `SELECT count(*) FROM blobs WHERE hash = ?`, source); n != 0 {
+		t.Fatal("the source's row survived its reclaim")
+	}
+}
