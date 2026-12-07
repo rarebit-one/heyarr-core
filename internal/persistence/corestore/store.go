@@ -94,8 +94,9 @@ func New(o Options) (*Store, error) {
 
 // The transaction-scoped helpers the rest of the catalog runs inside its own
 // transactions. Exported so persistence/catalog can keep calling them by
-// their old names (it wraps each) — a placement, purge or thumbnail write
-// adopts a blob in the same transaction as the rest of its rows.
+// their old names (it wraps each), and so the legacy vault purge
+// (internal/persistence/vaultpurge) can — a placement, purge or thumbnail
+// write adopts a blob in the same transaction as the rest of its rows.
 
 // AdoptBlobTx records that a blob exists, inside tx; see adoptBlob.
 func AdoptBlobTx(ctx context.Context, tx *sql.Tx, hash string, size int64, now string) (bool, error) {

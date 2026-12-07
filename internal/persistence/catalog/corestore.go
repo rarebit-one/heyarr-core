@@ -41,7 +41,7 @@ var (
 )
 
 // The transaction-scoped helpers, under the names the rest of this package
-// (and the placement and purge code) calls them by.
+// calls them by.
 
 func adoptBlob(ctx context.Context, tx *sql.Tx, hash string, size int64, now string) (bool, error) {
 	return corestore.AdoptBlobTx(ctx, tx, hash, size, now)

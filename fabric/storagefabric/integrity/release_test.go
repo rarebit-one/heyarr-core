@@ -1,6 +1,7 @@
 package integrity_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -147,11 +148,32 @@ func TestGCSparesAReleasedBlobTheCatalogSaysIsWantedAgain(t *testing.T) {
 
 	out := sweepTwice(t, f, f.collectorHonouring(dur, true))
 
-	if s := sparedFor(t, out, h); s.Reason != integrity.ReasonWantedAgain {
-		t.Errorf("reason = %q, want %q", s.Reason, integrity.ReasonWantedAgain)
+	if s := sparedFor(t, out, h); s.Reason != integrity.ReasonWantedAgain ||
+		!strings.Contains(s.Detail, "evidence basis "+integrity.BasisReleased) {
+		t.Errorf("spared %q (%s), want %q naming the released evidence", s.Reason, s.Detail, integrity.ReasonWantedAgain)
 	}
 	if len(out.Reclaimed) != 1 || out.Reclaimed[0].Hash != other.String() {
 		t.Fatalf("reclaimed %+v, want only the blob still released", out.Reclaimed)
+	}
+}
+
+// A blob that was never released, refused as wanted again at the reclaim (a
+// media record or a pin reached it after the sweep read it), is spared with a
+// detail that names the evidence the attempt actually recorded, not a release
+// (#958).
+func TestGCNamesTheEvidenceOfABlobWantedAgainWithoutARelease(t *testing.T) {
+	f := newFixture(t)
+	h := f.put("unreferenced, then referenced mid-sweep", 0)
+	f.cat.wantedAgain = map[string]bool{h.String(): true}
+
+	out := sweepTwice(t, f, f.collector())
+
+	s := sparedFor(t, out, h)
+	if s.Reason != integrity.ReasonWantedAgain {
+		t.Fatalf("reason = %q, want %q", s.Reason, integrity.ReasonWantedAgain)
+	}
+	if strings.Contains(s.Detail, "released") || !strings.Contains(s.Detail, "evidence basis "+integrity.BasisSolePeer) {
+		t.Errorf("detail = %q, want it to name the sole_peer evidence and no release", s.Detail)
 	}
 }
 

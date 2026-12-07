@@ -44,6 +44,14 @@ type MediaReferences func(ctx context.Context, tx *sql.Tx, blobHash string) (boo
 // with a missing MediaReferences standing in for it.
 func NoMediaReferences(context.Context, *sql.Tx, string) (bool, error) { return false, nil }
 
+// MediaReferencedTx asks the store's MediaReferences about blobHash inside
+// tx: the same check release intent makes, for a caller that must predict it.
+// A media node's legacy vault purge (internal/persistence/vaultpurge) counts
+// what its dry run would release with it, so the count and the purge agree.
+func (c *Store) MediaReferencedTx(ctx context.Context, tx *sql.Tx, blobHash string) (bool, error) {
+	return c.mediaRefs(ctx, tx, blobHash)
+}
+
 // errMediaReferencesRequired is New refusing a store with no MediaReferences.
 var errMediaReferencesRequired = errors.New(
 	"corestore: MediaReferences is required (NoMediaReferences on a database with no media tables)")

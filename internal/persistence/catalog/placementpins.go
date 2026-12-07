@@ -10,8 +10,9 @@ import "github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 // (PinGaps, AllPlacementPins) and the restricted-read check (IsVaultBlob).
 // The rows stay in this database, because GC counts them as references here
 // (Blobs, wantedAtReclaim, GuardUnlink), by SQL in its own query or
-// transaction. A media node's legacy purge (purge.go) is the one writer left
-// here, and it only removes pins.
+// transaction. The catalog writes none of them: a media node's legacy purge,
+// the last writer that did, is internal/persistence/vaultpurge, heyarr's
+// alone, over the ledger's seams (#958).
 
 // ErrBytesGone is corestore.ErrBytesGone, the same value, so errors.Is holds
 // across the move (#958).

@@ -17,8 +17,8 @@ them, and GC's last-copy rule would keep the bytes forever.
 Bytes from an upload that predates their catalog row (#659) are adopted first,
 so their release waits out the grace window like any other.
 
-Library media is never released. A pin on a blob that an asset or a scanned
-library file reaches is removed, and the bytes stay.
+Library media is never released. A pin on a blob that an asset, a scanned
+library file or a ready thumbnail reaches is removed, and the bytes stay.
 
 Like gc, this works on this node's database directly, as host administration,
 and changes nothing unless you pass --yes. Run it as the service's user.
