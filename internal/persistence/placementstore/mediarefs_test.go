@@ -61,19 +61,20 @@ func newLedgerHarness(t *testing.T, db *sqlite.DB, refs corestore.MediaReference
 	return h
 }
 
-// noMediaDB is a migrated database with the media tables a personal database
-// on its own chain will not have (#975): no assets, no scanned_files.
+// noMediaDB is a migrated database without the media tables a personal
+// database on its own chain will not have (#975): no assets, scanned_files or
+// derived_thumbnails. NoMediaReferences refuses a database with any of them.
 func noMediaDB(t *testing.T) *sqlite.DB {
 	t.Helper()
 	db := testdb.Migrated(t)
-	for _, table := range []string{"assets", "scanned_files"} {
+	for _, table := range []string{"assets", "scanned_files", "derived_thumbnails"} {
 		if _, err := db.Writer().Exec(`DROP TABLE ` + table); err != nil {
 			t.Fatalf("dropping %s: %v", table, err)
 		}
 	}
 	var left int
 	if err := db.Reader().QueryRow(`SELECT count(*) FROM sqlite_master
-		WHERE type = 'table' AND name IN ('assets', 'scanned_files')`).Scan(&left); err != nil {
+		WHERE type = 'table' AND name IN ('assets', 'scanned_files', 'derived_thumbnails')`).Scan(&left); err != nil {
 		t.Fatal(err)
 	}
 	if left != 0 {
@@ -434,4 +435,58 @@ func TestIsVaultBlobOnTheLedger(t *testing.T) {
 			t.Errorf("IsVaultBlob(unpinned) = %v, %v; want false, nil", got, err)
 		}
 	})
+}
+
+// 🔴 The first upload on a fresh bare-ledger database (#975): no catalog, no
+// self row seeded. The ledger's SelfPeerSource creates the self row on first
+// use, once, so the upload records its replica against a known peer rather
+// than failing on an unknown one.
+func TestTheFirstUploadOnAFreshBareLedgerCreatesTheSelfRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := noMediaDB(t)
+	clock := fixedClock{t: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)}
+	eventLog, err := events.New(events.Options{Writer: db.Writer(), Reader: db.Reader(), Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := corestore.NewSelfPeerSource(corestore.SelfPeerOptions{
+		DB: db, Events: eventLog, Name: "personal-a", Site: "site-a", Clock: clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := corestore.New(corestore.Options{
+		DB: db, Events: eventLog, Clock: clock, SelfPeer: self.SelfPeer, MediaReferences: corestore.NoMediaReferences,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := placementstore.New(placementstore.Options{DB: db, Events: eventLog, Ledger: ledger, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{db: db, events: eventLog, store: store, ledgerStore: ledger}
+
+	peer, err := ledger.SelfPeer(ctx)
+	if err != nil {
+		t.Fatalf("SelfPeer on a fresh bare ledger: %v", err)
+	}
+	blob := hashOf('a')
+	if err := store.RecordVaultUpload(ctx, blob, 64, peer,
+		placementstore.UploadPin{Uploader: "exec-a", ProvisionalUntil: clock.t.Add(24 * time.Hour)}, nil); err != nil {
+		t.Fatalf("the first upload: %v", err)
+	}
+	if n := h.count(t, `SELECT count(*) FROM replicas WHERE blob_hash = ? AND peer_id = ? AND state = 'present'`, blob, peer); n != 1 {
+		t.Fatalf("%d present replicas on the self peer, want 1", n)
+	}
+	if n := h.count(t, `SELECT count(*) FROM peers WHERE is_self = 1`); n != 1 {
+		t.Fatalf("%d self rows, want 1", n)
+	}
+	if got := h.eventsOfType(t, events.TypePeerRegistered); got != 1 {
+		t.Fatalf("%d peer.registered events, want 1", got)
+	}
+	if again, err := ledger.SelfPeer(ctx); err != nil || again != peer {
+		t.Fatalf("SelfPeer again = %q, %v; want %q", again, err, peer)
+	}
 }
