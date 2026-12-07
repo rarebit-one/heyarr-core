@@ -24,7 +24,7 @@ import (
 // blob changes on the media side.
 
 // Media is the media side of the ledger. MediaTables answers from the shared
-// chain's media tables (the media catalog's Media is that type, and a
+// chain's media tables (the media catalog builds its ledger with it, and a
 // Mnemosyne database on the shared chain uses it too); a database with no
 // media rows passes NoMedia, which the store checks rather than assumes.
 type Media interface {

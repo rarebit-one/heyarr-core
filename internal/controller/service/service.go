@@ -39,7 +39,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/drift"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
-	"github.com/rarebit-one/heyarr-core/internal/media"
 	"github.com/rarebit-one/heyarr-core/internal/peer/health"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
@@ -112,9 +111,6 @@ type RouteDeps struct {
 	// Material is nil on a node with no peer identity (a test that builds
 	// none): no sibling can be dialled.
 	Material *mtls.Material
-	// Toolchain is what this node resolved of ffmpeg, ffprobe and pdftoppm
-	// (ADR-0023). An absent tool is not an error.
-	Toolchain media.Toolchain
 	// Notify is the shared notify plane (ADR-0102), nil when unconfigured.
 	Notify *notify.EnqueueClient
 
@@ -141,6 +137,11 @@ type Routes struct {
 	// Collectors are registered on the server's own registry, so they ride
 	// /metrics behind the same credential as everything else.
 	Collectors []prometheus.Collector
+	// Media is the external media toolchain this service resolved (ffmpeg,
+	// ffprobe, pdftoppm; ADR-0023), reported by GET /api/v1/system. Only a
+	// service that uses it resolves it (heyarr's); nil reports none, which is
+	// the truth for a node that does no media work (#959).
+	Media []httpapi.ToolInfo
 }
 
 // PeerDeps is what a service's peer-surface sources are built from: the peer
@@ -148,6 +149,7 @@ type Routes struct {
 // that needs the media catalog builds it from DB and Events itself (#959).
 type PeerDeps struct {
 	Config config.Config
+	Log    *slog.Logger
 	DB     *sqlite.DB
 	Events *events.Log
 	Ledger *corestore.Store

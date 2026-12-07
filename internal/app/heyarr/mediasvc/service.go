@@ -37,6 +37,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/downloads"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/indexers"
+	"github.com/rarebit-one/heyarr-core/internal/media"
 	"github.com/rarebit-one/heyarr-core/internal/media/ffmpeg"
 	"github.com/rarebit-one/heyarr-core/internal/media/hls"
 	"github.com/rarebit-one/heyarr-core/internal/media/probe"
@@ -69,10 +70,13 @@ func (Service) Discovery() discovery.Service { return discovery.ServiceMedia }
 // PeerFanOut answers a sibling asking what this node did with the acquire ops
 // it signed: media fan-out (ADR-0119), heyarr's alone.
 func (Service) PeerFanOut(d service.PeerDeps) peerapi.FanOutSource {
-	cat, err := mediaCatalog(d.Config, d.DB, d.Events, nil)
+	cat, err := mediaCatalog(d.Config, d.DB, d.Events, d.Log)
 	if err != nil {
 		// Only a peer surface with no database gets here; it answers no
-		// fan-out asks, and the route answers 503.
+		// fan-out asks, and the route answers 503. Said, not silent.
+		if d.Log != nil {
+			d.Log.Error("peer fan-out: opening the media catalog failed; the fan-out route will answer 503", "error", err)
+		}
 		return nil
 	}
 	return fanOutAnswers{cat: cat, site: d.Config.Peer.Site}
@@ -126,7 +130,21 @@ func (Service) PeerPlacements(service.PeerDeps) peerapi.PlacementSource { return
 // pins, which are Mnemosyne's. Blob content serving (GET/HEAD) stays: it
 // serves the library.
 func (s Service) Routes(ctx context.Context, d service.RouteDeps) (service.Routes, error) {
-	legs, collectors, err := streamingLegs(ctx, d)
+	// The media toolchain (ADR-0023) is heyarr's alone: Mnemosyne does no media
+	// work and does not link it (#959). Resolved here, before anything is
+	// served, so a misconfigured path stops startup rather than being
+	// discovered later, and so GET /api/v1/system can report what this node
+	// can actually do. An absent toolchain is not an error.
+	toolchain, err := media.Resolve(context.Background(), media.Options{
+		FFprobePath:  d.Config.Media.FFprobePath,
+		FFmpegPath:   d.Config.Media.FFmpegPath,
+		PdftoppmPath: d.Config.Media.PdftoppmPath,
+		Logger:       d.Log,
+	})
+	if err != nil {
+		return service.Routes{}, fmt.Errorf("controller: %w", err)
+	}
+	legs, collectors, err := streamingLegs(ctx, d, toolchain)
 	if err != nil {
 		return service.Routes{}, err
 	}
@@ -153,6 +171,7 @@ func (s Service) Routes(ctx context.Context, d service.RouteDeps) (service.Route
 		// fetches the render route.
 		Public:     append(append(renderMounts, api.MountHLS), compatMounts...),
 		Collectors: collectors,
+		Media:      mediaInfo(toolchain),
 	}
 	login, err := webLogin(d)
 	if err != nil {
@@ -204,10 +223,9 @@ func webLogin(d service.RouteDeps) (*weblogin.Handler, error) {
 // ffmpeg for the repackage and ffprobe for an on-demand probe, each only when
 // this node resolved it. Absent, the plan still answers and says why
 // (ADR-0023). The active-streams gauge comes back with them.
-func streamingLegs(ctx context.Context, d service.RouteDeps) (streamLegs, []prometheus.Collector, error) {
+func streamingLegs(ctx context.Context, d service.RouteDeps, toolchain media.Toolchain) (streamLegs, []prometheus.Collector, error) {
 	var legs streamLegs
 	var collectors []prometheus.Collector
-	toolchain := d.Toolchain
 	if toolchain.FFmpeg.Available {
 		streamer, err := ffmpeg.NewStreamer(ffmpeg.StreamerOptions{
 			FFmpegPath: toolchain.FFmpeg.Path, MaxConcurrent: d.Config.Media.StreamConcurrency, Logger: d.Log,
@@ -541,6 +559,27 @@ func buildLinkCapacities(links []config.SiteLink) map[[2]string]float64 {
 			key[0], key[1] = key[1], key[0]
 		}
 		out[key] = l.Mbit
+	}
+	return out
+}
+
+// mediaInfo renders a resolved toolchain for GET /api/v1/system.
+//
+// The mapping lives here rather than in internal/media so that the media
+// package stays free of the API's wire shape, and in heyarr's service rather
+// than in the HTTP package so that the HTTP foundation does not import the
+// toolchain to describe it, and the core links none of it (#959).
+func mediaInfo(tc media.Toolchain) []httpapi.ToolInfo {
+	tools := tc.Tools()
+	out := make([]httpapi.ToolInfo, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, httpapi.ToolInfo{
+			Name:      t.Name,
+			Path:      t.Path,
+			Version:   t.Version,
+			Available: t.Available,
+			Detail:    t.Detail,
+		})
 	}
 	return out
 }

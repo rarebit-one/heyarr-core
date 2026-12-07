@@ -71,29 +71,19 @@ func TestThePersonalWorkersLedgerProtectsLegacyMediaRows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var cfg config.Config
-			cfg.Peer.Name, cfg.Peer.Site = "personal-a", "site-a"
-			o := personalLedgerOptions(cfg, db, eventLog, store, nil)
-			o.Clock = clock
-			ledger, err := corestore.OpenLedger(o)
-			if err != nil {
-				t.Fatalf("opening the personal ledger on a database with legacy media rows: %v", err)
-			}
 			d, err := store.Put(ctx, strings.NewReader("legacy vault bytes"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			blob := d.Hash.String()
-			self, err := ledger.SelfPeer(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
 			exec := func(q string, args ...any) {
 				t.Helper()
 				if _, err := db.Writer().ExecContext(ctx, q, args...); err != nil {
 					t.Fatalf("%s: %v", q, err)
 				}
 			}
+			// The legacy rows are in the database before the ledger opens, so
+			// opening it really meets them (a NoMedia ledger would refuse).
 			const ts = "2026-08-01T00:00:00Z"
 			exec(`INSERT INTO blobs (hash, size, first_seen_at) VALUES (?, ?, ?)`, blob, d.Size, ts)
 			if withAsset {
@@ -105,6 +95,19 @@ func TestThePersonalWorkersLedgerProtectsLegacyMediaRows(t *testing.T) {
 						role, filename, identification_source, created_at, updated_at)
 					VALUES ('asset-a', 'edition-a', 'lib-a', 'managed', ?, '/srv/media/a.mkv', 'primary', 'a.mkv', 'seeded', ?, ?)`,
 					blob, ts, ts)
+			}
+
+			var cfg config.Config
+			cfg.Peer.Name, cfg.Peer.Site = "personal-a", "site-a"
+			o := personalLedgerOptions(cfg, db, eventLog, store, nil)
+			o.Clock = clock
+			ledger, err := corestore.OpenLedger(o)
+			if err != nil {
+				t.Fatalf("opening the personal ledger (legacy asset present: %v): %v", withAsset, err)
+			}
+			self, err := ledger.SelfPeer(ctx)
+			if err != nil {
+				t.Fatal(err)
 			}
 			// A legacy pin, removed: the release decision runs in the ledger.
 			exec(`INSERT INTO placement_pins (blob_hash, peer_id, created_at) VALUES (?, ?, ?)`, blob, self, ts)
