@@ -426,8 +426,8 @@ func wantedAgainDetail(basis string) string {
 	if basis == BasisReleased {
 		return "unreferenced when the sweep read it (evidence basis released), and wanted again " +
 			"before its bytes were unlinked; the bytes stay. If the reference came after the " +
-			"reclaim committed, the row is already gone and convergence adopts the bytes again " +
-			"(ADR-0114, #779)"
+			"reclaim committed, the row is already gone; the bytes are left for convergence or a " +
+			"re-ingest to adopt (ADR-0114, #779)"
 	}
 	return fmt.Sprintf("unreferenced when the sweep read it (evidence basis %s), and wanted again "+
 		"before the reclaim committed; the row and the bytes stay (ADR-0114, #779)", basis)

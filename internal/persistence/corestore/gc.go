@@ -1,4 +1,4 @@
-package catalog
+package corestore
 
 import (
 	"context"
@@ -15,7 +15,18 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/events"
 )
 
-var _ integrity.Catalog = (*Catalog)(nil)
+// Garbage collection and integrity over the ledger (ADR-0018, #779): the
+// integrity.Catalog the fabric's collector and checker run on. It left the
+// media catalog (#975) so a ledger built without it can run GC. Everything
+// here reads the neutral tables (blobs, replicas, pins, taken placements,
+// releases, durability evidence, quarantine); what media has to say about a
+// blob is the store's Media, asked in the same query or transaction.
+
+var _ integrity.Catalog = (*Store)(nil)
+
+// Why a release was cleared, as blob.release_cleared names it, when a sweep
+// finds a released blob referenced again.
+const wantedByReference = "referenced"
 
 // Blobs lists every blob with its reference count and grace-window mark.
 //
@@ -25,8 +36,8 @@ var _ integrity.Catalog = (*Catalog)(nil)
 // irreversibly and with no error anywhere. The count comes from the assets
 // table, which is the only thing that can be right, and assets_by_blob makes it
 // an index scan.
-func (c *Catalog) Blobs(ctx context.Context) ([]integrity.Blob, error) {
-	rows, err := c.db.Reader().QueryContext(ctx, blobRecordsQuery+` ORDER BY b.hash`)
+func (c *Store) Blobs(ctx context.Context) ([]integrity.Blob, error) {
+	rows, err := c.db.Reader().QueryContext(ctx, c.blobRecordsQuery+` ORDER BY b.hash`)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: listing blobs: %w", err)
 	}
@@ -47,8 +58,8 @@ func (c *Catalog) Blobs(ctx context.Context) ([]integrity.Blob, error) {
 }
 
 // Blob reads one blob's integrity record.
-func (c *Catalog) Blob(ctx context.Context, h hashing.Hash) (integrity.Blob, error) {
-	row := c.db.Reader().QueryRowContext(ctx, blobRecordsQuery+` WHERE b.hash = ?`, h.String())
+func (c *Store) Blob(ctx context.Context, h hashing.Hash) (integrity.Blob, error) {
+	row := c.db.Reader().QueryRowContext(ctx, c.blobRecordsQuery+` WHERE b.hash = ?`, h.String())
 	b, err := scanBlob(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return integrity.Blob{}, fmt.Errorf("%w: %s", integrity.ErrUnknownBlob, h)
@@ -56,24 +67,27 @@ func (c *Catalog) Blob(ctx context.Context, h hashing.Hash) (integrity.Blob, err
 	return b, err
 }
 
-// blobRecordsQuery reads blob records for Blobs and Blob: each blob's
-// reference count, its grace-window mark, its release, and whether a media
-// record reaches it (mediarefs.go, the definition release intent uses).
+// blobRecordsQuery is the integrity read for Blobs and Blob over media: each
+// blob's reference count, its grace-window mark, its release, and whether a
+// media record reaches it (Media.ReferencedSQL, the check release intent makes
+// in its transaction). New builds it once per store.
 //
-// The count is assets, placement pins, taken placements and ready thumbnails. A
-// scanned library file is not counted: it is media without being a reference
-// that keeps CAS bytes, and GC's reclaim refuses it on its own. What it does
-// do is hide a release: see scanBlob.
-var blobRecordsQuery = `
+// The count is placement pins, taken placements and the media records that
+// keep a blob's bytes (Media.ReferenceCountSQL: on a media node, assets and
+// ready thumbnails). A scanned library file is not counted: it is media without
+// being a reference that keeps CAS bytes, and GC's reclaim refuses it on its
+// own. What it does do is hide a release: see scanBlob.
+func blobRecordsQuery(media Media) string {
+	return `
 		SELECT b.hash, b.size, b.unreferenced_since,
-		       (SELECT count(*) FROM assets a WHERE a.blob_hash = b.hash)
-		       + (SELECT count(*) FROM placement_pins p WHERE p.blob_hash = b.hash)
+		       (SELECT count(*) FROM placement_pins p WHERE p.blob_hash = b.hash)
 		       + (SELECT count(*) FROM peer_placements pp WHERE pp.blob_hash = b.hash)
-		       + (SELECT count(*) FROM derived_thumbnails dt WHERE dt.thumb_hash = b.hash AND dt.status = 'ready'),
-		       ` + mediaReferencedSQL("b.hash") + `,
+		       + ` + media.ReferenceCountSQL("b.hash") + `,
+		       ` + media.ReferencedSQL("b.hash") + `,
 		       r.released_at, r.cause
 		FROM blobs b
 		LEFT JOIN blob_releases r ON r.blob_hash = b.hash`
+}
 
 // rowScanner is what a *sql.Row and a *sql.Rows have in common. It is not
 // called `scanner`: this package imports internal/scanner (M1-12), and a local
@@ -125,7 +139,7 @@ func scanBlob(s rowScanner) (integrity.Blob, error) {
 // this node's own desire in the same way. GC uses these to spare pinned-but-untracked
 // bytes from the orphan sweep: a vault blob uploaded before #659 had a pin but
 // no blobs row, and GC previously reclaimed its bytes as an orphan.
-func (c *Catalog) SelfPinnedHashes(ctx context.Context) (map[string]struct{}, error) {
+func (c *Store) SelfPinnedHashes(ctx context.Context) (map[string]struct{}, error) {
 	rows, err := c.db.Reader().QueryContext(ctx,
 		`SELECT p.blob_hash FROM placement_pins p
 		 INNER JOIN peers s ON s.id = p.peer_id AND s.is_self = 1
@@ -147,7 +161,7 @@ func (c *Catalog) SelfPinnedHashes(ctx context.Context) (map[string]struct{}, er
 }
 
 // Known reports which of these hashes still have a blobs row.
-func (c *Catalog) Known(ctx context.Context, hashes []hashing.Hash) (map[string]bool, error) {
+func (c *Store) Known(ctx context.Context, hashes []hashing.Hash) (map[string]bool, error) {
 	out := make(map[string]bool, len(hashes))
 	if len(hashes) == 0 {
 		return out, nil
@@ -182,7 +196,7 @@ func (c *Catalog) Known(ctx context.Context, hashes []hashing.Hash) (map[string]
 // and emits replica.present. One that was already present is not: a deep fsck
 // over a healthy library would otherwise emit one event per blob, which is a
 // hundred thousand records of nothing having happened.
-func (c *Catalog) MarkVerified(ctx context.Context, h hashing.Hash, at time.Time) error {
+func (c *Store) MarkVerified(ctx context.Context, h hashing.Hash, at time.Time) error {
 	peerID, err := c.SelfPeer(ctx)
 	if err != nil {
 		return err
@@ -239,7 +253,7 @@ func (c *Catalog) MarkVerified(ctx context.Context, h hashing.Hash, at time.Time
 // the bytes because they are evidence — frequently evidence that an external
 // tool rewrote the operator's own file through a shared inode (#43) — and
 // evidence nobody can date, explain or locate is not evidence.
-func (c *Catalog) MarkCorrupt(ctx context.Context, corruption integrity.Corruption, at time.Time) error {
+func (c *Store) MarkCorrupt(ctx context.Context, corruption integrity.Corruption, at time.Time) error {
 	peerID, err := c.SelfPeer(ctx)
 	if err != nil {
 		return err
@@ -297,13 +311,14 @@ func (c *Catalog) MarkCorrupt(ctx context.Context, corruption integrity.Corrupti
 	return nil
 }
 
-// MarkMissing records that this peer does not hold a blob's bytes, and marks
-// the assets that referenced them missing.
+// MarkMissing records that this peer does not hold a blob's bytes, and has the
+// media side mark what they backed missing (Media.MissingTx: on a media node,
+// the assets that referenced them).
 //
 // The asset half matters more than the replica half: replicas.state is what
 // Milestone 4's placement reads, but assets.missing_since is what tells a user
 // the film they think they own is not there.
-func (c *Catalog) MarkMissing(ctx context.Context, h hashing.Hash, at time.Time) error {
+func (c *Store) MarkMissing(ctx context.Context, h hashing.Hash, at time.Time) error {
 	peerID, err := c.SelfPeer(ctx)
 	if err != nil {
 		return err
@@ -326,18 +341,6 @@ func (c *Catalog) MarkMissing(ctx context.Context, h hashing.Hash, at time.Time)
 			return fmt.Errorf("catalog: marking replica of %s missing: %w", hash, err)
 		}
 
-		newlyMissing, err := assetsNewlyMissing(ctx, tx, hash)
-		if err != nil {
-			return err
-		}
-		if len(newlyMissing) > 0 {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE assets SET missing_since = ?, updated_at = ? WHERE blob_hash = ? AND missing_since IS NULL`,
-				stamp, stamp, hash); err != nil {
-				return fmt.Errorf("catalog: marking assets of %s missing: %w", hash, err)
-			}
-		}
-
 		if previous != "missing" {
 			ev, err := c.events.EmitTx(ctx, tx, events.TypeReplicaMissing, "blob", hash, map[string]any{
 				"peer_id":  peerID,
@@ -348,17 +351,14 @@ func (c *Catalog) MarkMissing(ctx context.Context, h hashing.Hash, at time.Time)
 			}
 			pending = append(pending, ev)
 		}
-		for _, assetID := range newlyMissing {
-			ev, err := c.events.EmitTx(ctx, tx, events.TypeAssetMissing, "asset", assetID, map[string]any{
-				"blob_hash": hash,
-				"peer_id":   peerID,
-				"reason":    "bytes are not in the content store",
-			})
-			if err != nil {
-				return err
-			}
-			pending = append(pending, ev)
+		// The media half: the records these bytes backed (on a media node,
+		// its assets) are marked missing in this transaction, their events
+		// after the replica's.
+		evs, err := c.media.MissingTx(ctx, tx, c.events, hash, peerID, stamp)
+		if err != nil {
+			return err
 		}
+		pending = append(pending, evs...)
 		return nil
 	})
 	if err != nil {
@@ -382,7 +382,7 @@ const sweepBatch = 500
 // It deliberately writes nothing but a timestamp. This is the pass that decides
 // what garbage collection will be allowed to delete a week from now, and the
 // only safe thing for it to do today is say so.
-func (c *Catalog) MarkUnreferenced(ctx context.Context, hashes []hashing.Hash, at time.Time) error {
+func (c *Store) MarkUnreferenced(ctx context.Context, hashes []hashing.Hash, at time.Time) error {
 	if len(hashes) == 0 {
 		return nil
 	}
@@ -409,7 +409,7 @@ func (c *Catalog) MarkUnreferenced(ctx context.Context, hashes []hashing.Hash, a
 
 // ClearUnreferenced ends the grace window for blobs that regained a reference,
 // and any release intent they carried (#779).
-func (c *Catalog) ClearUnreferenced(ctx context.Context, hashes []hashing.Hash) error {
+func (c *Store) ClearUnreferenced(ctx context.Context, hashes []hashing.Hash) error {
 	if len(hashes) == 0 {
 		return nil
 	}
@@ -422,7 +422,7 @@ func (c *Catalog) ClearUnreferenced(ctx context.Context, hashes []hashing.Hash) 
 					`UPDATE blobs SET unreferenced_since = NULL WHERE hash = ?`, h.String()); err != nil {
 					return fmt.Errorf("catalog: clearing the grace window on %s: %w", h, err)
 				}
-				evs, err := c.clearRelease(ctx, tx, h.String(), wantedByReference)
+				evs, err := c.ClearReleaseTx(ctx, tx, h.String(), wantedByReference)
 				if err != nil {
 					return err
 				}
@@ -450,7 +450,7 @@ func (c *Catalog) ClearUnreferenced(ctx context.Context, hashes []hashing.Hash) 
 // was: the database refuses and the bytes stay. That backstop is deliberate:
 // every other bug in this system costs a re-run, and this one costs the
 // operator their content.
-func (c *Catalog) Reclaim(ctx context.Context, h hashing.Hash, size int64, tracked bool, at time.Time) error {
+func (c *Store) Reclaim(ctx context.Context, h hashing.Hash, size int64, tracked bool, at time.Time) error {
 	hash := h.String()
 	stamp := at.UTC().Format(timestampFormat)
 
@@ -467,7 +467,7 @@ func (c *Catalog) Reclaim(ctx context.Context, h hashing.Hash, size int64, track
 			// would notice), or relied on a release that no longer stands.
 			// This attempt's evidence goes with the refusal, so it cannot
 			// vouch for a later delete.
-			wanted, err := wantedAtReclaim(ctx, tx, hash, stamp)
+			wanted, err := c.wantedAtReclaim(ctx, tx, hash, stamp)
 			if err != nil {
 				return err
 			}
@@ -508,10 +508,11 @@ func (c *Catalog) Reclaim(ctx context.Context, h hashing.Hash, size int64, track
 					"precondition is evaluated and its evidence written before this call "+
 					"(ADR-0018, migration 00028)", hash)
 			}
-			// Delete derived thumbnail rows for this source blob (ADR-0109).
-			// Their thumb_hash loses its only reference and will be collected
-			// by the normal GC grace-window sweep.
-			derivedEvs, err := c.DeleteThumbnailsForSource(ctx, tx, hash)
+			// The media rows derived from this source go with it
+			// (Media.ReclaimedTx: on a media node its derived thumbnails,
+			// ADR-0109). Their thumb_hash loses its only reference and will be
+			// collected by the normal GC grace-window sweep.
+			derivedEvs, err := c.media.ReclaimedTx(ctx, tx, c.events, hash)
 			if err != nil {
 				return err
 			}
@@ -534,7 +535,7 @@ func (c *Catalog) Reclaim(ctx context.Context, h hashing.Hash, size int64, track
 			}
 			// The release went with the bytes; a later re-upload of the same
 			// hash starts wanted, not released (#779). blob.reclaimed says so.
-			if _, err := deleteRelease(ctx, tx, hash); err != nil {
+			if _, err := DeleteReleaseTx(ctx, tx, hash); err != nil {
 				return err
 			}
 		}
@@ -577,24 +578,99 @@ func replicaState(ctx context.Context, tx *sql.Tx, hash, peerID string) (string,
 	return state, bytes, nil
 }
 
-// assetsNewlyMissing lists the assets that would transition to missing.
-func assetsNewlyMissing(ctx context.Context, tx *sql.Tx, hash string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id FROM assets WHERE blob_hash = ? AND missing_since IS NULL`, hash)
-	if err != nil {
-		return nil, fmt.Errorf("catalog: reading assets of %s: %w", hash, err)
+// wantedAtReclaim is the reclaim transaction's own check that a tracked blob
+// is still garbage (#779), independent of which evidence row sorts last:
+//
+//   - nothing may reach it: no placement pin, no taken placement and no media
+//     reference (Media.ReferencedTx: on a media node, an asset, a scanned
+//     library file or a ready thumbnail). Placement pins have no foreign key, so without this a pin
+//     added after the sweep read the blob would not stop the delete. An asset
+//     is refused here too, gracefully and with this attempt's evidence
+//     withdrawn; ON DELETE RESTRICT stays the backstop beneath it;
+//   - if THIS attempt's evidence (recorded at stamp) is the `released` basis,
+//     the release and the grace-window mark it recorded must both still be
+//     exactly current. A blob wanted and released again since is a new
+//     generation (a new released_at, and its mark reset), even if another
+//     sweep has already marked it again, and it gets its own full window.
+func (c *Store) wantedAtReclaim(ctx context.Context, tx *sql.Tx, blobHash, stamp string) (bool, error) {
+	var wanted, reliedOnRelease bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM placement_pins WHERE blob_hash = ?)
+		    OR EXISTS (SELECT 1 FROM peer_placements WHERE blob_hash = ?),
+		       EXISTS (SELECT 1 FROM durability_evidence
+		                WHERE blob_hash = ? AND basis = 'released' AND recorded_at = ?)`,
+		blobHash, blobHash, blobHash, stamp).Scan(&wanted, &reliedOnRelease); err != nil {
+		return false, fmt.Errorf("catalog: checking %s is still garbage before reclaiming it: %w", blobHash, err)
 	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("catalog: reading assets of %s: %w", hash, err)
+	if !wanted {
+		media, err := c.media.ReferencedTx(ctx, tx, blobHash)
+		if err != nil {
+			return false, fmt.Errorf("catalog: checking %s is still garbage before reclaiming it: %w", blobHash, err)
 		}
-		out = append(out, id)
+		wanted = media
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("catalog: reading assets of %s: %w", hash, err)
+	if wanted || !reliedOnRelease {
+		return wanted, nil
 	}
-	return out, nil
+
+	var observedRelease, observedMark, released, since sql.NullString
+	err := tx.QueryRowContext(ctx, `
+		SELECT e.released_at, e.unreferenced_since, r.released_at, b.unreferenced_since
+		  FROM durability_evidence e
+		  LEFT JOIN blob_releases r ON r.blob_hash = e.blob_hash
+		  LEFT JOIN blobs b ON b.hash = e.blob_hash
+		 WHERE e.blob_hash = ? AND e.basis = 'released' AND e.recorded_at = ?
+		 ORDER BY e.id DESC LIMIT 1`, blobHash, stamp).Scan(&observedRelease, &observedMark, &released, &since)
+	if err != nil {
+		return false, fmt.Errorf("catalog: reading the release generation of %s: %w", blobHash, err)
+	}
+	same := func(a, b sql.NullString) bool {
+		if !a.Valid || !b.Valid {
+			return false
+		}
+		ta, errA := time.Parse(timestampFormat, a.String)
+		tb, errB := time.Parse(timestampFormat, b.String)
+		return errA == nil && errB == nil && ta.Equal(tb)
+	}
+	// Anything but the exact generation this attempt decided on is wanted:
+	// no release any more, a mark gone NULL, a newer release, a newer mark.
+	// Unreadable is not evidence either, so it refuses too.
+	return !same(observedRelease, released) || !same(observedMark, since), nil
+}
+
+// GuardUnlink runs unlink under the write lock (the writer connection takes it
+// up front, _txlock=immediate, so pin and placement writes from any process
+// wait), after checking that nothing references blobHash: no blobs row, pin,
+// taken placement or media reference. An unreadable check unlinks nothing. See
+// integrity.Catalog.GuardUnlink.
+func (c *Store) GuardUnlink(ctx context.Context, h hashing.Hash, unlink func() error) error {
+	hash := h.String()
+	wanted := false
+	err := c.db.InTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM blobs WHERE hash = ?)
+			    OR EXISTS (SELECT 1 FROM placement_pins WHERE blob_hash = ?)
+			    OR EXISTS (SELECT 1 FROM peer_placements WHERE blob_hash = ?)`,
+			hash, hash, hash).Scan(&wanted); err != nil {
+			return fmt.Errorf("catalog: checking %s is unreferenced before unlinking it: %w", hash, err)
+		}
+		if !wanted {
+			media, err := c.media.ReferencedTx(ctx, tx, hash)
+			if err != nil {
+				return fmt.Errorf("catalog: checking %s is unreferenced before unlinking it: %w", hash, err)
+			}
+			wanted = media
+		}
+		if wanted {
+			return nil
+		}
+		return unlink()
+	})
+	if err != nil {
+		return err
+	}
+	if wanted {
+		return fmt.Errorf("catalog: not unlinking %s: %w", hash, integrity.ErrWantedAgain)
+	}
+	return nil
 }
