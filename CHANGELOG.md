@@ -461,6 +461,12 @@ stable.
   alternative.
 
 ### Fixed
+- **A sibling's withdrawal emits its events in a fixed order.** When one
+  placement exchange withdrew several blobs, Mnemosyne's `blob.released`
+  events came out in a different order on each run. They are now emitted in
+  ascending hash order, the order the sibling offers placements in. The rows
+  and the single transaction are unchanged; only the order of events within
+  that exchange is now reproducible.
 - **`vault purge`'s dry run counts what the purge will release** (#958). Its
   "would be released" count asked its own copy of the media check, which
   omitted ready thumbnails. A pinned blob that only a ready thumbnail reaches
