@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -27,10 +29,13 @@ type Report struct {
 	After    *AfterReport   `json:"after,omitempty"`
 }
 
-// SourceReport proves the source copy was only read.
+// SourceReport proves the source copy was only read, and that the working
+// copy holds exactly its bytes.
 type SourceReport struct {
 	Name         string `json:"name"`
 	SHA256Before string `json:"sha256_before"`
+	SHA256Copy   string `json:"sha256_copy"`
+	CopyMatches  bool   `json:"copy_matches"`
 	SHA256After  string `json:"sha256_after"`
 	Untouched    bool   `json:"untouched"`
 }
@@ -85,12 +90,23 @@ type AfterReport struct {
 	Unapplied         []int64 `json:"unapplied"`
 }
 
-// OK reports whether the rehearsal is a pass: the source untouched, the copy
-// adopted, the legacy objects unchanged and both chains fully applied.
+// OK reports whether the rehearsal is a pass, which is every row of the table
+// in docs/deploy/schema-adoption-rehearsal.md: the source untouched and the
+// copy its exact bytes; the copy at the adoptable legacy head, intact, with
+// no foreign key violations and incremental auto_vacuum; adopted by this run
+// and then already adopted; the legacy objects unchanged and both chains
+// fully applied.
 func (r Report) OK() bool {
-	return r.Source.Untouched && r.Adoption.Error == "" && r.After != nil &&
-		r.After.LegacyUnchanged && r.After.OwnedFingerprint == OwnedFingerprint &&
-		len(r.After.Unapplied) == 0 && r.Adoption.Second == AlreadyAdopted.String()
+	s, b, a := r.Source, r.Before, r.After
+	return s.Untouched && s.CopyMatches &&
+		len(b.LegacyApplied.Missing)+len(b.LegacyApplied.Extra)+len(b.LegacyApplied.RolledBack) == 0 &&
+		b.FingerprintMatches && b.OwnedMatches &&
+		slices.Equal(b.IntegrityCheck, []string{"ok"}) &&
+		b.ForeignKeyViolations == 0 && b.AutoVacuum == 2 &&
+		r.Adoption.Error == "" && r.Adoption.Outcome == Adopted.String() &&
+		r.Adoption.Second == AlreadyAdopted.String() &&
+		a != nil && a.LegacyUnchanged && a.OwnedFingerprint == OwnedFingerprint &&
+		len(a.Unapplied) == 0
 }
 
 // The media tables whose rows a rehearsal counts: the three the no-media
@@ -107,37 +123,53 @@ var rehearsedMediaRows = map[string]string{
 // hashes src, copies it into workDir, reports the copy, adopts it, adopts it
 // again, reports the result and hashes src once more.
 //
-// src should be a consistent snapshot, checkpointed: a non-empty src-wal
-// means the main file alone is not the database, and Rehearse refuses it
-// rather than rehearse an older one. workDir must not already hold a file of
-// src's name, and must not be src's own directory.
+// src should be a consistent snapshot, checkpointed: a non-empty src-wal or
+// src-journal means the main file alone is not the database (a WAL holds
+// newer pages, a hot rollback journal the pages to restore), and Rehearse
+// refuses it rather than rehearse an older or torn one. workDir must not be
+// src's own directory, and must hold neither a file of src's name nor one of
+// its sidecars (-wal, -shm, -journal): SQLite would replay a leftover WAL or
+// journal into the working copy, and the rehearsal would then describe some
+// other database.
 //
 // An adoption refusal is a result, recorded in the report; the error is for a
 // rehearsal that could not run.
 func Rehearse(ctx context.Context, src, workDir string) (Report, error) {
 	var r Report
-	if fi, err := os.Stat(src + "-wal"); err == nil && fi.Size() > 0 {
-		return r, fmt.Errorf("baseline: %s-wal holds %d bytes; checkpoint the snapshot first", filepath.Base(src), fi.Size())
+	for _, sidecar := range []string{"-wal", "-journal"} {
+		if fi, err := os.Stat(src + sidecar); err == nil && fi.Size() > 0 {
+			return r, fmt.Errorf("baseline: %s%s holds %d bytes, so the main file alone is not the database; take a checkpointed snapshot", filepath.Base(src), sidecar, fi.Size())
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return r, err
+		}
 	}
-	srcAbs, err := filepath.Abs(src)
+	srcDir, err := filepath.EvalSymlinks(filepath.Dir(src))
 	if err != nil {
 		return r, err
 	}
-	workAbs, err := filepath.Abs(workDir)
+	workReal, err := filepath.EvalSymlinks(workDir)
 	if err != nil {
 		return r, err
 	}
-	if filepath.Dir(srcAbs) == workAbs {
+	if srcDir == workReal {
 		return r, errors.New("baseline: the working directory is the source's own directory; use another")
 	}
 	r.Source.Name = filepath.Base(src)
+	work := filepath.Join(workDir, r.Source.Name)
+	for _, sidecar := range []string{"-wal", "-shm", "-journal"} {
+		if _, err := os.Lstat(work + sidecar); err == nil {
+			return r, fmt.Errorf("baseline: the working directory already holds %s%s, which would be replayed into the copy; use an empty directory", r.Source.Name, sidecar)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return r, err
+		}
+	}
 	if r.Source.SHA256Before, err = hashFile(src); err != nil {
 		return r, err
 	}
-	work := filepath.Join(workDir, r.Source.Name)
-	if err := copyFile(src, work); err != nil {
+	if r.Source.SHA256Copy, err = copyFile(src, work); err != nil {
 		return r, err
 	}
+	r.Source.CopyMatches = r.Source.SHA256Copy == r.Source.SHA256Before
 
 	db, err := sqlite.Open(ctx, sqlite.Options{Path: work})
 	if err != nil {
@@ -169,6 +201,42 @@ func Rehearse(ctx context.Context, src, workDir string) (Report, error) {
 	}
 	r.Source.Untouched = r.Source.SHA256After == r.Source.SHA256Before
 	return r, nil
+}
+
+// ReportName is the file RehearseAndRecord writes the report to, in the
+// working directory.
+const ReportName = "rehearsal-report.json"
+
+// RehearseAndRecord runs Rehearse and, only once it has run, writes the
+// report as indented JSON to ReportName in workDir, refusing to overwrite an
+// existing one. A rehearsal that could not run writes nothing: its refusal may
+// be that workDir is the snapshot's own directory, which is exactly where
+// nothing may be written.
+func RehearseAndRecord(ctx context.Context, src, workDir string) (Report, []byte, error) {
+	path := filepath.Join(workDir, ReportName)
+	if _, err := os.Lstat(path); err == nil {
+		return Report{}, nil, fmt.Errorf("baseline: the working directory already holds %s; use an empty directory", ReportName)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Report{}, nil, err
+	}
+	r, err := Rehearse(ctx, src, workDir)
+	if err != nil {
+		return r, nil, err
+	}
+	out, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return r, nil, err
+	}
+	out = append(out, '\n')
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- inside the operator's working directory
+	if err != nil {
+		return r, out, fmt.Errorf("baseline: writing the report: %w", err)
+	}
+	if _, err := f.Write(out); err != nil {
+		_ = f.Close()
+		return r, out, fmt.Errorf("baseline: writing the report: %w", err)
+	}
+	return r, out, f.Close()
 }
 
 func describeBefore(ctx context.Context, q *sql.DB) (BeforeReport, error) {
@@ -360,24 +428,26 @@ func hashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// copyFile copies src to dst, refusing a dst that already exists.
-func copyFile(src, dst string) (err error) {
+// copyFile copies src to dst, refusing a dst that already exists, and returns
+// the sha256 of the bytes it wrote.
+func copyFile(src, dst string) (sum string, err error) {
 	in, err := os.Open(src) // #nosec G304 -- the operator names the snapshot to rehearse
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- inside the operator's working directory
 	if err != nil {
-		return fmt.Errorf("baseline: creating the working copy: %w", err)
+		return "", fmt.Errorf("baseline: creating the working copy: %w", err)
 	}
 	defer func() {
 		if cerr := out.Close(); err == nil {
 			err = cerr
 		}
 	}()
-	if _, err := io.Copy(out, in); err != nil {
-		return fmt.Errorf("baseline: copying the snapshot: %w", err)
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(out, h), in); err != nil {
+		return "", fmt.Errorf("baseline: copying the snapshot: %w", err)
 	}
-	return out.Sync()
+	return hex.EncodeToString(h.Sum(nil)), out.Sync()
 }

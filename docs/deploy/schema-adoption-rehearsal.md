@@ -8,9 +8,11 @@ never opens the live file.
 ## Take the copy
 
 Take a consistent, checkpointed snapshot of the database through your usual
-backup path, so the main file stands on its own and there is no `-wal` beside
-it (or the `-wal` is empty). The rehearsal refuses a snapshot with a non-empty
-`-wal`, because the main file alone would be an older database.
+backup path, so the main file stands on its own: no `-wal` or `-journal` beside
+it, or only empty ones. The rehearsal refuses a snapshot with a non-empty
+`-wal` or `-journal`, because the main file alone would be an older database
+(the WAL holds newer pages) or a torn one (a hot rollback journal holds the
+pages to restore).
 
 ## Run it
 
@@ -27,8 +29,15 @@ GOMAXPROCS=1 go test -tags rehearsal -count=1 -timeout 2h -v \
 - `-db` is the snapshot. It is read only: the report shows its sha256 before
   and after.
 - `-work` is an empty directory on a disk with room for one more copy. It must
-  not be the snapshot's own directory. The working copy and
-  `rehearsal-report.json` are written there.
+  not be the snapshot's own directory, even through a symlink. The working
+  copy and `rehearsal-report.json` are written there. The run refuses a `-work`
+  that already holds a file of the snapshot's name, a `-wal`, `-shm` or
+  `-journal` of that name (SQLite would replay it into the copy), or a
+  `rehearsal-report.json`. To rerun, empty the directory or use a new one.
+
+The report is written whenever the rehearsal ran, whether it passed or not. A
+run refused before it started writes nothing, and the test fails with the
+reason.
 
 The run copies the snapshot, reports the copy, adopts the copy, adopts it
 again, and reports the result. Hashing and `integrity_check` read the whole
@@ -41,11 +50,12 @@ The test passes only when all of these hold:
 | Field | Pass |
 |---|---|
 | `source.untouched` | `true` |
+| `source.copy_matches` | `true` (the working copy is the snapshot's exact bytes) |
 | `before.legacy_applied` | `count` 77, `max` 81; `missing`, `extra` and `rolled_back` empty |
 | `before.fingerprint_matches_legacy_head` | `true` (the strict adoption gate) |
 | `before.owned_matches` | `true` |
 | `before.integrity_check` / `foreign_key_violations` / `auto_vacuum` | `["ok"]` / `0` / `2` |
-| `adoption.outcome` / `adoption.second` | `adopted` / `already adopted` |
+| `adoption.outcome` / `adoption.second` | `adopted` / `already adopted` (a legacy copy must be adopted by this run) |
 | `after.legacy_unchanged` and an empty `after.unapplied` | `true` and `[]` |
 
 `before.media_rows` and `before.jobs` are for information. They show whether

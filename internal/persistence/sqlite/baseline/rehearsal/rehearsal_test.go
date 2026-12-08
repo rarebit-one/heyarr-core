@@ -3,9 +3,7 @@
 package rehearsal
 
 import (
-	"encoding/json"
 	"flag"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -21,19 +19,11 @@ func TestRehearseAdoption(t *testing.T) {
 	if *dbPath == "" || *workDir == "" {
 		t.Fatal("pass -args -db=<snapshot> -work=<empty directory>")
 	}
-	report, err := baseline.Rehearse(t.Context(), *dbPath, *workDir)
-	out, merr := json.MarshalIndent(report, "", "  ")
-	if merr != nil {
-		t.Fatal(merr)
-	}
-	path := filepath.Join(*workDir, "rehearsal-report.json")
-	if werr := os.WriteFile(path, append(out, '\n'), 0o600); werr != nil {
-		t.Fatal(werr)
-	}
-	t.Logf("report (%s):\n%s", path, out)
+	report, out, err := baseline.RehearseAndRecord(t.Context(), *dbPath, *workDir)
 	if err != nil {
-		t.Fatalf("the rehearsal could not run: %v", err)
+		t.Fatalf("the rehearsal could not run, and wrote no report: %v", err)
 	}
+	t.Logf("report (%s):\n%s", filepath.Join(*workDir, baseline.ReportName), out)
 	if !report.OK() {
 		t.Fatal("the rehearsal did not pass; see the report")
 	}

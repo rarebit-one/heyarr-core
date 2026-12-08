@@ -2,6 +2,8 @@ package baseline_test
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,7 +49,8 @@ func TestRehearseAdoptsACopyAndLeavesTheSourceAlone(t *testing.T) {
 	if !r.OK() {
 		t.Fatalf("rehearsal did not pass: %+v", r)
 	}
-	if !r.Source.Untouched || r.Source.SHA256Before == "" {
+	if !r.Source.Untouched || r.Source.SHA256Before == "" ||
+		!r.Source.CopyMatches || r.Source.SHA256Copy != r.Source.SHA256Before {
 		t.Errorf("source: %+v", r.Source)
 	}
 	b := r.Before
@@ -125,6 +128,28 @@ func TestRehearseRefusesUnsafeInputs(t *testing.T) {
 			t.Error("the source's own directory was accepted as the working directory")
 		}
 	})
+	t.Run("hot journal", func(t *testing.T) {
+		src := snapshotFile(t)
+		if err := os.WriteFile(src+"-journal", []byte("pages"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		work := t.TempDir()
+		if _, err := baseline.Rehearse(t.Context(), src, work); err == nil {
+			t.Error("a snapshot with a non-empty -journal was rehearsed")
+		}
+		assertEmpty(t, work)
+	})
+	t.Run("beside the source through a symlink", func(t *testing.T) {
+		src := snapshotFile(t)
+		link := filepath.Join(t.TempDir(), "work")
+		if err := os.Symlink(filepath.Dir(src), link); err != nil {
+			t.Fatal(err)
+		}
+		_, err := baseline.Rehearse(t.Context(), src, link)
+		if err == nil || !strings.Contains(err.Error(), "source's own directory") {
+			t.Errorf("a symlink to the source's directory: %v", err)
+		}
+	})
 	t.Run("working copy exists", func(t *testing.T) {
 		src := snapshotFile(t)
 		work := t.TempDir()
@@ -135,4 +160,150 @@ func TestRehearseRefusesUnsafeInputs(t *testing.T) {
 			t.Error("an existing working copy was overwritten")
 		}
 	})
+}
+
+// A leftover sidecar in the working directory would be replayed into the
+// working copy when it is opened: a -wal from an earlier run, say, of an
+// already adopted database, and the rehearsal would report "already adopted"
+// without adopting anything. Rehearse refuses before it copies.
+func TestRehearseRefusesALeftoverSidecarInTheWorkingDirectory(t *testing.T) {
+	for _, sidecar := range []string{"-wal", "-shm", "-journal"} {
+		t.Run(sidecar, func(t *testing.T) {
+			src := snapshotFile(t)
+			work := t.TempDir()
+			stale := filepath.Join(work, filepath.Base(src)+sidecar)
+			if err := os.WriteFile(stale, []byte("left over"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := baseline.Rehearse(t.Context(), src, work); err == nil {
+				t.Fatalf("a working directory holding %s was accepted", filepath.Base(stale))
+			}
+			if _, err := os.Stat(filepath.Join(work, filepath.Base(src))); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a working copy was made beside the stale %s: %v", sidecar, err)
+			}
+		})
+	}
+}
+
+// A copy whose integrity_check fails is not a pass, even when it adopts: the
+// runbook's table requires ["ok"].
+func TestRehearseFailsACopyWhoseIntegrityCheckFails(t *testing.T) {
+	src := snapshotFile(t,
+		`PRAGMA ignore_check_constraints = ON`,
+		`INSERT INTO blob_releases (blob_hash, cause, released_at) VALUES ('blake3:`+strings.Repeat("ab", 32)+`', 'bogus', '`+stamp+`')`,
+		`PRAGMA ignore_check_constraints = OFF`,
+	)
+	r, err := baseline.Rehearse(t.Context(), src, t.TempDir())
+	if err != nil {
+		t.Fatalf("Rehearse: %v", err)
+	}
+	if slices.Equal(r.Before.IntegrityCheck, []string{"ok"}) {
+		t.Fatalf("integrity_check passed on a CHECK violation: %v", r.Before.IntegrityCheck)
+	}
+	if r.OK() {
+		t.Errorf("a copy failing integrity_check passed: %+v", r)
+	}
+}
+
+// OK is every row of the runbook's pass table: a passing report fails as
+// soon as any one of them does not hold.
+func TestReportOKRequiresEveryRow(t *testing.T) {
+	pass, err := baseline.Rehearse(t.Context(), snapshotFile(t), t.TempDir())
+	if err != nil {
+		t.Fatalf("Rehearse: %v", err)
+	}
+	if !pass.OK() {
+		t.Fatalf("the baseline report does not pass: %+v", pass)
+	}
+	for name, mutate := range map[string]func(*baseline.Report){
+		"source changed":          func(r *baseline.Report) { r.Source.Untouched = false },
+		"copy differs":            func(r *baseline.Report) { r.Source.CopyMatches = false },
+		"legacy version missing":  func(r *baseline.Report) { r.Before.LegacyApplied.Missing = []int64{81} },
+		"legacy version extra":    func(r *baseline.Report) { r.Before.LegacyApplied.Extra = []int64{82} },
+		"legacy rolled back":      func(r *baseline.Report) { r.Before.LegacyApplied.RolledBack = []int64{81} },
+		"whole fingerprint":       func(r *baseline.Report) { r.Before.FingerprintMatches = false },
+		"owned fingerprint":       func(r *baseline.Report) { r.Before.OwnedMatches = false },
+		"integrity_check":         func(r *baseline.Report) { r.Before.IntegrityCheck = []string{"row 1 missing from index"} },
+		"integrity_check empty":   func(r *baseline.Report) { r.Before.IntegrityCheck = nil },
+		"foreign key violation":   func(r *baseline.Report) { r.Before.ForeignKeyViolations = 1 },
+		"auto_vacuum":             func(r *baseline.Report) { r.Before.AutoVacuum = 0 },
+		"adoption refused":        func(r *baseline.Report) { r.Adoption.Error = "cannot be adopted" },
+		"already adopted at once": func(r *baseline.Report) { r.Adoption.Outcome = baseline.AlreadyAdopted.String() },
+		"second adoption":         func(r *baseline.Report) { r.Adoption.Second = "error: x" },
+		"no after":                func(r *baseline.Report) { r.After = nil },
+		"legacy changed":          func(r *baseline.Report) { r.After.LegacyUnchanged = false },
+		"owned changed":           func(r *baseline.Report) { r.After.OwnedFingerprint = "x" },
+		"unapplied":               func(r *baseline.Report) { r.After.Unapplied = []int64{3} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := pass
+			after := *pass.After
+			r.After = &after
+			r.Before.IntegrityCheck = slices.Clone(pass.Before.IntegrityCheck)
+			mutate(&r)
+			if r.OK() {
+				t.Errorf("OK with %s", name)
+			}
+		})
+	}
+}
+
+// RehearseAndRecord writes the report beside the working copy once the
+// rehearsal has run, and nothing at all when it refused to run: one refusal
+// is a working directory that is the snapshot's own.
+func TestRehearseAndRecordWritesOnlyARehearsalThatRan(t *testing.T) {
+	t.Run("refused beside the source", func(t *testing.T) {
+		src := snapshotFile(t)
+		if _, _, err := baseline.RehearseAndRecord(t.Context(), src, filepath.Dir(src)); err == nil {
+			t.Fatal("the source's own directory was accepted")
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(src), baseline.ReportName)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a report was written beside the snapshot: %v", err)
+		}
+	})
+	t.Run("refused over an earlier report", func(t *testing.T) {
+		work := t.TempDir()
+		earlier := filepath.Join(work, baseline.ReportName)
+		if err := os.WriteFile(earlier, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := baseline.RehearseAndRecord(t.Context(), snapshotFile(t), work); err == nil {
+			t.Fatal("a working directory holding a report was accepted")
+		}
+		if b, _ := os.ReadFile(earlier); string(b) != "{}\n" {
+			t.Errorf("the earlier report was overwritten: %s", b)
+		}
+		if entries, _ := os.ReadDir(work); len(entries) != 1 {
+			t.Errorf("the refused run left %d entries, want only the earlier report", len(entries))
+		}
+	})
+	t.Run("ran", func(t *testing.T) {
+		work := t.TempDir()
+		r, out, err := baseline.RehearseAndRecord(t.Context(), snapshotFile(t), work)
+		if err != nil {
+			t.Fatalf("RehearseAndRecord: %v", err)
+		}
+		written, err := os.ReadFile(filepath.Join(work, baseline.ReportName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got baseline.Report
+		if err := json.Unmarshal(written, &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(written) != string(out) || !got.OK() || got.Source != r.Source {
+			t.Errorf("the written report differs from the rehearsal's: %s", written)
+		}
+	})
+}
+
+func assertEmpty(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) > 0 {
+		t.Errorf("%s holds %d entries, want none", dir, len(entries))
+	}
 }

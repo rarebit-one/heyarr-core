@@ -12,7 +12,8 @@
 //
 // The snapshot is read only (its hash is taken before and after). The
 // working copy, and rehearsal-report.json beside it, go in -work, which must
-// not be the snapshot's own directory. The test fails unless the report says
-// the rehearsal passed; the report is written either way. See
-// docs/deploy/schema-adoption-rehearsal.md.
+// be an empty directory that is not the snapshot's own. The test fails unless
+// the report says the rehearsal passed. The report is written whenever the
+// rehearsal ran, pass or fail; a rehearsal that could not run (a refused
+// input) writes nothing. See docs/deploy/schema-adoption-rehearsal.md.
 package rehearsal
