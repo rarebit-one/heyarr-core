@@ -29,6 +29,9 @@ needs the containment the systemd unit provides should be a Linux peer.
   (#204).
 - **[`toolchain.md`](toolchain.md)** — FFmpeg and ffprobe: optional, pinned by
   digest, and what a node without them can still do (ADR-0023).
+- **[`schema-adoption-rehearsal.md`](schema-adoption-rehearsal.md)** — rehearse
+  adopting a Mnemosyne database copy into the fabric and personal schema chains
+  before it happens for real (ADR-0131).
 
 ## Two invariants worth knowing before you start
 
