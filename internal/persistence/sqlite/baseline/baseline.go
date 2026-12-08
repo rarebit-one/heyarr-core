@@ -167,9 +167,10 @@ func checkFresh(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// Querier is what Fingerprint reads through: a *sql.DB, *sql.Tx or *sql.Conn.
+// Querier is what the package reads through: a *sql.DB, *sql.Tx or *sql.Conn.
 type Querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // Fingerprint is the sha256 of the stored schema of the given tables and
