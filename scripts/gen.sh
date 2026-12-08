@@ -11,4 +11,8 @@ cd "$(dirname "$0")/.."
 # and still unchanged, so `git diff` would never mention it.
 go run ./internal/tools/gendocs docs/cli
 
+# The fabric and personal chains' baselines (#975, ADR-0131), copied from the
+# stored DDL of a database the legacy chain brings to its head.
+go run ./internal/tools/genbaseline internal/persistence/sqlite/baseline
+
 echo "generate: ok"

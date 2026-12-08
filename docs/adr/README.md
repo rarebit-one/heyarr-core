@@ -124,3 +124,4 @@ An ADR that merely describes the code is not worth having.
 | [0127](0127-a-library-type-heyarr-does-not-understand-is-retyped-by-its-operator.md) | A library type Heyarr does not understand is retyped by its operator | Accepted |
 | [0128](0128-a-members-device-writes-to-the-spaces-whose-current-key-it-holds.md) | A member's device writes to the spaces whose current key it holds | Accepted |
 | [0130](0130-comic-issue-requests-are-explicit-and-local.md) | Comic issue requests are explicit and local | Proposed |
+| [0131](0131-schema-ownership-is-split-into-chains-and-adopted-by-stamping.md) | Schema ownership is split into chains, and an existing database is adopted by stamping | Accepted |
