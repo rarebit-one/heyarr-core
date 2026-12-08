@@ -141,6 +141,10 @@ func TestBaselinesReproduceTheLegacyOwnedSchema(t *testing.T) {
 	legacy := testdb.Migrated(t)
 	fresh := freshDB(t)
 
+	if baseline.LegacyHeadFingerprint != legacyHeadFingerprint || baseline.OwnedFingerprint != ownedFingerprint {
+		t.Errorf("the package's adoption fingerprints (%s, %s) are not the pinned ones",
+			baseline.LegacyHeadFingerprint, baseline.OwnedFingerprint)
+	}
 	if got := fingerprint(t, legacy, nil); got != legacyHeadFingerprint {
 		t.Errorf("legacy head fingerprint = %s, pinned %s", got, legacyHeadFingerprint)
 	}
