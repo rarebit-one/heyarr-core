@@ -216,16 +216,7 @@ func TestTheCommittedBaselinesAreRenderedFromTheLegacyHead(t *testing.T) {
 func TestOwnedForeignKeysAreClosed(t *testing.T) {
 	legacy := testdb.Migrated(t)
 	for _, table := range baseline.OwnedTables() {
-		rows, err := legacy.Reader().QueryContext(t.Context(),
-			`SELECT DISTINCT "table" FROM pragma_foreign_key_list(?)`, table)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for rows.Next() {
-			var target string
-			if err := rows.Scan(&target); err != nil {
-				t.Fatal(err)
-			}
+		for _, target := range fkTargets(t, legacy, table) {
 			switch {
 			case slices.Contains(baseline.FabricTables, table) && !slices.Contains(baseline.FabricTables, target):
 				t.Errorf("fabric table %s references %s, outside the fabric chain", table, target)
@@ -233,11 +224,29 @@ func TestOwnedForeignKeysAreClosed(t *testing.T) {
 				t.Errorf("personal table %s references %s, which neither chain owns", table, target)
 			}
 		}
-		if err := rows.Err(); err != nil {
+	}
+}
+
+func fkTargets(t *testing.T, db *sqlite.DB, table string) []string {
+	t.Helper()
+	rows, err := db.Reader().QueryContext(t.Context(),
+		`SELECT DISTINCT "table" FROM pragma_foreign_key_list(?)`, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
 			t.Fatal(err)
 		}
-		_ = rows.Close()
+		out = append(out, target)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // The fabric chain on its own is a working ledger database: foreign keys
