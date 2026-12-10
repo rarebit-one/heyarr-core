@@ -109,6 +109,41 @@ func TestRehearseRecordsARefusal(t *testing.T) {
 	}
 }
 
+// An informational count that the copy cannot answer — a column it reads has
+// drifted — is noted in the report, not fatal: the
+// adoption refusal and the fingerprints that explain the drift are still
+// recorded.
+func TestRehearseRecordsADriftedMediaColumnAsUnavailable(t *testing.T) {
+	src := snapshotFile(t,
+		`ALTER TABLE derived_thumbnails RENAME COLUMN status TO state`,
+		`ALTER TABLE jobs RENAME COLUMN type TO kind`,
+	)
+	r, err := baseline.Rehearse(t.Context(), src, t.TempDir())
+	if err != nil {
+		t.Fatalf("Rehearse: %v", err)
+	}
+	if r.OK() || r.After != nil || !strings.Contains(r.Adoption.Error, "cannot be adopted") {
+		t.Errorf("adoption: %+v", r.Adoption)
+	}
+	if r.Before.FingerprintMatches {
+		t.Error("the drifted copy matched the legacy head")
+	}
+	var names []string
+	for _, u := range r.Before.Unavailable {
+		name, _, _ := strings.Cut(u, ":")
+		names = append(names, name)
+	}
+	if !slices.Equal(names, []string{"media_rows.derived_thumbnails_ready", "jobs"}) {
+		t.Errorf("unavailable = %q", r.Before.Unavailable)
+	}
+	if _, ok := r.Before.MediaRows["derived_thumbnails"]; !ok {
+		t.Error("the counts that could be read were dropped")
+	}
+	if !r.Source.Untouched {
+		t.Error("the source changed")
+	}
+}
+
 // Rehearse refuses what would rehearse the wrong database or touch the
 // source: an uncheckpointed snapshot, a working directory that is the
 // source's own, and a working copy that already exists.

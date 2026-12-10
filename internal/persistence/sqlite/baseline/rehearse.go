@@ -54,6 +54,12 @@ type BeforeReport struct {
 	AutoVacuum           int              `json:"auto_vacuum"`
 	MediaRows            map[string]int64 `json:"media_rows"`
 	Jobs                 []JobCount       `json:"jobs"`
+	// Unavailable names each informational count (media_rows, jobs) the copy
+	// could not answer, with why. Those counts assume the legacy head's
+	// columns, so on a copy whose schema drifted one may fail; the rehearsal
+	// records that and carries on, because the refusal and fingerprints it
+	// goes on to report are what explain the drift.
+	Unavailable []string `json:"unavailable"`
 }
 
 // AppliedSummary describes the legacy chain's applied set against
@@ -271,6 +277,7 @@ func describeBefore(ctx context.Context, q *sql.DB) (BeforeReport, error) {
 		return b, err
 	}
 	b.MediaRows = make(map[string]int64)
+	b.Unavailable = []string{}
 	for _, name := range slices.Sorted(maps.Keys(rehearsedMediaRows)) {
 		table := name
 		if name == "derived_thumbnails_ready" {
@@ -281,13 +288,17 @@ func describeBefore(ctx context.Context, q *sql.DB) (BeforeReport, error) {
 		}
 		var n int64
 		if err := q.QueryRowContext(ctx, rehearsedMediaRows[name]).Scan(&n); err != nil {
-			return b, fmt.Errorf("baseline: counting %s: %w", name, err)
+			b.Unavailable = append(b.Unavailable, fmt.Sprintf("media_rows.%s: %v", name, err))
+			continue
 		}
 		b.MediaRows[name] = n
 	}
 	if slices.Contains(present, "jobs") {
-		if b.Jobs, err = jobCounts(ctx, q); err != nil {
-			return b, err
+		jobs, err := jobCounts(ctx, q)
+		if err != nil {
+			b.Unavailable = append(b.Unavailable, fmt.Sprintf("jobs: %v", err))
+		} else {
+			b.Jobs = jobs
 		}
 	}
 	return b, nil
