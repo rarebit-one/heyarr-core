@@ -11,7 +11,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/auth"
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
-	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 
 // systemMedia builds the real server for cfg's service, through newServer
@@ -21,7 +20,7 @@ func systemMedia(t *testing.T, cfg config.Config) json.RawMessage {
 	t.Helper()
 	ctx := context.Background()
 	c := newProfileHandler(t, cfg)
-	testdb.WriteMigrated(t, c.cfg.Database.Path)
+	writeSchema(t, c)
 	db, err := sqlite.Open(ctx, sqlite.Options{Path: c.cfg.Database.Path})
 	if err != nil {
 		t.Fatal(err)

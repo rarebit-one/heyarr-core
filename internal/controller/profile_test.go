@@ -46,12 +46,32 @@ func newProfileHandler(t *testing.T, cfg config.Config) *Controller {
 	return New(cfg, slog.New(slog.DiscardHandler), testService(cfg))
 }
 
+// writeSchema builds the database c's profile runs on: heyarr's legacy chain
+// from the migrated template, and Mnemosyne's own fabric and personal chains
+// through its schema set (#975), so Mnemosyne's profile tests run on the
+// database a fresh Mnemosyne has, with no media tables.
+func writeSchema(t *testing.T, c *Controller) {
+	t.Helper()
+	if c.cfg.Profile != config.ProfilePersonal {
+		testdb.WriteMigrated(t, c.cfg.Database.Path)
+		return
+	}
+	db, err := sqlite.Open(t.Context(), sqlite.Options{Path: c.cfg.Database.Path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := c.schema().Prepare(t.Context(), db); err != nil {
+		t.Fatalf("preparing %s's schema: %v", c.schema().Name(), err)
+	}
+}
+
 // buildRouteSet migrates the database, opens it, and returns the route set
 // for the given controller.  It is the profile-test analogue of newTestHandler.
 func buildRouteSet(t *testing.T, c *Controller) map[string]bool {
 	t.Helper()
 	ctx := context.Background()
-	testdb.WriteMigrated(t, c.cfg.Database.Path)
+	writeSchema(t, c)
 	db, err := sqlite.Open(ctx, sqlite.Options{Path: c.cfg.Database.Path})
 	if err != nil {
 		t.Fatal(err)

@@ -23,10 +23,10 @@ import (
 // integrity read's own query, and as hooks for the rows a reclaim or a lost
 // blob changes on the media side.
 
-// Media is the media side of the ledger. MediaTables answers from the shared
-// chain's media tables (the media catalog builds its ledger with it, and a
-// Mnemosyne database on the shared chain uses it too); a database with no
-// media rows passes NoMedia, which the store checks rather than assumes.
+// Media is the media side of the ledger. MediaTables answers from the legacy
+// shared chain's media tables (heyarr's, and the media catalog builds its
+// ledger with it); Mnemosyne's own chains build no media tables and pass
+// NoMedia, which the store checks rather than assumes (#975).
 type Media interface {
 	// ReferencedTx reports whether a media record references blobHash, read
 	// inside tx: the transaction that is about to record a release, reclaim a
@@ -173,11 +173,6 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// refuseMediaRows fails, wrapping ErrMediaRowsPresent and naming the tables,
-// when a media table in the database q reads holds a row that could be a
-// media reference, and fails when it cannot tell. Media tables that are
-// absent, or present and empty, pass. On a *sql.Tx it reads that
-// transaction's snapshot.
 // RefuseMediaRows is NoMedia's guard on its own: ErrMediaRowsPresent when
 // assets, scanned_files or ready derived_thumbnails hold a row, nil otherwise
 // (absent and empty media tables both pass). A caller about to commit a
@@ -185,6 +180,11 @@ type queryer interface {
 // first, so a database NoMedia would refuse is refused untouched.
 func RefuseMediaRows(ctx context.Context, db *sql.DB) error { return refuseMediaRows(ctx, db) }
 
+// refuseMediaRows fails, wrapping ErrMediaRowsPresent and naming the tables,
+// when a media table in the database q reads holds a row that could be a
+// media reference, and fails when it cannot tell. Media tables that are
+// absent, or present and empty, pass. On a *sql.Tx it reads that
+// transaction's snapshot.
 func refuseMediaRows(ctx context.Context, q queryer) error {
 	tables, err := presentMediaTables(ctx, q)
 	if err != nil {

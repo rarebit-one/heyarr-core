@@ -67,7 +67,7 @@ func withHost(ctx context.Context, configPath string, fn func(context.Context, H
 		return fmt.Errorf("opening the controller database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
-	if err := schemaFor(cfg).Prepare(ctx, db); err != nil {
+	if err := prepareSchema(ctx, cfg, db); err != nil {
 		return fmt.Errorf("migrating the controller database: %w", err)
 	}
 
@@ -76,9 +76,9 @@ func withHost(ctx context.Context, configPath string, fn func(context.Context, H
 		return err
 	}
 	// GC and fsck run on the shared ledger, not the media catalog (#959), with
-	// MediaTables: on a media node the media tables are live, and a personal
-	// database still on the shared chain may hold legacy rows in them, so both
-	// weigh media exactly as the media catalog did (#975).
+	// the media definition the profile's schema calls for (#975): MediaTables
+	// on heyarr, whose media tables are live, and NoMedia on Mnemosyne, whose
+	// own chains build none.
 	ledger, err := corestore.OpenChainLedger(db, eventLog, cfg.Peer.Name, cfg.Peer.Site, nil, schemaFor(cfg).Media())
 	if err != nil {
 		return err

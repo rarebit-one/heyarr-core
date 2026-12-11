@@ -221,6 +221,18 @@ func (s Split) Chains(ctx context.Context, db *sqlite.DB) ([]Chain, error) {
 	return out, nil
 }
 
+// Unadopted reports whether db is a legacy database Split would adopt: on the
+// legacy chain, unfenced, with neither chain. Adoption is one-way, so only
+// the controller's start does it; a one-shot command asks first and refuses
+// rather than adopting the database an operator may be about to snapshot.
+func Unadopted(ctx context.Context, db *sqlite.DB) (bool, error) {
+	st, err := inspect(ctx, db.Reader())
+	if err != nil {
+		return false, err
+	}
+	return st.legacyTable && !st.fenced && !st.chains, nil
+}
+
 type namedChain struct {
 	name  string
 	chain *schemachain.Chain

@@ -83,8 +83,11 @@ is refused and left as it was, and the controller does not start.
 
 For each site, one at a time:
 
-1. Stop Mnemosyne, and take a consistent snapshot of the live database. Keep
-   it: it is the rollback.
+1. Stop Mnemosyne, and take a consistent snapshot of the live database, as a
+   file-level copy or with the **previous** binary's backup. Keep it: it is the
+   rollback. The new release's one-shot commands (`backup`, `token`, `admin`,
+   `fsck`, ...) refuse a database its controller has not adopted yet, so they
+   cannot adopt it by accident before the snapshot exists.
 2. Rehearse that snapshot with a checkout at the release you are about to run.
    Go on only if the test passes, including `after.fenced`.
 3. Start the new release. Its `GET /api/v1/system` reports the fabric chain's

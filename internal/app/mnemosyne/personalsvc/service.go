@@ -194,14 +194,15 @@ func vaultRoutes(d service.RouteDeps) ([]httpapi.MountFunc, error) {
 // It is deliberately not heyarr's resource API, which carries the library, the
 // render route and the playback machinery a node with no library has no use
 // for. What the peer routes need is the membership store (enrolment and
-// revocation), the job queue (reconcile on demand, and cancelling the transfers
-// queued to a removed peer) and the ledger for the snapshot state `peers show`
-// reports. The device tombstone needs only the identity store.
+// revocation) and the job queue (reconcile on demand, and cancelling the
+// transfers queued to a removed peer). Not the ledger: a peer's catalog-snapshot
+// state is the media catalogue's (ADR-0131), which Mnemosyne's own chains do
+// not build, and the trust API reports none when it has no ledger (#975). The
+// device tombstone needs only the identity store.
 func peersAPI(d service.RouteDeps) (*trust.API, error) {
 	api, err := trust.New(trust.Options{
 		DB:         d.DB,
 		Jobs:       d.Queue,
-		Ledger:     d.Ledger,
 		Membership: d.Members,
 		Identities: d.Identities,
 		Logger:     d.Log,
