@@ -76,17 +76,16 @@ type PersonalWorker struct {
 }
 
 // personalLedgerOptions is how the personal worker opens the shared ledger
-// (#959), not the media catalog. Its database is still on the shared migration
-// chain, so its media tables exist and may hold legacy rows: MediaTables answers
-// from them, exactly as the media catalog did, and must not become NoMedia until
-// the database has its own chain and that can be proved (#975). LocalStore and
+// (#959), not the media catalog, with the media definition Mnemosyne's schema
+// calls for: NoMedia on its own fabric and personal chains (#975), whose guard
+// refuses a database still holding media rows. LocalStore and
 // PlacementSiblings are what peer convergence plans with (#720, ADR-0114).
 func personalLedgerOptions(
 	cfg config.Config, db *sqlite.DB, eventLog *events.Log, store corestore.LocalHolder, log *slog.Logger,
 ) corestore.LedgerOptions {
 	return corestore.LedgerOptions{
 		DB: db, Events: eventLog, Name: cfg.Peer.Name, Site: cfg.Peer.Site, Logger: log,
-		Media:      corestore.MediaTables{},
+		Media:      schemaset.For(true).Media(),
 		LocalStore: store,
 		// Who this node's uploads are offered to (ADR-0114), so the planner
 		// chunks the large ones before a sibling tries to pull them whole.

@@ -173,13 +173,11 @@ func TestMnemosyneNeitherReconcilesLibrariesNorSeedsProfiles(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	db := openDB(t, fresh)
-	for _, q := range []string{
-		`SELECT count(*) FROM quality_profiles`,
-		`SELECT count(*) FROM libraries`,
-		`SELECT count(*) FROM library_roots`,
-	} {
-		if got := count(t, db, q); got != 0 {
-			t.Errorf("%s = %d on a fresh Mnemosyne database, want 0", q, got)
+	// Its own fabric and personal chains build no media tables at all (#975),
+	// which is stronger than leaving them empty.
+	for _, table := range []string{"quality_profiles", "libraries", "library_roots"} {
+		if got := count(t, db, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table); got != 0 {
+			t.Errorf("a fresh Mnemosyne database has a %s table; its chains build no media tables", table)
 		}
 	}
 	if got := count(t, db, `SELECT count(*) FROM jobs WHERE type = ?`, scanner.JobType); got != 0 {

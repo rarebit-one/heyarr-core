@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 )
@@ -19,13 +20,20 @@ func open(t *testing.T) *sqlite.DB {
 	return db
 }
 
-// Both binaries run the legacy chain until Mnemosyne's switch (#975, Stage 2):
-// the switch is a change to this test, not a surprise.
-func TestEveryProfileRunsTheLegacyChainUntilTheSwitch(t *testing.T) {
-	for _, personal := range []bool{false, true} {
-		if got := schemaset.For(personal); got != (schemaset.Legacy{}) {
-			t.Errorf("For(personal=%v) = %T, want Legacy", personal, got)
-		}
+// Mnemosyne runs its own fabric and personal chains; heyarr stays on the
+// legacy chain for all of #975 (ADR-0131).
+func TestEachProfileRunsItsSchema(t *testing.T) {
+	if got := schemaset.For(true); got != (schemaset.Split{}) {
+		t.Errorf("For(personal) = %T, want Split", got)
+	}
+	if got := schemaset.For(false); got != (schemaset.Legacy{}) {
+		t.Errorf("For(media) = %T, want Legacy", got)
+	}
+	if _, ok := schemaset.For(true).Media().(corestore.NoMedia); !ok {
+		t.Errorf("Mnemosyne's ledger media = %T, want NoMedia", schemaset.For(true).Media())
+	}
+	if _, ok := schemaset.For(false).Media().(corestore.MediaTables); !ok {
+		t.Errorf("heyarr's ledger media = %T, want MediaTables", schemaset.For(false).Media())
 	}
 }
 

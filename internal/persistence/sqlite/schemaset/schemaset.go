@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 )
 
@@ -46,6 +47,9 @@ type Set interface {
 	// Chains is each chain's state, for a node's system report, or nil for a
 	// set that reports only the scalar Version (the legacy chain).
 	Chains(ctx context.Context, db *sqlite.DB) ([]Chain, error)
+	// Media is the media definition the shared ledger runs with on this
+	// schema: the legacy chain's media tables, or none on the split chains.
+	Media() corestore.Media
 }
 
 // Chain is one chain's state in a database: its highest applied and highest
@@ -72,9 +76,9 @@ func (m Migration) String() string {
 	return fmt.Sprintf("%s/%05d", m.Chain, m.Version)
 }
 
-// personalSet is the set the personal profile (Mnemosyne) runs. It is the
-// legacy chain until Mnemosyne's switch to its own chains (#975, Stage 2).
-var personalSet Set = Legacy{}
+// personalSet is the set the personal profile (Mnemosyne) runs: its own
+// fabric and personal chains (#975, ADR-0131).
+var personalSet Set = Split{}
 
 // For returns the set a binary runs: personal for Mnemosyne's profile, and
 // the legacy chain for heyarr's, which stays on it for all of #975.
@@ -119,6 +123,10 @@ func (l Legacy) Admit(_ context.Context, _ *sql.DB, manifestVersion int64) error
 	}
 	return nil
 }
+
+// Media implements Set: the legacy chain builds the media tables, so the
+// ledger answers from them (corestore.MediaTables).
+func (Legacy) Media() corestore.Media { return corestore.MediaTables{} }
 
 // Chains implements Set: the legacy chain reports only its scalar.
 func (Legacy) Chains(context.Context, *sqlite.DB) ([]Chain, error) { return nil, nil }

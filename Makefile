@@ -18,7 +18,7 @@ DEADCODE      := golang.org/x/tools/cmd/deadcode@v0.50.0
 # nested module, so every target that walks the code names it as well.
 FABRIC        := github.com/rarebit-one/heyarr-core/fabric
 
-.PHONY: all build fixtures test test-skips scan-fixtures lint deadcode link-guard fabric-guard claims hygiene hygiene-issues fmt gen tidy demo daemon-acceptance snapshot clean help
+.PHONY: all build fixtures test test-skips scan-fixtures lint deadcode link-guard fabric-guard claims hygiene hygiene-issues fmt gen tidy demo daemon-acceptance upgrade-drill snapshot clean help
 
 all: lint test build          ## lint, test and build
 
@@ -84,6 +84,9 @@ demo: build fixtures          ## run the end-to-end acceptance demo (the milesto
 
 daemon-acceptance:            ## stand up a real qBittorrent and prove a transfer completes (#379; needs docker, off the merge path)
 	./scripts/daemon-acceptance.sh
+
+upgrade-drill: build          ## rehearse Mnemosyne's schema-adoption cutover from OLD_REF (default v0.5.48) with real binaries (#975)
+	./scripts/upgrade-drill.sh
 
 snapshot:                     ## build release artefacts locally, without publishing
 	goreleaser release --snapshot --clean --skip=publish

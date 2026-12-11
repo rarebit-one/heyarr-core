@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/baseline"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
@@ -232,5 +233,38 @@ func TestEachSetNamesItself(t *testing.T) {
 		if got := set.Name(); got != want {
 			t.Errorf("%T.Name() = %q, want %q", set, got, want)
 		}
+	}
+}
+
+// A legacy database that still holds a media row is refused before adoption,
+// untouched: no chains, no fence. Adopting it would commit it to NoMedia,
+// whose ledger refuses it, and fence it against the binary that can still
+// use it.
+func TestSplitRefusesALegacyDatabaseWithMediaRows(t *testing.T) {
+	ctx := t.Context()
+	db := testdb.Migrated(t)
+	const ts = "2026-08-01T00:00:00Z"
+	const blob = "blake3:0000000000000000000000000000000000000000000000000000000000000001"
+	for _, q := range []string{
+		`INSERT INTO blobs (hash, size, first_seen_at) VALUES ('` + blob + `', 1, '` + ts + `')`,
+		`INSERT INTO libraries (id, name, content_type, created_at) VALUES ('lib-a', 'Films', 'movie', '` + ts + `')`,
+		`INSERT INTO works (id, content_type, work_key, title, sort_title, created_at, updated_at)
+			VALUES ('work-a', 'movie', 'movie:a', 'A', 'a', '` + ts + `', '` + ts + `')`,
+		`INSERT INTO editions (id, work_id, edition_key, created_at) VALUES ('edition-a', 'work-a', '', '` + ts + `')`,
+		`INSERT INTO assets (id, edition_id, library_id, source_class, blob_hash, source_path,
+				role, filename, identification_source, created_at, updated_at)
+			VALUES ('asset-a', 'edition-a', 'lib-a', 'managed', '` + blob + `', '/srv/a.mkv', 'primary', 'a.mkv', 'seeded', '` + ts + `', '` + ts + `')`,
+	} {
+		exec(t, db, q)
+	}
+	before := tables(t, db)
+	if err := (schemaset.Split{}).Prepare(ctx, db); !errors.Is(err, corestore.ErrMediaRowsPresent) {
+		t.Fatalf("Prepare on a legacy database with an asset = %v, want ErrMediaRowsPresent", err)
+	}
+	if after := tables(t, db); !slices.Equal(after, before) {
+		t.Errorf("the refused Prepare changed the tables: %v -> %v", before, after)
+	}
+	if fenced, err := baseline.Fenced(ctx, db.Reader()); err != nil || fenced {
+		t.Errorf("the refused Prepare fenced the database: %v, %v", fenced, err)
 	}
 }

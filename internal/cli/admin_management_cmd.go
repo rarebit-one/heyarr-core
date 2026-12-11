@@ -60,14 +60,14 @@ func withLedger(ctx context.Context, configPath string, fn func(context.Context,
 		return fmt.Errorf("admin: opening the controller database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
-	if err := schemaFor(cfg).Prepare(ctx, db); err != nil {
+	if err := prepareSchema(ctx, cfg, db); err != nil {
 		return fmt.Errorf("admin: migrating the controller database: %w", err)
 	}
 	eventLog, err := events.New(events.Options{Writer: db.Writer(), Reader: db.Reader()})
 	if err != nil {
 		return err
 	}
-	ledger, err := corestore.OpenSharedChainLedger(db, eventLog, cfg.Peer.Name, cfg.Peer.Site, slog.New(slog.DiscardHandler))
+	ledger, err := corestore.OpenChainLedger(db, eventLog, cfg.Peer.Name, cfg.Peer.Site, slog.New(slog.DiscardHandler), schemaFor(cfg).Media())
 	if err != nil {
 		return err
 	}

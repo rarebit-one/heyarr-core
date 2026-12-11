@@ -403,6 +403,24 @@ stable.
   profile with `vault.enabled=false`.
 
 ### Upgrading
+- **Mnemosyne moves onto its own fabric and personal schema chains** (#975,
+  ADR-0131). Its first start on this release **adopts** the database: it checks
+  that the database is exactly at the last legacy migration (81), stamps the
+  fabric and personal baselines without running any DDL, and fences the
+  database so no earlier Mnemosyne binary will open it again. A fresh
+  Mnemosyne database is built by the two chains and has no media tables. The
+  ledger now runs with `NoMedia`, which refuses a database that still holds
+  media rows. The migration is one-way: **rollback is restoring the
+  pre-upgrade snapshot together with the previous binary**. Before upgrading,
+  take a snapshot and rehearse the adoption on a copy of it
+  (`docs/deploy/schema-adoption-rehearsal.md`); upgrade only on a pass. Only
+  the controller adopts: a one-shot command of the new release (`backup`,
+  `token`, `admin`, `fsck`, ...) refuses a database it has not adopted yet,
+  so take the rollback snapshot as a file copy or with the previous binary.
+  `GET /api/v1/system` on Mnemosyne reports `schema_version` as the fabric
+  chain's version, with `schema_chains` beside it; a backup of an adopted
+  database records the fence, 1000000, as its schema version, which is what
+  makes an earlier binary refuse to restore it. heyarr is unchanged.
 - **Mnemosyne refuses provider entries under `providers:`** (#959). Indexers,
   download clients and metadata providers are heyarr's acquisition plane;
   nothing on Mnemosyne reads them. A Mnemosyne config with provider entries now

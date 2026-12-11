@@ -73,3 +73,36 @@ That is evidence for relaxing the gate, not a reason to work around it.
 The report holds counts, version numbers, job types and fingerprints, and
 names the snapshot by its base name only. Remove the working copy once the
 report has been recorded.
+
+## The cutover
+
+The whole cutover below is rehearsed with real binaries by `make upgrade-drill`
+(`scripts/upgrade-drill.sh`): two sites on the release in production
+(`OLD_REF`, default v0.5.48) are moved one at a time to the release under test,
+with the fence and the rollback exercised between them, and a legacy database
+of production size adopted under a time budget. CI runs it on the pull requests
+that can change an upgrade, and on demand.
+
+From the release that moves Mnemosyne onto the chains, its controller adopts
+the database on its first start: the same strict checks this rehearsal runs,
+then the stamp and the fence, in one transaction. A database it cannot adopt
+is refused and left as it was, and the controller does not start.
+
+For each site, one at a time:
+
+1. Stop Mnemosyne, and take a consistent snapshot of the live database, as a
+   file-level copy or with the **previous** binary's backup. Keep it: it is the
+   rollback. The new release's one-shot commands (`backup`, `token`, `admin`,
+   `fsck`, ...) refuse a database its controller has not adopted yet, so they
+   cannot adopt it by accident before the snapshot exists.
+2. Rehearse that snapshot with a checkout at the release you are about to run.
+   Go on only if the test passes, including `after.fenced`.
+3. Start the new release. Its `GET /api/v1/system` reports the fabric chain's
+   version as `schema_version` and both chains under `schema_chains`, with no
+   unapplied migrations.
+
+Rollback is restoring the step 1 snapshot and running the previous binary. An
+earlier binary refuses an adopted database rather than writing to it: its
+controller reports the schema as newer than itself, its worker waits for a
+migration it finds unapplied and then stops, and its recovery refuses the
+backup. Restoring the snapshot is what makes it start again.

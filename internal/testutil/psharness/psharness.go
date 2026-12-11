@@ -36,12 +36,12 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 	psclient "github.com/rarebit-one/heyarr-core/internal/personalstate/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/custody"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaceopen"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaces"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
-	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 
 // Harness is a running controller and the device a test acts as.
@@ -72,10 +72,15 @@ func New(t *testing.T, extra ...auth.Scope) *Harness {
 	ctx := context.Background()
 	dir := t.TempDir()
 
+	// The personal-state plane is Mnemosyne's, and its database is on
+	// Mnemosyne's own fabric and personal chains (#975), so the harness builds
+	// that schema: what a Mnemosyne command run against it expects.
 	dbPath := filepath.Join(dir, "heyarr.db")
-	testdb.WriteMigrated(t, dbPath)
 	db, err := sqlite.Open(ctx, sqlite.Options{Path: dbPath})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (schemaset.Split{}).Prepare(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })

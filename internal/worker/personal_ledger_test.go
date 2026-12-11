@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -18,14 +19,13 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 
-// The personal worker's ledger (#959): built with MediaTables, never NoMedia,
-// because its database is still on the shared migration chain and may hold
-// legacy media rows (#975), and with the local store and placement siblings
-// peer convergence plans with.
+// The personal worker's ledger (#959): built with NoMedia, because Mnemosyne's
+// database is on its own fabric and personal chains (#975), and with the local
+// store and placement siblings peer convergence plans with.
 
-// 🔴 The options are exactly that: MediaTables, the content store, and this
+// 🔴 The options are exactly that: NoMedia, the content store, and this
 // node's configured placement siblings.
-func TestThePersonalWorkerOpensTheLedgerWithMediaTables(t *testing.T) {
+func TestThePersonalWorkerOpensTheLedgerWithNoMedia(t *testing.T) {
 	t.Parallel()
 	var cfg config.Config
 	cfg.Peer.Name, cfg.Peer.Site = "personal-a", "site-a"
@@ -35,8 +35,8 @@ func TestThePersonalWorkerOpensTheLedgerWithMediaTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := personalLedgerOptions(cfg, nil, nil, store, nil)
-	if _, ok := o.Media.(corestore.MediaTables); !ok {
-		t.Errorf("Media = %T, want corestore.MediaTables (never NoMedia on a shared-chain database)", o.Media)
+	if _, ok := o.Media.(corestore.NoMedia); !ok {
+		t.Errorf("Media = %T, want corestore.NoMedia (Mnemosyne's own chains build no media tables)", o.Media)
 	}
 	if o.LocalStore != corestore.LocalHolder(store) {
 		t.Errorf("LocalStore = %v, want the worker's content store", o.LocalStore)
@@ -49,12 +49,12 @@ func TestThePersonalWorkerOpensTheLedgerWithMediaTables(t *testing.T) {
 	}
 }
 
-// 🔴 On a personal database that still holds legacy media rows, the personal
-// worker's ledger keeps them protected, as the media catalog did: an unpinned
-// blob an asset reaches records no release, and GC counts the asset as a
-// reference and neither marks nor reclaims it. The same blob with no asset is
-// released and reclaimed, so the media rows are what made the difference.
-func TestThePersonalWorkersLedgerProtectsLegacyMediaRows(t *testing.T) {
+// 🔴 A personal database that still holds a legacy media row is refused by the
+// personal worker's NoMedia ledger, rather than opened and left to release a
+// blob that row reaches (#975: adoption leaves media tables in place, and
+// both live databases were found to hold none). The same database with no
+// media row opens, and an unpinned vault blob is released and reclaimed.
+func TestThePersonalWorkersLedgerRefusesLegacyMediaRows(t *testing.T) {
 	t.Parallel()
 	for _, withAsset := range []bool{true, false} {
 		name := map[bool]string{true: "with a legacy asset", false: "with none"}[withAsset]
@@ -83,7 +83,7 @@ func TestThePersonalWorkersLedgerProtectsLegacyMediaRows(t *testing.T) {
 				}
 			}
 			// The legacy rows are in the database before the ledger opens, so
-			// opening it really meets them (a NoMedia ledger would refuse).
+			// opening it really meets them.
 			const ts = "2026-08-01T00:00:00Z"
 			exec(`INSERT INTO blobs (hash, size, first_seen_at) VALUES (?, ?, ?)`, blob, d.Size, ts)
 			if withAsset {
@@ -102,8 +102,14 @@ func TestThePersonalWorkersLedgerProtectsLegacyMediaRows(t *testing.T) {
 			o := personalLedgerOptions(cfg, db, eventLog, store, nil)
 			o.Clock = clock
 			ledger, err := corestore.OpenLedger(o)
+			if withAsset {
+				if !errors.Is(err, corestore.ErrMediaRowsPresent) {
+					t.Fatalf("opening the personal ledger over a legacy asset = %v, want ErrMediaRowsPresent", err)
+				}
+				return
+			}
 			if err != nil {
-				t.Fatalf("opening the personal ledger (legacy asset present: %v): %v", withAsset, err)
+				t.Fatalf("opening the personal ledger: %v", err)
 			}
 			self, err := ledger.SelfPeer(ctx)
 			if err != nil {
@@ -120,10 +126,7 @@ func TestThePersonalWorkersLedgerProtectsLegacyMediaRows(t *testing.T) {
 			}))
 			var releases int
 			mustNoErr(t, db.Reader().QueryRowContext(ctx, `SELECT count(*) FROM blob_releases WHERE blob_hash = ?`, blob).Scan(&releases))
-			if withAsset && releases != 0 {
-				t.Fatal("the personal ledger released a blob a legacy asset reaches")
-			}
-			if !withAsset && releases != 1 {
+			if releases != 1 {
 				t.Fatalf("%d releases of an unreferenced vault blob, want 1", releases)
 			}
 
@@ -143,8 +146,8 @@ func TestThePersonalWorkersLedgerProtectsLegacyMediaRows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if known[blob] != withAsset {
-				t.Fatalf("after two GC sweeps, the blob's row exists = %v; want %v", known[blob], withAsset)
+			if known[blob] {
+				t.Fatal("after two GC sweeps, the unreferenced vault blob's row still exists")
 			}
 		})
 	}

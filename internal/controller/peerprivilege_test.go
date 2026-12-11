@@ -26,7 +26,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
-	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 
 // A peer is not an admin (ADR-0033), asserted ROUTE BY ROUTE.
@@ -85,7 +84,7 @@ func newProfileSurfaceHarness(t *testing.T, c *Controller, presented httpapi.Pre
 	t.Helper()
 	ctx := context.Background()
 
-	testdb.WriteMigrated(t, c.cfg.Database.Path)
+	writeSchema(t, c)
 	db, err := sqlite.Open(ctx, sqlite.Options{Path: c.cfg.Database.Path})
 	if err != nil {
 		t.Fatal(err)
