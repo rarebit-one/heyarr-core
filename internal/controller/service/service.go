@@ -77,6 +77,19 @@ type Service interface {
 	// route answers 503.
 	PeerFanOut(d PeerDeps) peerapi.FanOutSource
 
+	// PeerCatalogOps is the editorial catalog op log a sibling reads and
+	// pushes to (ADR-0073, #449). Every op names a media work, and applying a
+	// delete removes one, so it is the media service's. Nil means this service
+	// converges no catalog with a sibling, and the peer route answers 503
+	// (#975).
+	PeerCatalogOps(d PeerDeps) peerapi.CatalogOpSource
+
+	// PeerCatalogSnapshots builds the catalog snapshot an attached Full Peer
+	// reads (§52), over the peer surface's ledger. Its body is the media
+	// catalogue, so it is the media service's. Nil means this service holds no
+	// catalogue to snapshot, and the peer route answers 503 (#975).
+	PeerCatalogSnapshots(d PeerDeps) peerapi.SnapshotSource
+
 	// StartBeats starts this service's beats on the serving context. The core
 	// starts its own (backup, personal-state replication, retention and the
 	// device write leases) after it.
@@ -153,6 +166,9 @@ type PeerDeps struct {
 	DB     *sqlite.DB
 	Events *events.Log
 	Ledger *corestore.Store
+	// SelfPeerID is this node's peer id, bound once by the core so a route
+	// that names this controller never takes the value from a request.
+	SelfPeerID string
 }
 
 // BeatDeps is what a service's beats run on: the queue and event log every
