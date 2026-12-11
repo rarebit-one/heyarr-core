@@ -76,6 +76,13 @@ report has been recorded.
 
 ## The cutover
 
+The whole cutover below is rehearsed with real binaries by `make upgrade-drill`
+(`scripts/upgrade-drill.sh`): two sites on the release in production
+(`OLD_REF`, default v0.5.48) are moved one at a time to the release under test,
+with the fence and the rollback exercised between them, and a legacy database
+of production size adopted under a time budget. CI runs it on the pull requests
+that can change an upgrade, and on demand.
+
 From the release that moves Mnemosyne onto the chains, its controller adopts
 the database on its first start: the same strict checks this rehearsal runs,
 then the stamp and the fence, in one transaction. A database it cannot adopt

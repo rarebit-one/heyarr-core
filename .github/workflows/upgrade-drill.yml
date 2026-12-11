@@ -1,0 +1,64 @@
+name: upgrade-drill
+
+# The Mnemosyne schema-adoption upgrade drill (#975, ADR-0131): two sites on the
+# release in production are moved, one at a time, onto the release under test,
+# with the fence and the rollback exercised between them, and a production-size
+# legacy database adopted under a time budget. See scripts/upgrade-drill.sh.
+#
+# Off the merge path: it builds a second, older binary, which the demo's budget
+# has no room for, and it is not a required check. It runs on the pull requests
+# that can change what an upgrade does, and on demand with any release as the
+# starting point.
+on:
+  pull_request:
+    paths:
+      - "internal/persistence/sqlite/**"
+      - "internal/persistence/corestore/**"
+      - "internal/persistence/backup/**"
+      - "internal/peer/recover/**"
+      - "internal/controller/**"
+      - "internal/cli/**"
+      - "internal/worker/**"
+      - "internal/app/mnemosyne/**"
+      - "cmd/mnemosyne/**"
+      - "scripts/upgrade-drill.sh"
+      - ".github/workflows/upgrade-drill.yml"
+  workflow_dispatch:
+    inputs:
+      old_ref:
+        description: "the release the sites start on (a tag)"
+        default: v0.5.48
+      drill_blobs:
+        description: "blob and replica rows in the size check's legacy database"
+        default: "1000000"
+
+permissions:
+  contents: read
+
+env:
+  GOPRIVATE: github.com/rarebit-one/*
+  GOTOOLCHAIN: local
+
+concurrency:
+  group: upgrade-drill-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drill:
+    name: upgrade drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OLD_REF: ${{ inputs.old_ref || 'v0.5.48' }}
+      DRILL_BLOBS: ${{ inputs.drill_blobs || '1000000' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: fetch the starting release's tag
+        run: git fetch --no-tags --depth=1 origin "+refs/tags/${OLD_REF}:refs/tags/${OLD_REF}"
+      - uses: ./.github/actions/private-modules
+        with:
+          token: ${{ secrets.AUTOLAND_PAT || secrets.GO_PRIVATE_READ_PAT }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: stable, cache: true }
+      - run: make build
+      - run: ./scripts/upgrade-drill.sh
