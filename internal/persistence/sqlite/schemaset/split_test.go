@@ -225,3 +225,12 @@ func TestChainsReportTheSplitChains(t *testing.T) {
 		t.Errorf("the legacy chain reported chains %+v, %v", legacy, err)
 	}
 }
+
+// Each set names itself for logs and errors.
+func TestEachSetNamesItself(t *testing.T) {
+	for want, set := range map[string]schemaset.Set{"legacy": schemaset.Legacy{}, "split": schemaset.Split{}} {
+		if got := set.Name(); got != want {
+			t.Errorf("%T.Name() = %q, want %q", set, got, want)
+		}
+	}
+}
