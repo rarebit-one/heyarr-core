@@ -12,7 +12,6 @@ import (
 
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 
-	peercatalog "github.com/rarebit-one/heyarr-core/fabric/peer/catalog"
 	"github.com/rarebit-one/heyarr-core/fabric/peer/endpoint"
 	"github.com/rarebit-one/heyarr-core/fabric/peer/identity"
 	"github.com/rarebit-one/heyarr-core/fabric/peer/mtls"
@@ -21,7 +20,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/pieces"
 	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
-	"github.com/rarebit-one/heyarr-core/internal/catalogtomb"
 	"github.com/rarebit-one/heyarr-core/internal/controller/service"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/leases"
@@ -36,30 +34,6 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spaces"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
 )
-
-// snapshotSource adapts the catalog to the peer surface's contract (§52,
-// M4-13).
-//
-// The controller id is bound HERE, once, rather than travelling in from the
-// request. A snapshot names the controller it came from so that one restored
-// from another deployment's backup (§51, §82) is recognisable as somebody
-// else's — which it would not be if the value could be supplied by whoever
-// asked for the snapshot.
-type snapshotSource struct {
-	ledger *corestore.Store
-	self   string
-}
-
-func (s snapshotSource) BuildSnapshot(
-	ctx context.Context, peerID string, holding int64, full bool,
-) (*peercatalog.Snapshot, error) {
-	return s.ledger.BuildSnapshot(ctx, corestore.SnapshotRequest{
-		PeerID:       peerID,
-		ControllerID: s.self,
-		Holding:      holding,
-		Full:         full,
-	})
-}
 
 // peerManifests adapts the catalog to the peer surface's manifest route
 // (§20, ADR-0034, M5-05).
@@ -327,24 +301,24 @@ func (c *Controller) newPeerSurface(
 		return nil, fmt.Errorf("controller: opening the personal-state store for the peer surface: %w", err)
 	}
 
-	// The editorial catalog op log a sibling converges with (ADR-0073, #449).
-	// Its own stateless handle over the same pools as the client API's — both
-	// write catalog_ops through the single writer; the G-set converges however
-	// the two instances interleave.
-	catalogTomb, err := catalogtomb.New(catalogtomb.Options{Writer: db.Writer(), Reader: db.Reader()})
-	if err != nil {
-		return nil, fmt.Errorf("controller: opening the catalog-tombstone store for the peer surface: %w", err)
-	}
-
 	// Two-site vault placement (ADR-0114): Mnemosyne's service answers a
 	// sibling asking which blobs it wants kept there. heyarr's offers none, and
 	// its route answers 503.
-	peerDeps := service.PeerDeps{Config: c.cfg, Log: c.log, DB: db, Events: peerEvents, Ledger: peerLedger}
+	peerDeps := service.PeerDeps{
+		Config: c.cfg, Log: c.log, DB: db, Events: peerEvents, Ledger: peerLedger, SelfPeerID: self.PeerID,
+	}
 	placements := c.svc.PeerPlacements(peerDeps)
 	// What this node did with the acquire ops a sibling signed (ADR-0119 #924
 	// amendment): media fan-out, heyarr's service's. Mnemosyne's answers none,
 	// and its route answers 503.
 	fanOut := c.svc.PeerFanOut(peerDeps)
+	// The media catalogue's two peer routes (#975): the editorial catalog op
+	// log a sibling converges with (ADR-0073, #449) and the catalog snapshot
+	// an attached Full Peer reads (§52). Both read and write media tables, so
+	// they are heyarr's service's. Mnemosyne's answers none, and both routes
+	// answer 503, so a pushed op can never touch a Mnemosyne database.
+	catalogOps := c.svc.PeerCatalogOps(peerDeps)
+	snapshots := c.svc.PeerCatalogSnapshots(peerDeps)
 
 	srv, err := peerapi.New(peerapi.Options{
 		Addr:       c.cfg.Peer.Listen,
@@ -356,7 +330,7 @@ func (c *Controller) newPeerSurface(
 		State:         personalStateBackend{store: psStore},
 		Inventory:     peerLedger,
 		ControlBackup: controlBackups,
-		Snapshots:     snapshotSource{ledger: peerLedger, self: self.PeerID},
+		Snapshots:     snapshots,
 		ReturnPath:    returnPathProber{store: members},
 		Blobs:         blobHandler,
 		// The peer surface's own liveness observation (#184). Without it a
@@ -388,7 +362,7 @@ func (c *Controller) newPeerSurface(
 		// The editorial catalog op log the two sites converge on (ADR-0073,
 		// #449). GET/POST /catalog/ops exchange the G-set; each op is signed and
 		// re-verified, so a sibling push writes no state it could not sign for.
-		CatalogOps: catalogTomb,
+		CatalogOps: catalogOps,
 		Placements: placements,
 		FanOut:     fanOut,
 		Logger:     c.log,

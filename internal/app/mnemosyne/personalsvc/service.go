@@ -62,6 +62,16 @@ func (Service) PrepareSchema(context.Context, service.SchemaDeps) error { return
 // media fan-out), so the peer fan-out route answers 503 (#959).
 func (Service) PeerFanOut(service.PeerDeps) peerapi.FanOutSource { return nil }
 
+// PeerCatalogOps is nil: the editorial catalog op log is media (ADR-0073), and
+// a pushed delete op would remove works from a Mnemosyne database. The peer
+// catalog-ops route answers 503 (#975).
+func (Service) PeerCatalogOps(service.PeerDeps) peerapi.CatalogOpSource { return nil }
+
+// PeerCatalogSnapshots is nil: the §52 catalog snapshot's body is the media
+// catalogue, which a Mnemosyne database does not hold once it runs on its own
+// schema chains. The peer snapshot route answers 503 (#975).
+func (Service) PeerCatalogSnapshots(service.PeerDeps) peerapi.SnapshotSource { return nil }
+
 // PeerPlacements answers a sibling asking which blobs it wants kept there:
 // two-site vault placement (ADR-0114).
 func (Service) PeerPlacements(d service.PeerDeps) peerapi.PlacementSource {
