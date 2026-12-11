@@ -135,6 +135,9 @@ func (o FetchOptions) validate() error {
 
 // Fetch performs the dry run. See [FetchOptions].
 func Fetch(ctx context.Context, opts FetchOptions) (Plan, error) {
+	if opts.Schema == nil {
+		return Plan{}, ErrNoSchema
+	}
 	if err := opts.validate(); err != nil {
 		return Plan{}, err
 	}
@@ -160,22 +163,19 @@ func Fetch(ctx context.Context, opts FetchOptions) (Plan, error) {
 	if err != nil {
 		return Plan{}, fmt.Errorf("recover: the fetched backup did not verify against this node's identity: %w", err)
 	}
-	_ = opened.Close()
+	defer func() { _ = opened.Close() }()
 
-	// Refuse a backup this binary is too old to run, in the dry run, before
-	// anything is installed. The schema's Prepare makes the same refusal as a backstop
-	// during Apply, but catching it here means the operator learns it from a
-	// report rather than from a half-finished restore.
-	if opts.Schema == nil {
-		return Plan{}, ErrNoSchema
-	}
-	known, err := opts.Schema.Known()
-	if err != nil {
-		return Plan{}, err
-	}
-	if manifest.SchemaVersion > known {
-		return Plan{}, fmt.Errorf("%w: backup is at %d, this binary knows up to %d",
-			ErrSchemaTooNew, manifest.SchemaVersion, known)
+	// Refuse a backup this binary cannot take — too new, or one its schema
+	// would not adopt — in the dry run, before anything is installed. The
+	// schema's Prepare makes the same refusal as a backstop during Apply, but
+	// catching it here means the operator learns it from a report rather than
+	// from a half-finished restore. The snapshot is asked, not only the
+	// manifest: on a split database the manifest's version is the fence.
+	if err := opts.Schema.Admit(ctx, opened.DB(), manifest.SchemaVersion); err != nil {
+		if errors.Is(err, sqlite.ErrSchemaNewerThanBinary) {
+			return Plan{}, fmt.Errorf("%w: %w", ErrSchemaTooNew, err)
+		}
+		return Plan{}, fmt.Errorf("recover: this binary cannot take the backup: %w", err)
 	}
 
 	return Plan{

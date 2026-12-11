@@ -275,6 +275,9 @@ func printSystemInfo(w io.Writer, info *client.SystemInfo) error {
 	fmt.Fprintf(w, "heyarr %s (%s)\n\n", info.Build.Version, info.Build.Commit)
 	fmt.Fprintf(w, "  peer            %s @ %s\n", info.Peer.Name, info.Peer.Site)
 	fmt.Fprintf(w, "  schema version  %d\n", info.SchemaVersion)
+	for _, c := range info.SchemaChains {
+		fmt.Fprintf(w, "    %-13s %d of %d (%d unapplied)\n", c.Chain, c.Applied, c.Known, len(c.Unapplied))
+	}
 	fmt.Fprintf(w, "  database        %s (%s)\n", info.Database.Path, okWord(info.Database.OK))
 	fmt.Fprintf(w, "  cas             %s (%s)\n", info.CAS.Path, okWord(info.CAS.OK))
 	fmt.Fprintf(w, "  events head     %d (%s)\n", info.Events.Head, okWord(info.Events.OK))

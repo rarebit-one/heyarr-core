@@ -206,6 +206,22 @@ func (c *Controller) schema() schemaset.Set {
 	return schemaset.For(c.cfg.Profile == config.ProfilePersonal)
 }
 
+// schemaChains reports set's chains for GET /api/v1/system: none for the
+// legacy chain, whose scalar version says it all (#975).
+func schemaChains(set schemaset.Set, db *sqlite.DB) func(context.Context) ([]httpapi.SchemaChain, error) {
+	return func(ctx context.Context) ([]httpapi.SchemaChain, error) {
+		chains, err := set.Chains(ctx, db)
+		if err != nil || chains == nil {
+			return nil, err
+		}
+		out := make([]httpapi.SchemaChain, len(chains))
+		for i, ch := range chains {
+			out[i] = httpapi.SchemaChain{Chain: ch.Name, Applied: ch.Applied, Known: ch.Known, Unapplied: ch.Unapplied}
+		}
+		return out, nil
+	}
+}
+
 // prepareSchema migrates the database and has the service converge the
 // configuration-owned rows on it, returning the schema version it is at. It
 // runs on the STARTUP context (see Run).
@@ -643,6 +659,7 @@ func (c *Controller) newServer(ctx context.Context, db *sqlite.DB, blobStore cas
 		Build:                buildinfo.Get(),
 		SchemaVersion:        schemaVersion,
 		KnownSchemaVersion:   knownSchema,
+		SchemaChains:         schemaChains(c.schema(), db),
 		PlacementDrift:       routes.PlacementDrift,
 		CASRoot:              c.cfg.CAS.Root,
 		Mount:                routes.API,

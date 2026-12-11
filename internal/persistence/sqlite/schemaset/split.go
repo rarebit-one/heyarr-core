@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/baseline"
@@ -138,6 +139,73 @@ func (s Split) Unapplied(ctx context.Context, db *sqlite.DB) ([]Migration, error
 	return out, nil
 }
 
+// Admit implements Set. A recovery may install exactly what Prepare will take:
+// a split database whose chains hold nothing this binary does not embed, a
+// fresh build interrupted after its fence, or a legacy database at the
+// adoptable head, which Prepare will adopt (a legacy-81 backup must not be
+// refused just because the chains start at 1). Anything else is refused
+// before it is installed. manifestVersion is not used: on a split database
+// it is the fence.
+func (s Split) Admit(ctx context.Context, snapshot *sql.DB, _ int64) error {
+	st, err := inspect(ctx, snapshot)
+	if err != nil {
+		return err
+	}
+	switch {
+	case st.fenced && st.chains:
+		chains, err := s.chains(snapshot)
+		if err != nil {
+			return err
+		}
+		for _, c := range chains {
+			if err := refuseNewer(ctx, c.chain, c.name); err != nil {
+				return err
+			}
+		}
+		return nil
+	case st.onlyFenced && !st.chains:
+		// A fresh build interrupted after its fence; Prepare finishes it.
+		return nil
+	case st.legacyTable && !st.fenced && !st.chains:
+		if _, err := baseline.Adoptable(ctx, snapshot); err != nil {
+			return fmt.Errorf("schemaset: the backup will not adopt: %w", err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: the backup holds neither a split nor an adoptable legacy database", ErrUnrecognised)
+	}
+}
+
+// Chains implements Set: the fabric chain and then the personal chain. It
+// only reads.
+func (s Split) Chains(ctx context.Context, db *sqlite.DB) ([]Chain, error) {
+	chains, err := s.chains(db.Reader())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Chain, 0, len(chains))
+	for _, c := range chains {
+		applied, err := c.chain.Applied(ctx)
+		if err != nil {
+			return nil, err
+		}
+		missing, err := c.chain.Unapplied(ctx)
+		if err != nil {
+			return nil, err
+		}
+		known := c.chain.Known()
+		ch := Chain{Name: c.name, Known: known[len(known)-1], Unapplied: missing}
+		if len(applied) > 0 {
+			ch.Applied = applied[len(applied)-1]
+		}
+		if ch.Unapplied == nil {
+			ch.Unapplied = []int64{}
+		}
+		out = append(out, ch)
+	}
+	return out, nil
+}
+
 type namedChain struct {
 	name  string
 	chain *schemachain.Chain
@@ -157,21 +225,29 @@ func (Split) chains(q *sql.DB) ([]namedChain, error) {
 	return []namedChain{{FabricChain, fabric}, {PersonalChain, personal}}, nil
 }
 
-// refuseNewer refuses a chain that has applied a migration above the highest
-// this binary embeds: a newer binary migrated it, and running against it
-// would write rows that violate constraints this binary has never heard of
-// (§49). It wraps sqlite.ErrSchemaNewerThanBinary so every caller that
-// already recognises the legacy refusal recognises this one.
+// refuseNewer refuses a chain that has applied a migration this binary does
+// not embed: a newer binary migrated it, and running against it would write
+// rows that violate constraints this binary has never heard of (§49). Not
+// only one above the highest: chains allow gap-fillers, so a newer build's
+// migration can sit below a version this binary knows. It wraps
+// sqlite.ErrSchemaNewerThanBinary so every caller that already recognises
+// the legacy refusal recognises this one.
 func refuseNewer(ctx context.Context, c *schemachain.Chain, name string) error {
 	applied, err := c.Applied(ctx)
-	if err != nil || len(applied) == 0 {
+	if err != nil {
 		return err
 	}
 	known := c.Known()
-	if top := applied[len(applied)-1]; top > known[len(known)-1] {
-		return fmt.Errorf("%w: the %s chain is at version %d, this binary knows up to %d — "+
+	var unknown []int64
+	for _, v := range applied {
+		if _, ok := slices.BinarySearch(known, v); !ok {
+			unknown = append(unknown, v)
+		}
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("%w: the %s chain has applied %v, which this binary (up to %d) does not embed — "+
 			"it was migrated by a newer build; upgrade rather than downgrade",
-			sqlite.ErrSchemaNewerThanBinary, name, top, known[len(known)-1])
+			sqlite.ErrSchemaNewerThanBinary, name, unknown, known[len(known)-1])
 	}
 	return nil
 }

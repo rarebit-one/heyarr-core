@@ -203,6 +203,29 @@ func TestSplitUnappliedOnlyReads(t *testing.T) {
 	}
 }
 
+// Chains reports both chains of a split database, fully applied; the legacy
+// chain reports none.
+func TestChainsReportTheSplitChains(t *testing.T) {
+	ctx := t.Context()
+	db := open(t)
+	set := schemaset.Split{}
+	if err := set.Prepare(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	got, err := set.Chains(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Name != schemaset.FabricChain || got[1].Name != schemaset.PersonalChain ||
+		got[0].Applied != 2 || got[0].Known != 2 || got[1].Applied != 1 || got[1].Known != 1 ||
+		len(got[0].Unapplied)+len(got[1].Unapplied) != 0 {
+		t.Errorf("Chains = %+v", got)
+	}
+	if legacy, err := (schemaset.Legacy{}).Chains(ctx, db); err != nil || legacy != nil {
+		t.Errorf("the legacy chain reported chains %+v, %v", legacy, err)
+	}
+}
+
 // Each set names itself for logs and errors.
 func TestEachSetNamesItself(t *testing.T) {
 	for want, set := range map[string]schemaset.Set{"legacy": schemaset.Legacy{}, "split": schemaset.Split{}} {

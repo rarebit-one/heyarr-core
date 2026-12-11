@@ -128,6 +128,11 @@ type Options struct {
 	// catch is precisely an absent mechanism reading as a clean bill of health,
 	// so it must not be possible to wire it up without it.
 	KnownSchemaVersion int64
+	// SchemaChains reports each migration chain of a node whose schema is
+	// split into chains (Mnemosyne's fabric and personal chains, #975), for
+	// GET /api/v1/system. Nil, or a nil result, reports none: the legacy chain
+	// is reported by SchemaVersion alone, so heyarr's response is unchanged.
+	SchemaChains func(ctx context.Context) ([]SchemaChain, error)
 	// PlacementDrift reports how far a two-site vault is from being held at
 	// both sites (ADR-0114, #662), as the drift report's placement section.
 	// Nil on a node with no placement siblings, which then reports none.
@@ -194,6 +199,7 @@ type Server struct {
 	schema        int64
 	known         int64
 	placement     func(ctx context.Context) (drift.Placement, error)
+	schemaChains  func(ctx context.Context) ([]SchemaChain, error)
 	casRoot       string
 	now           func() time.Time
 
@@ -292,6 +298,7 @@ func New(opts Options) (*Server, error) {
 		schema:       opts.SchemaVersion,
 		known:        opts.KnownSchemaVersion,
 		placement:    opts.PlacementDrift,
+		schemaChains: opts.SchemaChains,
 		casRoot:      opts.CASRoot,
 		now:          now,
 		peers:        opts.PeerMembership,

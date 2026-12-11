@@ -145,6 +145,13 @@ func Adopt(ctx context.Context, db *sqlite.DB) (Outcome, error) {
 	return outcome, nil
 }
 
+// Adoptable runs every adoption precondition against q without writing:
+// Adopted for a database Adopt would stamp, AlreadyAdopted for one both
+// chains already hold at their baselines, ErrNotAdoptable otherwise. It is
+// how a recovery's dry run learns, against a read-only snapshot, whether the
+// restored database will adopt.
+func Adoptable(ctx context.Context, q Querier) (Outcome, error) { return checkAdoptable(ctx, q) }
+
 // checkInSnapshot runs checkAdoptable in a read transaction, which WAL gives
 // a single consistent snapshot.
 func checkInSnapshot(ctx context.Context, reader *sql.DB) error {
