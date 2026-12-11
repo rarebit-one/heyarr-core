@@ -88,20 +88,23 @@ type AdoptionReport struct {
 
 // AfterReport is the working copy after a successful adoption.
 type AfterReport struct {
-	LegacyFingerprint string  `json:"legacy_fingerprint"`
-	LegacyUnchanged   bool    `json:"legacy_unchanged"`
-	OwnedFingerprint  string  `json:"owned_fingerprint"`
-	FabricApplied     []int64 `json:"fabric_applied"`
-	PersonalApplied   []int64 `json:"personal_applied"`
-	Unapplied         []int64 `json:"unapplied"`
+	LegacyFingerprint string `json:"legacy_fingerprint"`
+	LegacyUnchanged   bool   `json:"legacy_unchanged"`
+	// Fenced is whether the legacy chain's table records FenceVersion, which
+	// keeps every legacy binary from opening the adopted database.
+	Fenced           bool    `json:"fenced"`
+	OwnedFingerprint string  `json:"owned_fingerprint"`
+	FabricApplied    []int64 `json:"fabric_applied"`
+	PersonalApplied  []int64 `json:"personal_applied"`
+	Unapplied        []int64 `json:"unapplied"`
 }
 
 // OK reports whether the rehearsal is a pass, which is every row of the table
 // in docs/deploy/schema-adoption-rehearsal.md: the source untouched and the
 // copy its exact bytes; the copy at the adoptable legacy head, intact, with
 // no foreign key violations and incremental auto_vacuum; adopted by this run
-// and then already adopted; the legacy objects unchanged and both chains
-// fully applied.
+// and then already adopted; the legacy objects unchanged, the database
+// fenced against legacy binaries, and both chains fully applied.
 func (r Report) OK() bool {
 	s, b, a := r.Source, r.Before, r.After
 	return s.Untouched && s.CopyMatches &&
@@ -111,7 +114,7 @@ func (r Report) OK() bool {
 		b.ForeignKeyViolations == 0 && b.AutoVacuum == 2 &&
 		r.Adoption.Error == "" && r.Adoption.Outcome == Adopted.String() &&
 		r.Adoption.Second == AlreadyAdopted.String() &&
-		a != nil && a.LegacyUnchanged && a.OwnedFingerprint == OwnedFingerprint &&
+		a != nil && a.LegacyUnchanged && a.Fenced && a.OwnedFingerprint == OwnedFingerprint &&
 		len(a.Unapplied) == 0
 }
 
@@ -413,6 +416,9 @@ func describeAfter(ctx context.Context, db *sqlite.DB) (*AfterReport, error) {
 		return nil, err
 	}
 	a.LegacyUnchanged = a.LegacyFingerprint == LegacyHeadFingerprint
+	if a.Fenced, err = Fenced(ctx, db.Reader()); err != nil {
+		return nil, err
+	}
 	if a.OwnedFingerprint, err = Fingerprint(ctx, db.Reader(), OwnedTables()); err != nil {
 		return nil, err
 	}

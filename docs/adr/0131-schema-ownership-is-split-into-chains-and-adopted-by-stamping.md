@@ -36,7 +36,8 @@ legacy chain, a change to an owned table lands in both.
 A legacy database is **adopted, never replayed**. Adoption requires the exact
 legacy applied set and the legacy-head schema fingerprint. It creates the two
 version tables and stamps the baselines in one transaction, with no other
-DDL. `goose_db_version` and the media tables stay, inert.
+DDL. `goose_db_version` and the media tables stay, inert, apart from one fence
+row (see the amendment below).
 
 Ownership questions settled on the way:
 
@@ -57,11 +58,36 @@ Ownership questions settled on the way:
 6. **Legacy media rows** on an adopted database (seeded `quality_profiles`)
    are left inert. They are outside the owned fingerprint.
 
+## Amendment (2026-12-11): the fence
+
+An adopted database keeps its legacy rows, so a legacy binary (a rollback, or
+a stray restore) would read it as fully migrated, and would write against
+whatever the fabric and personal chains have since made of it. That is the
+silent corruption the legacy migrator's downgrade guard exists to stop.
+
+So adoption, in its one transaction, also records `FenceVersion` (1,000,000)
+in `goose_db_version`. A fresh database built by the chains gets a
+`goose_db_version` holding only that row. The number is far above any legacy
+migration, so every legacy binary ever shipped refuses the database with its
+existing guard, unchanged:
+- `sqlite.Migrate` returns `ErrSchemaNewerThanBinary`;
+- recovery's dry run refuses, because a backup's manifest reports the
+  legacy table's reading, now the fence, as its schema version.
+
+The signed backup manifest's shape is unchanged, so peers of mixed versions
+keep verifying each other's backups.
+
+`schemaset.Split` runs the chains: it builds a fresh database, adopts a legacy
+one, fences one adopted before the fence existed, and brings both chains up.
+It refuses a chain above what the binary embeds, with the same sentinel.
+
 ## Consequences
 
-- Neither binary links the chains until Stage 2 switches Mnemosyne over, and
+- No binary selects the chains until Stage 2 switches Mnemosyne over, and
   heyarr's own split is a later decision. Until then, owned DDL is maintained
   in two chains.
+- A database adopted or built by the chains is refused by every legacy
+  binary.
 - Rollback of an adoption is a snapshot restore and the previous binary,
   never a Down migration.
 

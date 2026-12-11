@@ -9,9 +9,8 @@
 // owned tables byte for byte as a legacy database carries them, including the
 // text ALTER and RENAME rewrote.
 //
-// Nothing links this package yet. The binaries keep running sqlite.Migrate on
-// the legacy chain until Stage 2 switches Mnemosyne over, and heyarr stays on
-// the legacy chain for the whole of #975.
+// schemaset.Split runs these chains. Nothing selects it until Stage 2 switches
+// Mnemosyne over; heyarr stays on the legacy chain for the whole of #975.
 package baseline
 
 import (
@@ -33,7 +32,8 @@ import (
 var migrations embed.FS
 
 // The version tables the two chains record into. Neither is the legacy
-// chain's goose_db_version, which an adopted database keeps, inert.
+// chain's goose_db_version, which an adopted database keeps, inert apart from
+// the fence (FenceVersion).
 const (
 	FabricVersionTable   = "fabric_schema_version"
 	PersonalVersionTable = "personal_schema_version"

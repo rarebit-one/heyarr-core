@@ -99,8 +99,10 @@ var afterFabricStamp func(*sql.Tx) error
 //
 // The checks run again inside the one IMMEDIATE transaction that stamps, so
 // a concurrent migration or adoption cannot slip between check and stamp.
-// The transaction creates the two version tables and their rows and nothing
-// else; goose_db_version and the media tables stay as they are, inert.
+// The transaction creates the two version tables and their rows, and records
+// FenceVersion in goose_db_version so no legacy binary opens the database
+// again, and nothing else: the legacy rows and the media tables stay as they
+// are, inert.
 func Adopt(ctx context.Context, db *sqlite.DB) (Outcome, error) {
 	// The early check refuses without taking the write lock. It reads in one
 	// transaction because its checks are several statements: read outside
@@ -124,7 +126,10 @@ func Adopt(ctx context.Context, db *sqlite.DB) (Outcome, error) {
 				return err
 			}
 		}
-		return stamp(ctx, tx, PersonalVersionTable, personalBaseline)
+		if err := stamp(ctx, tx, PersonalVersionTable, personalBaseline); err != nil {
+			return err
+		}
+		return fence(ctx, tx)
 	})
 	if err != nil {
 		return 0, err
@@ -169,8 +174,16 @@ func stamp(ctx context.Context, tx *sql.Tx, table string, versions []int64) erro
 }
 
 // verifyAdopted reads the committed result back through the chains
-// themselves: both fully applied, and the legacy objects untouched.
+// themselves: both fully applied, the legacy objects untouched, and fenced.
 func verifyAdopted(ctx context.Context, db *sqlite.DB) error {
+	fenced, err := Fenced(ctx, db.Writer())
+	if err != nil {
+		return err
+	}
+	if !fenced {
+		return fmt.Errorf("baseline: after adoption %s does not record the fence %d",
+			schemachain.LegacyTable, FenceVersion)
+	}
 	for _, ns := range []schemachain.Namespace{Fabric(), Personal()} {
 		c, err := schemachain.New(db.Writer(), ns)
 		if err != nil {

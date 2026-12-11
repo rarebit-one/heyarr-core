@@ -57,6 +57,7 @@ The test passes only when all of these hold:
 | `before.integrity_check` / `foreign_key_violations` / `auto_vacuum` | `["ok"]` / `0` / `2` |
 | `adoption.outcome` / `adoption.second` | `adopted` / `already adopted` (a legacy copy must be adopted by this run) |
 | `after.legacy_unchanged` and an empty `after.unapplied` | `true` and `[]` |
+| `after.fenced` | `true` (the legacy table records the fence, so no legacy binary opens the database) |
 
 `before.media_rows` and `before.jobs` are for information. They show whether
 the legacy media tables hold rows, and which job types sit in the queue.
