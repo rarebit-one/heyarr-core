@@ -40,6 +40,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/peer/backupsync"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/backup"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 )
 
 // §51's recovery inputs, and how each is provided.
@@ -100,6 +101,10 @@ type FetchOptions struct {
 	WorkDir string
 	// Now stamps the age (ADR-0017).
 	Now func() time.Time
+	// Schema is the schema the recovering binary runs; a backup newer than
+	// it is refused. Required: a caller that forgot it must not silently
+	// recover onto the wrong chain.
+	Schema schemaset.Set
 }
 
 // ErrUnsignedRecovery is a fetched backup with no signature. A recovery trusts a
@@ -110,7 +115,7 @@ var ErrUnsignedRecovery = errors.New("recover: the backup is unsigned and cannot
 // ErrSchemaTooNew is a backup at a schema version this binary does not know. A
 // restore that ran the control plane at a schema it cannot fully understand
 // would corrupt rather than fail, so the dry run refuses it up front — the same
-// refusal sqlite.Migrate makes as a backstop, moved to where nothing is yet
+// refusal the schema's Prepare makes as a backstop, moved to where nothing is yet
 // installed.
 var ErrSchemaTooNew = errors.New("recover: the backup is at a newer schema than this binary knows")
 
@@ -158,10 +163,13 @@ func Fetch(ctx context.Context, opts FetchOptions) (Plan, error) {
 	_ = opened.Close()
 
 	// Refuse a backup this binary is too old to run, in the dry run, before
-	// anything is installed. sqlite.Migrate makes the same refusal as a backstop
+	// anything is installed. The schema's Prepare makes the same refusal as a backstop
 	// during Apply, but catching it here means the operator learns it from a
 	// report rather than from a half-finished restore.
-	known, err := sqlite.KnownSchemaVersion()
+	if opts.Schema == nil {
+		return Plan{}, ErrNoSchema
+	}
+	known, err := opts.Schema.Known()
 	if err != nil {
 		return Plan{}, err
 	}
@@ -208,7 +216,13 @@ type ApplyOptions struct {
 	Store *cas.FS
 	// Now stamps the reclaim.
 	Now func() time.Time
+	// Schema is the schema the restored database is prepared for: the one
+	// the recovering binary runs. Required, as for FetchOptions.
+	Schema schemaset.Set
 }
+
+// ErrNoSchema is a Fetch or Apply whose options name no schema set.
+var ErrNoSchema = errors.New("recover: no schema set was given")
 
 // Apply installs the identity, restores the control database, binds the CAS
 // marker and voids the dead node's leases. The caller has already refused a live
@@ -219,6 +233,9 @@ func Apply(ctx context.Context, plan Plan, seed []byte, opts ApplyOptions) error
 	}
 	if opts.DataDir == "" {
 		return errors.New("recover: a data directory is required")
+	}
+	if opts.Schema == nil {
+		return ErrNoSchema
 	}
 
 	// 1. The identity first, so the restored control plane and the key agree, and
@@ -237,7 +254,7 @@ func Apply(ctx context.Context, plan Plan, seed []byte, opts ApplyOptions) error
 		return fmt.Errorf("recover: restoring the control database: %w", err)
 	}
 
-	// 3. Open it and run migrations. sqlite.Migrate refuses a database newer than
+	// 3. Open it and run migrations. Prepare refuses a database newer than
 	//    this binary (ErrSchemaNewerThanBinary) and runs pending migrations when
 	//    the binary is newer — the N-1 refusal and the N+1 upgrade, both free.
 	db, err := sqlite.Open(ctx, sqlite.Options{Path: dbPath})
@@ -245,7 +262,7 @@ func Apply(ctx context.Context, plan Plan, seed []byte, opts ApplyOptions) error
 		return fmt.Errorf("recover: opening the restored database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
-	if err := sqlite.Migrate(ctx, db); err != nil {
+	if err := opts.Schema.Prepare(ctx, db); err != nil {
 		return fmt.Errorf("recover: migrating the restored database: %w", err)
 	}
 

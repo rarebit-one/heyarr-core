@@ -46,6 +46,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 )
 
 // gcBeatInterval is how often the personal worker enqueues a gc_blobs sweep.
@@ -128,7 +129,7 @@ func (pw *PersonalWorker) Run(ctx context.Context) error {
 	// ADR-0003). A personal worker started before any controller has ever run
 	// waits here, which is an ordinary startup state when the roles start
 	// concurrently (ADR-0002).
-	if err := WaitForSchema(ctx, db, pw.log, SchemaWait); err != nil {
+	if err := WaitForSchema(ctx, db, schemaset.For(true), pw.log, SchemaWait); err != nil {
 		if ctx.Err() != nil {
 			pw.log.Info("mnemosyne worker stopped while waiting for the schema")
 			return nil

@@ -60,7 +60,7 @@ func withLedger(ctx context.Context, configPath string, fn func(context.Context,
 		return fmt.Errorf("admin: opening the controller database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
-	if err := sqlite.Migrate(ctx, db); err != nil {
+	if err := schemaFor(cfg).Prepare(ctx, db); err != nil {
 		return fmt.Errorf("admin: migrating the controller database: %w", err)
 	}
 	eventLog, err := events.New(events.Options{Writer: db.Writer(), Reader: db.Reader()})

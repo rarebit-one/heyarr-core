@@ -24,6 +24,7 @@ import (
 	recover "github.com/rarebit-one/heyarr-core/internal/peer/recover"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/backup"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 
@@ -36,6 +37,7 @@ func TestFetchPropagatesAFetchError(t *testing.T) {
 	_, priv, _ := ed25519.GenerateKey(nil)
 
 	plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:       schemaset.Legacy{},
 		Fetcher:      fetcher{err: errFetchBoom},
 		IdentitySeed: priv.Seed(),
 		WorkDir:      t.TempDir(),
@@ -65,6 +67,7 @@ func TestApplyPartialStateExistingDBNoKey(t *testing.T) {
 	t.Parallel()
 	dir, manifest, seed := signedBackup(t, "peer-a")
 	plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:  schemaset.Legacy{},
 		Fetcher: fetcher{bundleDir: dir, manifest: manifest}, IdentitySeed: seed, WorkDir: t.TempDir(),
 	})
 	if err != nil {
@@ -94,7 +97,7 @@ func TestApplyPartialStateExistingDBNoKey(t *testing.T) {
 	}
 
 	store, _ := cas.OpenFS(filepath.Join(dataDir, "cas"))
-	applyErr := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir, Store: store})
+	applyErr := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{Schema: schemaset.Legacy{}, DataDir: dataDir, Store: store})
 
 	// OBSERVED behavior: Apply succeeds. It installs the key, then OVERWRITES the
 	// pre-existing DB with the restored one.
@@ -135,6 +138,7 @@ func TestApplyPartialStateKeyNoDB(t *testing.T) {
 	t.Parallel()
 	dir, manifest, seed := signedBackup(t, "peer-a")
 	plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:  schemaset.Legacy{},
 		Fetcher: fetcher{bundleDir: dir, manifest: manifest}, IdentitySeed: seed, WorkDir: t.TempDir(),
 	})
 	if err != nil {
@@ -152,7 +156,7 @@ func TestApplyPartialStateKeyNoDB(t *testing.T) {
 	}
 
 	store, _ := cas.OpenFS(filepath.Join(dataDir, "cas"))
-	applyErr := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir, Store: store})
+	applyErr := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{Schema: schemaset.Legacy{}, DataDir: dataDir, Store: store})
 
 	// OBSERVED behavior: Apply aborts at step 1 with ErrKeyExists, BEFORE the DB
 	// is created. The data dir is left exactly as it was — the key that was
@@ -223,6 +227,7 @@ func TestApplyVoidsLeasesEndToEnd(t *testing.T) {
 	dir, manifest, seed, jobID := leasedBackup(t, "peer-a")
 
 	plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:  schemaset.Legacy{},
 		Fetcher: fetcher{bundleDir: dir, manifest: manifest}, IdentitySeed: seed, WorkDir: t.TempDir(),
 	})
 	if err != nil {
@@ -234,7 +239,7 @@ func TestApplyVoidsLeasesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir, Store: store}); err != nil {
+	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{Schema: schemaset.Legacy{}, DataDir: dataDir, Store: store}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 
@@ -273,6 +278,7 @@ func TestFetchAgeFormatting(t *testing.T) {
 		t.Parallel()
 		dir, manifest, seed := signedBackup(t, "peer-a")
 		plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+			Schema:       schemaset.Legacy{},
 			Fetcher:      fetcher{bundleDir: dir, manifest: manifest},
 			IdentitySeed: seed,
 			WorkDir:      t.TempDir(),
@@ -290,6 +296,7 @@ func TestFetchAgeFormatting(t *testing.T) {
 		t.Parallel()
 		dir, manifest, seed := signedBackup(t, "peer-a")
 		plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+			Schema:       schemaset.Legacy{},
 			Fetcher:      fetcher{bundleDir: dir, manifest: manifest},
 			IdentitySeed: seed,
 			WorkDir:      t.TempDir(),
@@ -312,6 +319,7 @@ func TestApplyWithNilStore(t *testing.T) {
 	t.Parallel()
 	dir, manifest, seed := signedBackup(t, "peer-a")
 	plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:  schemaset.Legacy{},
 		Fetcher: fetcher{bundleDir: dir, manifest: manifest}, IdentitySeed: seed, WorkDir: t.TempDir(),
 	})
 	if err != nil {
@@ -321,7 +329,7 @@ func TestApplyWithNilStore(t *testing.T) {
 	dataDir := t.TempDir()
 	// Store is optional: the CAS marker bind (step 4) is skipped when nil, and
 	// the identity install + DB restore must still complete cleanly.
-	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir, Store: nil}); err != nil {
+	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{Schema: schemaset.Legacy{}, DataDir: dataDir, Store: nil}); err != nil {
 		t.Fatalf("apply with nil store: %v", err)
 	}
 

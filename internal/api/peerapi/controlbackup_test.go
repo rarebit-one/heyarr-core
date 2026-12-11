@@ -16,6 +16,7 @@ import (
 	recover "github.com/rarebit-one/heyarr-core/internal/peer/recover"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/backup"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 
@@ -195,6 +196,7 @@ func TestRecoverRoundTripIsRecognisedByThePeer(t *testing.T) {
 
 	// Recover: fetch A's backup from B and apply it into a fresh data dir.
 	plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:  schemaset.Legacy{},
 		Fetcher: pusher, From: bTarget, IdentitySeed: seed, WorkDir: t.TempDir(),
 	})
 	if err != nil {
@@ -208,7 +210,7 @@ func TestRecoverRoundTripIsRecognisedByThePeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir, Store: casStore}); err != nil {
+	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{Schema: schemaset.Legacy{}, DataDir: dataDir, Store: casStore}); err != nil {
 		t.Fatalf("recover apply: %v", err)
 	}
 

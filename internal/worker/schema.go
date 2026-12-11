@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 )
 
 // There is no minimum schema version to keep up to date here. A worker requires
@@ -48,19 +49,20 @@ func DatabaseOptions(path string, log *slog.Logger) sqlite.Options {
 	return sqlite.Options{Path: path, Logger: log, WriteWait: sqlite.ServiceWriteWait}
 }
 
-// WaitForSchema blocks until the controller has applied every migration this
-// worker's binary knows about, polling for the condition rather than sleeping.
-func WaitForSchema(ctx context.Context, db *sqlite.DB, log *slog.Logger, wait time.Duration) error {
+// WaitForSchema blocks until the controller has applied every migration of
+// set this worker's binary knows about, polling for the condition rather than
+// sleeping.
+func WaitForSchema(ctx context.Context, db *sqlite.DB, set schemaset.Set, log *slog.Logger, wait time.Duration) error {
 	deadline := time.Now().Add(wait)
 	last := -1
 	for {
-		missing, err := sqlite.UnappliedMigrations(ctx, db)
+		missing, err := set.Unapplied(ctx, db)
 		if err == nil && len(missing) == 0 {
 			return nil
 		}
 		if err == nil && len(missing) != last {
 			log.Info("waiting for the controller to migrate the schema",
-				"unapplied", len(missing), "first", missing[0], "last", missing[len(missing)-1])
+				"unapplied", len(missing), "first", missing[0].String(), "last", missing[len(missing)-1].String())
 			last = len(missing)
 		}
 		if time.Now().After(deadline) {
@@ -81,11 +83,11 @@ func WaitForSchema(ctx context.Context, db *sqlite.DB, log *slog.Logger, wait ti
 
 // describeVersions renders a list of migration versions for an error message,
 // eliding the middle of a long one: "00041, 00042, ... 00054 (14)".
-func describeVersions(versions []int64) string {
-	format := func(vs []int64) string {
+func describeVersions(versions []schemaset.Migration) string {
+	format := func(vs []schemaset.Migration) string {
 		parts := make([]string, len(vs))
 		for i, v := range vs {
-			parts[i] = fmt.Sprintf("%05d", v)
+			parts[i] = v.String()
 		}
 		return strings.Join(parts, ", ")
 	}

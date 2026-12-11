@@ -28,6 +28,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/scanstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
 	"github.com/rarebit-one/heyarr-core/internal/providers/musicbrainz"
 	"github.com/rarebit-one/heyarr-core/internal/providers/openlibrary"
@@ -106,7 +107,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	// Unlike opening the database, WAITING is interruptible: a SIGTERM arriving
 	// while the controller is still migrating should stop this process, not
 	// leave it polling for two minutes past the point anyone wanted it alive.
-	if err := worker.WaitForSchema(ctx, db, w.log, worker.SchemaWait); err != nil {
+	if err := worker.WaitForSchema(ctx, db, schemaset.For(false), w.log, worker.SchemaWait); err != nil {
 		if ctx.Err() != nil {
 			w.log.Info("worker stopped while waiting for the schema")
 			return nil

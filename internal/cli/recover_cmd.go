@@ -134,7 +134,7 @@ func runRecover(ctx context.Context, configPath string, out io.Writer, f recover
 
 	plan, err := recover.Fetch(ctx, recover.FetchOptions{
 		Fetcher: fetcher, From: target, Generation: f.generation,
-		IdentitySeed: seed, WorkDir: workDir, Now: time.Now,
+		IdentitySeed: seed, WorkDir: workDir, Now: time.Now, Schema: schemaFor(cfg),
 	})
 	if err != nil {
 		return err
@@ -153,7 +153,7 @@ func runRecover(ctx context.Context, configPath string, out io.Writer, f recover
 		return fmt.Errorf("opening the content store: %w", err)
 	}
 	if err := recover.Apply(ctx, plan, seed, recover.ApplyOptions{
-		DataDir: cfg.DataDir, Store: store, Now: time.Now,
+		DataDir: cfg.DataDir, Store: store, Now: time.Now, Schema: schemaFor(cfg),
 	}); err != nil {
 		return err
 	}

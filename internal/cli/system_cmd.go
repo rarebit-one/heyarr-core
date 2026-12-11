@@ -11,7 +11,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/internal/buildinfo"
 	"github.com/rarebit-one/heyarr-core/internal/client"
-	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 )
 
 // ErrDrift is returned when `heyarr system drift` finds an instance that is not
@@ -70,7 +70,7 @@ type driftFlags struct {
 	schema  int64
 }
 
-func newSystemDriftCommand(_ Options, configPath *string) *cobra.Command {
+func newSystemDriftCommand(opts Options, configPath *string) *cobra.Command {
 	var (
 		flags  clientFlags
 		expect driftFlags
@@ -111,7 +111,7 @@ deployment ran two milestones behind with everything green (#132).
 Exits non-zero when either half has drifted, so this can be a cron job.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			want, err := expect.expectation()
+			want, err := expect.expectation(opts.schema())
 			if err != nil {
 				return err
 			}
@@ -152,7 +152,7 @@ Exits non-zero when either half has drifted, so this can be a cron job.`,
 // expectation had to be supplied every time is one nobody runs; a drift check
 // that defaults to "the thing you are holding" answers the question with no
 // arguments at all, on a laptop with no network beyond the instance.
-func (f driftFlags) expectation() (client.Expectation, error) {
+func (f driftFlags) expectation(schema schemaset.Set) (client.Expectation, error) {
 	self := buildinfo.Get()
 	want := client.Expectation{
 		Build:  client.BuildIdentity{Version: f.version, Commit: f.commit},
@@ -169,7 +169,7 @@ func (f driftFlags) expectation() (client.Expectation, error) {
 		return client.Expectation{}, errors.New("--expected-schema cannot be negative")
 	}
 	if f.schema == 0 {
-		known, err := sqlite.KnownSchemaVersion()
+		known, err := schema.Known()
 		if err != nil {
 			return client.Expectation{}, err
 		}

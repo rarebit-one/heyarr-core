@@ -24,6 +24,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/internal/buildinfo"
 	"github.com/rarebit-one/heyarr-core/internal/config"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 )
 
 // Options are the process-level inputs to the command tree, injected so tests
@@ -34,7 +35,15 @@ type Options struct {
 	// ShutdownGrace bounds how long roles may take to stop. Zero means
 	// DefaultShutdownGrace.
 	ShutdownGrace time.Duration
+
+	// personal is the Binary's, set by NewRoot for the commands it adds.
+	personal bool
 }
+
+// schema is the schema the binary running these commands embeds: what a
+// command compares a remote instance against when it has no configuration
+// to read a profile from (#975).
+func (opts Options) schema() schemaset.Set { return schemaset.For(opts.personal) }
 
 // withDefaults fills the zero fields of opts.
 func (opts Options) withDefaults() Options {
@@ -54,9 +63,12 @@ func (opts Options) withDefaults() Options {
 // the commands themselves: the name, the help text and how the configuration
 // file is found and loaded.
 type Binary struct {
-	Name  string
-	Short string
-	Long  string
+	// Personal is the Mnemosyne binary, whose controller runs the personal
+	// profile's schema (#975).
+	Personal bool
+	Name     string
+	Short    string
+	Long     string
 	// ConfigUsage is the persistent --config flag's usage line.
 	ConfigUsage string
 	// ConfigPrintLong is `config print`'s long help.
@@ -89,8 +101,9 @@ frequently not what any single source says.`,
 // Mnemosyne is the mnemosyne binary's root: personal profile, MNEMOSYNE_
 // environment (ADR-0107).
 var Mnemosyne = Binary{
-	Name:  "mnemosyne",
-	Short: "Personal media service — encrypted vaults, drive CRDT, placement pins",
+	Personal: true,
+	Name:     "mnemosyne",
+	Short:    "Personal media service — encrypted vaults, drive CRDT, placement pins",
 	Long: `Mnemosyne manages encrypted personal media across trusted devices and peers.
 
 It is the personal-plane half of the heyarr-core repository (ADR-0107): a
@@ -114,6 +127,7 @@ have been layered and validated — which is what Mnemosyne will actually use.`,
 // path adds' commands are handed is resolved before any of them runs.
 func NewRoot(opts Options, b Binary, adds func(opts Options, configPath *string) []*cobra.Command) *cobra.Command {
 	opts = opts.withDefaults()
+	opts.personal = b.Personal
 
 	var configPath string
 
