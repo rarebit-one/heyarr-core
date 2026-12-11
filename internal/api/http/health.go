@@ -290,6 +290,19 @@ type SchemaChain struct {
 	Unapplied []int64 `json:"unapplied"`
 }
 
+// withChains is the schema drift once the chains are known: unknown when they
+// could not be read — like placement, an unread chain must not read as a
+// current one — and otherwise chainsBehind.
+func withChains(report drift.Schema, chains []SchemaChain, readErr error) drift.Schema {
+	if readErr != nil {
+		report.Status = drift.StatusUnknown
+		report.MigrationsBehind, report.MigrationsAhead = 0, 0
+		report.Detail = "the schema chains could not be read: " + readErr.Error()
+		return report
+	}
+	return chainsBehind(report, chains)
+}
+
 // chainsBehind turns a scalar "current" into "behind" when a chain the scalar
 // does not cover has unapplied migrations. The scalar is the fabric chain's
 // (#975), so without this a personal chain left behind would read as current.
@@ -330,12 +343,11 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	if s.schemaChains != nil {
 		var err error
 		if chains, err = s.schemaChains(ctx); err != nil {
-			// Reported, not failed, like placement: the scalar still answers.
 			s.log.Warn("schema chains could not be read", "error", err)
 			chains = nil
 		}
 		if r.URL.Query().Get(expectedSchemaParam) == "" {
-			report.Schema = chainsBehind(report.Schema, chains)
+			report.Schema = withChains(report.Schema, chains, err)
 		}
 	}
 

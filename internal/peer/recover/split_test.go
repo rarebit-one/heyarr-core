@@ -114,3 +114,17 @@ func TestASplitBinaryRefusesANewerSplitBackup(t *testing.T) {
 		t.Errorf("a split binary's dry run on a newer split backup = %v, want ErrSchemaTooNew", err)
 	}
 }
+
+// A legacy backup short of the adoptable head is refused in the dry run —
+// Prepare would refuse to adopt it after installing — and not as "too new".
+func TestASplitBinaryRefusesALegacyBackupThatWillNotAdopt(t *testing.T) {
+	dir, m, seed := backupOfSet(t, schemaset.Legacy{}, func(db *sqlite.DB) {
+		if _, err := db.Writer().ExecContext(t.Context(), `DELETE FROM goose_db_version WHERE version_id = 81`); err != nil {
+			t.Fatal(err)
+		}
+	})
+	_, err := fetchWith(t, schemaset.Split{}, dir, m, seed)
+	if err == nil || errors.Is(err, recover.ErrSchemaTooNew) || !errors.Is(err, baseline.ErrNotAdoptable) {
+		t.Errorf("a split dry run on a legacy backup short of the head = %v, want ErrNotAdoptable (not ErrSchemaTooNew)", err)
+	}
+}

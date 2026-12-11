@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -37,5 +38,13 @@ func TestALegacyNodeReportsNoChains(t *testing.T) {
 	}
 	if strings.Contains(string(b), "schema_chains") {
 		t.Errorf("a legacy node's body names schema_chains: %s", b)
+	}
+}
+
+// Chains that could not be read make the schema drift unknown, never current.
+func TestUnreadChainsAreUnknownDrift(t *testing.T) {
+	got := withChains(drift.CompareSchema(2, 2), nil, errors.New("reader pool busy"))
+	if got.Status != drift.StatusUnknown || !strings.Contains(got.Detail, "reader pool busy") {
+		t.Errorf("withChains on a read error = %+v, want unknown naming the error", got)
 	}
 }
