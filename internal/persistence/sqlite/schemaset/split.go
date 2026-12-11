@@ -138,6 +138,69 @@ func (s Split) Unapplied(ctx context.Context, db *sqlite.DB) ([]Migration, error
 	return out, nil
 }
 
+// Admit implements Set. A recovery may install a backup Split can prepare: a
+// split database whose chains are no newer than this binary's, or a legacy
+// database at the adoptable head, which Prepare will adopt (a legacy-81
+// backup must not be refused just because the chains start at 1). Anything
+// else is refused before it is installed. manifestVersion is not used: on a
+// split database it is the fence.
+func (s Split) Admit(ctx context.Context, snapshot *sql.DB, _ int64) error {
+	st, err := inspect(ctx, snapshot)
+	if err != nil {
+		return err
+	}
+	switch {
+	case st.fenced && st.chains:
+		chains, err := s.chains(snapshot)
+		if err != nil {
+			return err
+		}
+		for _, c := range chains {
+			if err := refuseNewer(ctx, c.chain, c.name); err != nil {
+				return err
+			}
+		}
+		return nil
+	case st.legacyTable && !st.fenced:
+		if _, err := baseline.Adoptable(ctx, snapshot); err != nil {
+			return fmt.Errorf("schemaset: the backup will not adopt: %w", err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: the backup holds neither a split nor an adoptable legacy database", ErrUnrecognised)
+	}
+}
+
+// Chains implements Set: the fabric chain and then the personal chain. It
+// only reads.
+func (s Split) Chains(ctx context.Context, db *sqlite.DB) ([]Chain, error) {
+	chains, err := s.chains(db.Reader())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Chain, 0, len(chains))
+	for _, c := range chains {
+		applied, err := c.chain.Applied(ctx)
+		if err != nil {
+			return nil, err
+		}
+		missing, err := c.chain.Unapplied(ctx)
+		if err != nil {
+			return nil, err
+		}
+		known := c.chain.Known()
+		ch := Chain{Name: c.name, Known: known[len(known)-1], Unapplied: missing}
+		if len(applied) > 0 {
+			ch.Applied = applied[len(applied)-1]
+		}
+		if ch.Unapplied == nil {
+			ch.Unapplied = []int64{}
+		}
+		out = append(out, ch)
+	}
+	return out, nil
+}
+
 type namedChain struct {
 	name  string
 	chain *schemachain.Chain

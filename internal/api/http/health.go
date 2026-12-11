@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/api/problem"
@@ -112,13 +113,16 @@ type SystemInfo struct {
 	Build         buildinfo.Info `json:"build"`
 	Peer          PeerInfo       `json:"peer"`
 	SchemaVersion int64          `json:"schema_version"`
-	Drift         drift.Report   `json:"drift"`
-	Database      StorageInfo    `json:"database"`
-	CAS           StorageInfo    `json:"cas"`
-	Events        EventsInfo     `json:"events"`
-	Media         []ToolInfo     `json:"media"`
-	AuthEnabled   bool           `json:"auth_enabled"`
-	Guest         GuestInfo      `json:"guest"`
+	// SchemaChains is each chain of a node whose schema is split into
+	// chains. Absent on a node on the legacy chain alone.
+	SchemaChains []SchemaChain `json:"schema_chains,omitempty"`
+	Drift        drift.Report  `json:"drift"`
+	Database     StorageInfo   `json:"database"`
+	CAS          StorageInfo   `json:"cas"`
+	Events       EventsInfo    `json:"events"`
+	Media        []ToolInfo    `json:"media"`
+	AuthEnabled  bool          `json:"auth_enabled"`
+	Guest        GuestInfo     `json:"guest"`
 }
 
 // GuestInfo tells a client whether anonymous read-only browse is available
@@ -276,6 +280,42 @@ func (s *Server) driftReport(r *http.Request) (drift.Report, *problem.Problem) {
 	return report, nil
 }
 
+// SchemaChain is one migration chain of a split schema (#975): the highest
+// migration it has applied, the highest this binary embeds, and those it has
+// not applied.
+type SchemaChain struct {
+	Chain     string  `json:"chain"`
+	Applied   int64   `json:"applied"`
+	Known     int64   `json:"known"`
+	Unapplied []int64 `json:"unapplied"`
+}
+
+// chainsBehind turns a scalar "current" into "behind" when a chain the scalar
+// does not cover has unapplied migrations. The scalar is the fabric chain's
+// (#975), so without this a personal chain left behind would read as current.
+// It applies only to the comparison against this binary: an expectation
+// supplied per request is a statement about the scalar alone.
+func chainsBehind(report drift.Schema, chains []SchemaChain) drift.Schema {
+	if report.Status != drift.StatusCurrent {
+		return report
+	}
+	var behind int64
+	var names []string
+	for _, c := range chains {
+		if n := int64(len(c.Unapplied)); n > 0 {
+			behind += n
+			names = append(names, c.Chain)
+		}
+	}
+	if behind == 0 {
+		return report
+	}
+	report.Status = drift.StatusBehind
+	report.MigrationsBehind = behind
+	report.Detail = "unapplied migrations in the " + strings.Join(names, " and ") + " chain"
+	return report
+}
+
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 	defer cancel()
@@ -286,6 +326,19 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var chains []SchemaChain
+	if s.schemaChains != nil {
+		var err error
+		if chains, err = s.schemaChains(ctx); err != nil {
+			// Reported, not failed, like placement: the scalar still answers.
+			s.log.Warn("schema chains could not be read", "error", err)
+			chains = nil
+		}
+		if r.URL.Query().Get(expectedSchemaParam) == "" {
+			report.Schema = chainsBehind(report.Schema, chains)
+		}
+	}
+
 	dbCheck := s.checkDatabase(ctx)
 	casCheck := s.checkCAS()
 	eventsInfo := s.eventsHead(ctx)
@@ -294,6 +347,7 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		Build:         s.build,
 		Peer:          PeerInfo{Name: s.cfg.Peer.Name, Site: s.cfg.Peer.Site},
 		SchemaVersion: s.schema,
+		SchemaChains:  chains,
 		Drift:         report,
 		Database:      StorageInfo{Path: s.db.Path(), OK: dbCheck.OK},
 		CAS:           StorageInfo{Path: s.casRoot, OK: casCheck.OK},

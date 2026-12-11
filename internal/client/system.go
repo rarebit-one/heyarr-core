@@ -142,15 +142,27 @@ func (p PlacementDrift) Drifted() bool { return p.Status == DriftBehind }
 // far that has drifted from what was expected, and whether its dependencies
 // work.
 type SystemInfo struct {
-	Build         BuildInfo   `json:"build"`
-	Peer          PeerInfo    `json:"peer"`
-	SchemaVersion int64       `json:"schema_version"`
-	Drift         DriftReport `json:"drift"`
-	Database      StorageInfo `json:"database"`
-	CAS           StorageInfo `json:"cas"`
-	Events        EventsInfo  `json:"events"`
-	Media         []ToolInfo  `json:"media"`
-	AuthEnabled   bool        `json:"auth_enabled"`
+	Build         BuildInfo `json:"build"`
+	Peer          PeerInfo  `json:"peer"`
+	SchemaVersion int64     `json:"schema_version"`
+	// SchemaChains is each chain of a split schema (#975); empty on a node
+	// on the legacy chain alone.
+	SchemaChains []SchemaChain `json:"schema_chains,omitempty"`
+	Drift        DriftReport   `json:"drift"`
+	Database     StorageInfo   `json:"database"`
+	CAS          StorageInfo   `json:"cas"`
+	Events       EventsInfo    `json:"events"`
+	Media        []ToolInfo    `json:"media"`
+	AuthEnabled  bool          `json:"auth_enabled"`
+}
+
+// SchemaChain is one migration chain of a split schema: its highest applied
+// and highest embedded migration, and the ones it has not applied.
+type SchemaChain struct {
+	Chain     string  `json:"chain"`
+	Applied   int64   `json:"applied"`
+	Known     int64   `json:"known"`
+	Unapplied []int64 `json:"unapplied"`
 }
 
 // Expectation is what a caller believes an instance should be running.

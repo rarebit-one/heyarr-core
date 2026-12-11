@@ -11,6 +11,7 @@ package schemaset
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
@@ -37,6 +38,23 @@ type Set interface {
 	// not applied, in order. It only reads, on the reader pool, so a role that
 	// does not own the schema can ask while the controller migrates.
 	Unapplied(ctx context.Context, db *sqlite.DB) ([]Migration, error)
+	// Admit decides, before a recovery installs anything, whether a verified
+	// backup is one this set can prepare. snapshot is the backup's read-only
+	// database and manifestVersion its manifest's scalar. A backup newer than
+	// this binary wraps sqlite.ErrSchemaNewerThanBinary.
+	Admit(ctx context.Context, snapshot *sql.DB, manifestVersion int64) error
+	// Chains is each chain's state, for a node's system report, or nil for a
+	// set that reports only the scalar Version (the legacy chain).
+	Chains(ctx context.Context, db *sqlite.DB) ([]Chain, error)
+}
+
+// Chain is one chain's state in a database: its highest applied and highest
+// embedded migration, and what it has not applied.
+type Chain struct {
+	Name      string
+	Applied   int64
+	Known     int64
+	Unapplied []int64
 }
 
 // Migration names one migration of one chain.
@@ -87,6 +105,23 @@ func (Legacy) Version(ctx context.Context, db *sqlite.DB) (int64, error) {
 
 // Known implements Set with sqlite.KnownSchemaVersion.
 func (Legacy) Known() (int64, error) { return sqlite.KnownSchemaVersion() }
+
+// Admit implements Set exactly as recovery always has: the manifest's version
+// against the highest migration this binary embeds.
+func (l Legacy) Admit(_ context.Context, _ *sql.DB, manifestVersion int64) error {
+	known, err := l.Known()
+	if err != nil {
+		return err
+	}
+	if manifestVersion > known {
+		return fmt.Errorf("%w: backup is at %d, this binary knows up to %d",
+			sqlite.ErrSchemaNewerThanBinary, manifestVersion, known)
+	}
+	return nil
+}
+
+// Chains implements Set: the legacy chain reports only its scalar.
+func (Legacy) Chains(context.Context, *sqlite.DB) ([]Chain, error) { return nil, nil }
 
 // Unapplied implements Set with sqlite.UnappliedMigrations.
 func (Legacy) Unapplied(ctx context.Context, db *sqlite.DB) ([]Migration, error) {

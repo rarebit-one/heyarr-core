@@ -10094,7 +10094,28 @@ components:
           properties:
             name: { type: string }
             site: { type: string }
-        schema_version: { type: integer }
+        schema_version:
+          type: integer
+          description: >-
+            The database's schema version. On a node whose schema is split
+            into chains (Mnemosyne's fabric and personal chains, #975) it is
+            the fabric chain's highest applied migration.
+        schema_chains:
+          type: array
+          description: >-
+            Each migration chain of a split schema. Absent on a node on the
+            legacy chain alone. Drift reports `behind` when any chain has
+            unapplied migrations.
+          items:
+            type: object
+            required: [chain, applied, known, unapplied]
+            properties:
+              chain: { type: string, example: personal }
+              applied: { type: integer }
+              known: { type: integer }
+              unapplied:
+                type: array
+                items: { type: integer }
         drift:
           $ref: "#/components/schemas/DriftReport"
         database:
