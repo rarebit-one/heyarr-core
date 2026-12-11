@@ -276,8 +276,24 @@ func describeBefore(ctx context.Context, q *sql.DB) (BeforeReport, error) {
 	if err != nil {
 		return b, err
 	}
+	return b, countInformational(ctx, q, present, &b)
+}
+
+// countInformational fills b's media row and job counts for the tables in
+// present. A count the copy cannot answer, because a column it reads has
+// drifted, is listed in b.Unavailable and the rest carry on. A cancelled or
+// expired ctx says nothing about the copy, so it fails the rehearsal instead
+// of being reported as an unavailable count.
+func countInformational(ctx context.Context, q *sql.DB, present []string, b *BeforeReport) error {
 	b.MediaRows = make(map[string]int64)
 	b.Unavailable = []string{}
+	unavailable := func(what string, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("baseline: counting %s: %w", what, ctxErr)
+		}
+		b.Unavailable = append(b.Unavailable, fmt.Sprintf("%s: %v", what, err))
+		return nil
+	}
 	for _, name := range slices.Sorted(maps.Keys(rehearsedMediaRows)) {
 		table := name
 		if name == "derived_thumbnails_ready" {
@@ -288,7 +304,9 @@ func describeBefore(ctx context.Context, q *sql.DB) (BeforeReport, error) {
 		}
 		var n int64
 		if err := q.QueryRowContext(ctx, rehearsedMediaRows[name]).Scan(&n); err != nil {
-			b.Unavailable = append(b.Unavailable, fmt.Sprintf("media_rows.%s: %v", name, err))
+			if err := unavailable("media_rows."+name, err); err != nil {
+				return err
+			}
 			continue
 		}
 		b.MediaRows[name] = n
@@ -296,12 +314,11 @@ func describeBefore(ctx context.Context, q *sql.DB) (BeforeReport, error) {
 	if slices.Contains(present, "jobs") {
 		jobs, err := jobCounts(ctx, q)
 		if err != nil {
-			b.Unavailable = append(b.Unavailable, fmt.Sprintf("jobs: %v", err))
-		} else {
-			b.Jobs = jobs
+			return unavailable("jobs", err)
 		}
+		b.Jobs = jobs
 	}
-	return b, nil
+	return nil
 }
 
 func integrityCheck(ctx context.Context, q *sql.DB) ([]string, error) {

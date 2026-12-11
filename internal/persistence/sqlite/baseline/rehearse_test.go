@@ -1,9 +1,11 @@
 package baseline_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,10 +67,8 @@ func TestRehearseAdoptsACopyAndLeavesTheSourceAlone(t *testing.T) {
 		t.Errorf("integrity %v, fk %d, auto_vacuum %d", b.IntegrityCheck, b.ForeignKeyViolations, b.AutoVacuum)
 	}
 	wantRows := map[string]int64{"assets": 0, "scanned_files": 0, "derived_thumbnails": 0, "derived_thumbnails_ready": 0, "quality_profiles": 1}
-	for k, v := range wantRows {
-		if b.MediaRows[k] != v {
-			t.Errorf("media rows %s = %d, want %d", k, b.MediaRows[k], v)
-		}
+	if !maps.Equal(b.MediaRows, wantRows) || len(b.Unavailable) != 0 {
+		t.Errorf("media rows %v (unavailable %q), want %v", b.MediaRows, b.Unavailable, wantRows)
 	}
 	if len(b.Jobs) != 1 || b.Jobs[0] != (baseline.JobCount{Type: "replicate_blob", State: "pending", Count: 1}) {
 		t.Errorf("jobs: %+v", b.Jobs)
@@ -141,6 +141,33 @@ func TestRehearseRecordsADriftedMediaColumnAsUnavailable(t *testing.T) {
 	}
 	if !r.Source.Untouched {
 		t.Error("the source changed")
+	}
+}
+
+// A cancelled context during the informational counts fails them rather than
+// being listed as counts the copy could not answer: it says nothing about the
+// copy, and recording it would report a drift that is not there.
+func TestInformationalCountsFailOnACancelledContext(t *testing.T) {
+	db, err := sqlite.Open(t.Context(), sqlite.Options{Path: snapshotFile(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	present := []string{"assets", "derived_thumbnails", "jobs", "quality_profiles", "scanned_files"}
+
+	b, err := baseline.CountInformational(t.Context(), db.Reader(), present)
+	if err != nil || len(b.Unavailable) != 0 || len(b.MediaRows) != 5 || len(b.Jobs) != 1 {
+		t.Fatalf("live context: %+v, %v", b, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	b, err = baseline.CountInformational(ctx, db.Reader(), present)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if len(b.Unavailable) != 0 {
+		t.Errorf("a cancelled context was reported as unavailable counts: %q", b.Unavailable)
 	}
 }
 
