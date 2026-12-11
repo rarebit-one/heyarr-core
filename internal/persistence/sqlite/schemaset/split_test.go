@@ -191,7 +191,8 @@ func TestSplitUnappliedOnlyReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []schemaset.Migration{
-		{Chain: schemaset.FabricChain, Version: 1}, {Chain: schemaset.FabricChain, Version: 2},
+		{Chain: schemaset.FabricChain, Version: 1},
+		{Chain: schemaset.FabricChain, Version: 2},
 		{Chain: schemaset.PersonalChain, Version: 1},
 	}
 	if !slices.Equal(got, want) {
