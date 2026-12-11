@@ -16,6 +16,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/config"
 	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/client"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/spacerecover"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
@@ -114,12 +115,16 @@ func runSpaceRecover(ctx context.Context, cmd *cobra.Command, configPath, device
 
 	// The control database is needed to read the copies (the default source) or
 	// to store re-wrapped ones; a blob recovery without --rewrap needs none.
-	var db *sqlite.DB
+	var (
+		db     *sqlite.DB
+		schema schemaset.Set
+	)
 	if fromBlob == "" || rewrap {
 		cfg, err := config.LoadFromContext(ctx, configPath)
 		if err != nil {
 			return err
 		}
+		schema = schemaFor(cfg)
 		db, err = sqlite.Open(ctx, sqlite.Options{Path: cfg.Database.Path})
 		if err != nil {
 			return fmt.Errorf("opening the controller database: %w", err)
@@ -160,7 +165,7 @@ func runSpaceRecover(ctx context.Context, cmd *cobra.Command, configPath, device
 	res.Recovered, res.SpaceIDs = len(ids), ids
 
 	if rewrap && len(keys) > 0 {
-		st, err := openRecoverStore(ctx, db)
+		st, err := openRecoverStore(ctx, db, schema)
 		if err != nil {
 			return err
 		}
@@ -190,8 +195,8 @@ func runSpaceRecover(ctx context.Context, cmd *cobra.Command, configPath, device
 
 // openRecoverStore migrates the control database and opens the personal-state
 // store over it — the --rewrap path reads the key history and writes wraps.
-func openRecoverStore(ctx context.Context, db *sqlite.DB) (*psstore.Store, error) {
-	if err := sqlite.Migrate(ctx, db); err != nil {
+func openRecoverStore(ctx context.Context, db *sqlite.DB, schema schemaset.Set) (*psstore.Store, error) {
+	if err := schema.Prepare(ctx, db); err != nil {
 		return nil, fmt.Errorf("migrating the control database: %w", err)
 	}
 	eventLog, err := events.New(events.Options{Writer: db.Writer(), Reader: db.Reader()})

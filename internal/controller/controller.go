@@ -38,6 +38,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/replication"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
 )
@@ -199,14 +200,21 @@ func (c *Controller) Run(ctx context.Context) error {
 	return c.serve(ctx, srv, peerSrv, advertiser)
 }
 
+// schema is the schema this binary's profile runs (#975): one place decides
+// it, for startup, the drift check and every one-shot that migrates.
+func (c *Controller) schema() schemaset.Set {
+	return schemaset.For(c.cfg.Profile == config.ProfilePersonal)
+}
+
 // prepareSchema migrates the database and has the service converge the
 // configuration-owned rows on it, returning the schema version it is at. It
 // runs on the STARTUP context (see Run).
 func (c *Controller) prepareSchema(startupCtx context.Context, db *sqlite.DB) (int64, error) {
-	if err := sqlite.Migrate(startupCtx, db); err != nil {
+	set := c.schema()
+	if err := set.Prepare(startupCtx, db); err != nil {
 		return 0, fmt.Errorf("controller: migrating database: %w", err)
 	}
-	version, err := sqlite.SchemaVersion(startupCtx, db)
+	version, err := set.Version(startupCtx, db)
 	if err != nil {
 		return 0, fmt.Errorf("controller: reading schema version: %w", err)
 	}
@@ -568,7 +576,7 @@ func (c *Controller) newServer(ctx context.Context, db *sqlite.DB, blobStore cas
 	// is actually at. The two are compared on GET /api/v1/system (#150), and
 	// they are read from two different places on purpose: one is compiled in,
 	// the other is on disk, and the whole point is to notice when they disagree.
-	knownSchema, err := sqlite.KnownSchemaVersion()
+	knownSchema, err := c.schema().Known()
 	if err != nil {
 		return nil, nil, fmt.Errorf("controller: %w", err)
 	}

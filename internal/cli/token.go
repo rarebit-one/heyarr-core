@@ -63,7 +63,7 @@ func withStore(ctx context.Context, configPath string, fn func(context.Context, 
 	}
 	defer func() { _ = db.Close() }()
 
-	if err := sqlite.Migrate(ctx, db); err != nil {
+	if err := schemaFor(cfg).Prepare(ctx, db); err != nil {
 		return fmt.Errorf("token: migrating the controller database: %w", err)
 	}
 	store, err := auth.NewStore(auth.StoreOptions{Writer: db.Writer(), Reader: db.Reader()})
