@@ -26,6 +26,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 	psstore "github.com/rarebit-one/heyarr-core/internal/personalstate/store"
 )
 
@@ -35,11 +36,11 @@ type Service struct{}
 var _ service.Service = Service{}
 
 // openLedger opens the shared ledger the personal service's beats and drift
-// read run on (#959), not the media catalog: this node's self peer, and
-// MediaTables, because a Mnemosyne database is still on the shared migration
-// chain and may hold legacy media rows; NoMedia waits for its own chain (#975).
+// read run on (#959), not the media catalog: this node's self peer, and the
+// media definition Mnemosyne's schema calls for — NoMedia, since its database
+// is on its own fabric and personal chains (#975).
 func openLedger(db *sqlite.DB, eventLog *events.Log, peerName, peerSite string, log *slog.Logger) (*corestore.Store, error) {
-	return corestore.OpenSharedChainLedger(db, eventLog, peerName, peerSite, log)
+	return corestore.OpenChainLedger(db, eventLog, peerName, peerSite, log, schemaset.For(true).Media())
 }
 
 // New returns Mnemosyne's personal service, for controller.New.

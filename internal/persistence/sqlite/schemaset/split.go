@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/baseline"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemachain"
@@ -19,7 +20,7 @@ const (
 )
 
 // Split is the fabric chain and then the personal chain (ADR-0131): the schema
-// Mnemosyne moves to. Nothing selects it yet.
+// Mnemosyne runs.
 //
 // Prepare takes a database from one of the states it can explain:
 //
@@ -71,6 +72,12 @@ func (s Split) Prepare(ctx context.Context, db *sqlite.DB) error {
 			return fmt.Errorf("schemaset: finishing a fresh database: %w", err)
 		}
 	case st.legacyTable && !st.fenced && !st.chains:
+		// Adoption commits the database to NoMedia, which refuses media
+		// rows; refuse them here, before the adoption fences the database
+		// against the binary that could still use it.
+		if err := corestore.RefuseMediaRows(ctx, db.Writer()); err != nil {
+			return fmt.Errorf("schemaset: the legacy database still holds media rows: %w", err)
+		}
 		if _, err := baseline.Adopt(ctx, db); err != nil {
 			return fmt.Errorf("schemaset: adopting the legacy database: %w", err)
 		}
@@ -95,6 +102,11 @@ func (s Split) Prepare(ctx context.Context, db *sqlite.DB) error {
 	}
 	return nil
 }
+
+// Media implements Set: the split chains build no media tables, so the ledger
+// runs with corestore.NoMedia, whose guard refuses a database that still
+// holds media rows (an adopted one holds none, #975's rehearsal).
+func (Split) Media() corestore.Media { return corestore.NoMedia{} }
 
 // Version implements Set: the fabric chain's highest applied migration, the
 // scalar a split node reports (owner decision D2, #975).
@@ -169,6 +181,9 @@ func (s Split) Admit(ctx context.Context, snapshot *sql.DB, _ int64) error {
 	case st.legacyTable && !st.fenced && !st.chains:
 		if _, err := baseline.Adoptable(ctx, snapshot); err != nil {
 			return fmt.Errorf("schemaset: the backup will not adopt: %w", err)
+		}
+		if err := corestore.RefuseMediaRows(ctx, snapshot); err != nil {
+			return fmt.Errorf("schemaset: the backup still holds media rows: %w", err)
 		}
 		return nil
 	default:

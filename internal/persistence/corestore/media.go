@@ -178,6 +178,13 @@ type queryer interface {
 // media reference, and fails when it cannot tell. Media tables that are
 // absent, or present and empty, pass. On a *sql.Tx it reads that
 // transaction's snapshot.
+// RefuseMediaRows is NoMedia's guard on its own: ErrMediaRowsPresent when
+// assets, scanned_files or ready derived_thumbnails hold a row, nil otherwise
+// (absent and empty media tables both pass). A caller about to commit a
+// database to NoMedia — adopting it onto Mnemosyne's chains (#975) — asks
+// first, so a database NoMedia would refuse is refused untouched.
+func RefuseMediaRows(ctx context.Context, db *sql.DB) error { return refuseMediaRows(ctx, db) }
+
 func refuseMediaRows(ctx context.Context, q queryer) error {
 	tables, err := presentMediaTables(ctx, q)
 	if err != nil {

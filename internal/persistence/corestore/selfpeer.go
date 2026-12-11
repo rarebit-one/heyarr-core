@@ -176,8 +176,8 @@ type LedgerOptions struct {
 	// exist yet (ADR-0010).
 	Name string
 	Site string
-	// Media is the ledger's media side: MediaTables on any database still on
-	// the shared migration chain (#975).
+	// Media is the ledger's media side: MediaTables on a database on the
+	// legacy shared migration chain, NoMedia on Mnemosyne's own chains (#975).
 	Media             Media
 	Clock             Clock
 	Logger            *slog.Logger
@@ -201,14 +201,22 @@ func OpenLedger(o LedgerOptions) (*Store, error) {
 	})
 }
 
-// OpenSharedChainLedger opens the ledger for a database still on the shared
-// migration chain (#975), which is every database today: its media tables
-// exist, a media node uses them, and a personal node may hold legacy rows in
-// them. So its Media is always MediaTables, never NoMedia, and the callers that
-// open it (the controller, the personal service, the CLI) make no media choice
-// of their own to get wrong (#959).
+// OpenSharedChainLedger opens the ledger for a database on the legacy shared
+// migration chain (#975), heyarr's: its media tables exist and a media node
+// uses them, so its Media is MediaTables. Production callers use
+// OpenChainLedger with their schema set's media, which picks this for heyarr
+// and NoMedia for Mnemosyne.
 func OpenSharedChainLedger(db *sqlite.DB, eventLog *events.Log, name, site string, log *slog.Logger) (*Store, error) {
+	return OpenChainLedger(db, eventLog, name, site, log, MediaTables{})
+}
+
+// OpenChainLedger opens the ledger with the media definition the database's
+// schema calls for (#975): MediaTables on the legacy chain, whose media tables
+// exist, and NoMedia on Mnemosyne's own chains, which build none. The caller
+// takes media from its schema set (schemaset.Set.Media), so the choice is
+// made in one place and follows the schema.
+func OpenChainLedger(db *sqlite.DB, eventLog *events.Log, name, site string, log *slog.Logger, media Media) (*Store, error) {
 	return OpenLedger(LedgerOptions{
-		DB: db, Events: eventLog, Name: name, Site: site, Logger: log, Media: MediaTables{},
+		DB: db, Events: eventLog, Name: name, Site: site, Logger: log, Media: media,
 	})
 }

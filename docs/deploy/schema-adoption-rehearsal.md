@@ -73,3 +73,26 @@ That is evidence for relaxing the gate, not a reason to work around it.
 The report holds counts, version numbers, job types and fingerprints, and
 names the snapshot by its base name only. Remove the working copy once the
 report has been recorded.
+
+## The cutover
+
+From the release that moves Mnemosyne onto the chains, its controller adopts
+the database on its first start: the same strict checks this rehearsal runs,
+then the stamp and the fence, in one transaction. A database it cannot adopt
+is refused and left as it was, and the controller does not start.
+
+For each site, one at a time:
+
+1. Stop Mnemosyne, and take a consistent snapshot of the live database. Keep
+   it: it is the rollback.
+2. Rehearse that snapshot with a checkout at the release you are about to run.
+   Go on only if the test passes, including `after.fenced`.
+3. Start the new release. Its `GET /api/v1/system` reports the fabric chain's
+   version as `schema_version` and both chains under `schema_chains`, with no
+   unapplied migrations.
+
+Rollback is restoring the step 1 snapshot and running the previous binary. An
+earlier binary refuses an adopted database rather than writing to it: its
+controller reports the schema as newer than itself, its worker waits for a
+migration it finds unapplied and then stops, and its recovery refuses the
+backup. Restoring the snapshot is what makes it start again.

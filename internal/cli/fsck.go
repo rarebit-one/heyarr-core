@@ -79,7 +79,7 @@ func withHost(ctx context.Context, configPath string, fn func(context.Context, H
 	// MediaTables: on a media node the media tables are live, and a personal
 	// database still on the shared chain may hold legacy rows in them, so both
 	// weigh media exactly as the media catalog did (#975).
-	ledger, err := corestore.OpenSharedChainLedger(db, eventLog, cfg.Peer.Name, cfg.Peer.Site, nil)
+	ledger, err := corestore.OpenChainLedger(db, eventLog, cfg.Peer.Name, cfg.Peer.Site, nil, schemaFor(cfg).Media())
 	if err != nil {
 		return err
 	}

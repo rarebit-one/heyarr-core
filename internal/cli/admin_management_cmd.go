@@ -67,7 +67,7 @@ func withLedger(ctx context.Context, configPath string, fn func(context.Context,
 	if err != nil {
 		return err
 	}
-	ledger, err := corestore.OpenSharedChainLedger(db, eventLog, cfg.Peer.Name, cfg.Peer.Site, slog.New(slog.DiscardHandler))
+	ledger, err := corestore.OpenChainLedger(db, eventLog, cfg.Peer.Name, cfg.Peer.Site, slog.New(slog.DiscardHandler), schemaFor(cfg).Media())
 	if err != nil {
 		return err
 	}

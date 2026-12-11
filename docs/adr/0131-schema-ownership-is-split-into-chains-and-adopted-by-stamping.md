@@ -88,9 +88,10 @@ binary embeds, with the same sentinel.
 
 ## Consequences
 
-- No binary selects the chains until Stage 2 switches Mnemosyne over, and
-  heyarr's own split is a later decision. Until then, owned DDL is maintained
-  in two chains.
+- Mnemosyne runs the chains (`schemaset.For(personal)` is `Split`) and its
+  ledger runs with `NoMedia`. heyarr stays on the legacy chain, and its own
+  split is a later decision; until then, owned DDL is maintained in two
+  chains.
 - A database adopted or built by the chains is refused by every legacy
   binary.
 - Rollback of an adoption is a snapshot restore and the previous binary,

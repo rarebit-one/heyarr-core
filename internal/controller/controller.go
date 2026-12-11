@@ -424,11 +424,10 @@ func (c *Controller) startLeaseFetch(ctx context.Context, db *sqlite.DB, eventLo
 }
 
 // openLedger opens the shared ledger over db for the core (#959): this node's
-// self peer, and MediaTables, because every database the core opens is still
-// on the shared migration chain, whose media tables a media node uses and a
-// personal node may hold legacy rows in (#975).
+// self peer, and the media definition its schema calls for (#975):
+// MediaTables on heyarr's legacy chain, NoMedia on Mnemosyne's own chains.
 func (c *Controller) openLedger(db *sqlite.DB, eventLog *events.Log) (*corestore.Store, error) {
-	return corestore.OpenSharedChainLedger(db, eventLog, c.cfg.Peer.Name, c.cfg.Peer.Site, c.log)
+	return corestore.OpenChainLedger(db, eventLog, c.cfg.Peer.Name, c.cfg.Peer.Site, c.log, c.schema().Media())
 }
 
 // startDeviceLeases starts the device write lease beat on the serving context,
