@@ -202,3 +202,12 @@ func TestSplitUnappliedOnlyReads(t *testing.T) {
 		t.Errorf("Unapplied created %v", ts)
 	}
 }
+
+// Each set names itself for logs and errors.
+func TestEachSetNamesItself(t *testing.T) {
+	for want, set := range map[string]schemaset.Set{"legacy": schemaset.Legacy{}, "split": schemaset.Split{}} {
+		if got := set.Name(); got != want {
+			t.Errorf("%T.Name() = %q, want %q", set, got, want)
+		}
+	}
+}
