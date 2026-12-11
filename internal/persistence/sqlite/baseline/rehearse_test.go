@@ -294,6 +294,7 @@ func TestReportOKRequiresEveryRow(t *testing.T) {
 		"second adoption":         func(r *baseline.Report) { r.Adoption.Second = "error: x" },
 		"no after":                func(r *baseline.Report) { r.After = nil },
 		"legacy changed":          func(r *baseline.Report) { r.After.LegacyUnchanged = false },
+		"not fenced":              func(r *baseline.Report) { r.After.Fenced = false },
 		"owned changed":           func(r *baseline.Report) { r.After.OwnedFingerprint = "x" },
 		"unapplied":               func(r *baseline.Report) { r.After.Unapplied = []int64{3} },
 	} {

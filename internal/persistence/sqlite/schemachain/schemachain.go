@@ -3,9 +3,8 @@
 //
 // It exists so the fabric, personal and media schemas can later be owned by
 // separate chains in one database without replaying the legacy chain that
-// sqlite.Migrate records in goose_db_version. Nothing links it yet: Stage 0
-// of #975 is the runner and its tests, and the binaries, the worker's schema
-// wait and backup/recovery keep reading the legacy chain until Stage 2.
+// sqlite.Migrate records in goose_db_version. schemaset.Split runs the fabric
+// and personal chains through it; nothing selects that set until Stage 2.
 //
 // Unlike sqlite.Migrate it holds no package-level state. Every Chain owns a
 // goose.Provider built from the caller's fs.FS and table name, with goose's
@@ -24,6 +23,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pressly/goose/v3"
@@ -125,6 +125,40 @@ func New(db *sql.DB, ns Namespace) (*Chain, error) {
 
 // Known is every migration the chain embeds, ascending.
 func (c *Chain) Known() []int64 { return slices.Clone(c.known) }
+
+// KnownVersions is every migration ns embeds, ascending, read from the
+// NNNNN_name.sql filenames at the root of its FS without a database: what a
+// binary reports it expects before it has opened one. It agrees with what New
+// lists, which TestKnownVersionsAgreesWithTheProvider pins.
+func KnownVersions(ns Namespace) ([]int64, error) {
+	if ns.FS == nil {
+		return nil, fmt.Errorf("%w: no migration filesystem", ErrInvalidNamespace)
+	}
+	entries, err := fs.ReadDir(ns.FS, ".")
+	if err != nil {
+		return nil, fmt.Errorf("schemachain: %s: reading migrations: %w", ns.Table, err)
+	}
+	var known []int64
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		numeric, _, ok := strings.Cut(e.Name(), "_")
+		if !ok {
+			return nil, fmt.Errorf("schemachain: %s: migration %q does not start with a version", ns.Table, e.Name())
+		}
+		v, err := strconv.ParseInt(numeric, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("schemachain: %s: migration %q: %w", ns.Table, e.Name(), err)
+		}
+		known = append(known, v)
+	}
+	if len(known) == 0 {
+		return nil, fmt.Errorf("schemachain: %s: no migrations are embedded", ns.Table)
+	}
+	slices.Sort(known)
+	return known, nil
+}
 
 // Applied is the complete set of migrations the database has applied in this
 // chain, ascending — never just the highest. Gap-fillers make the highest

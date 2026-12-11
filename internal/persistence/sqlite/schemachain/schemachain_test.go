@@ -512,3 +512,32 @@ func upAndCheck(ctx context.Context, c *Chain, want []int64) error {
 	}
 	return nil
 }
+
+// KnownVersions reads the same set from the filenames that New's provider
+// lists, so a binary reports what it would actually apply.
+func TestKnownVersionsAgreesWithTheProvider(t *testing.T) {
+	ns := Namespace{Table: "test_chain", FS: fstest.MapFS{
+		"00001_a.sql": {Data: []byte("-- +goose Up\nCREATE TABLE a (id INTEGER);\n")},
+		"00003_c.sql": {Data: []byte("-- +goose Up\nCREATE TABLE c (id INTEGER);\n")},
+		"README.md":   {Data: []byte("not a migration")},
+	}}
+	got, err := KnownVersions(ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqlite.Open(t.Context(), sqlite.Options{Path: filepath.Join(t.TempDir(), "k.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	c, err := New(db.Writer(), ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, c.Known()) || !slices.Equal(got, []int64{1, 3}) {
+		t.Errorf("KnownVersions = %v, provider lists %v; want [1 3]", got, c.Known())
+	}
+	if _, err := KnownVersions(Namespace{Table: "empty", FS: fstest.MapFS{}}); err == nil {
+		t.Error("an empty chain reported known versions")
+	}
+}
