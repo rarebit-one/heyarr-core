@@ -61,6 +61,10 @@ The test passes only when all of these hold:
 `before.media_rows` and `before.jobs` are for information. They show whether
 the legacy media tables hold rows, and which job types sit in the queue.
 
+If one of those counts cannot be read, because a media column it uses has
+drifted, it is listed in `before.unavailable` and the rehearsal carries on,
+so the refusal and fingerprints are still reported.
+
 When adoption is refused, `adoption.error` says why. If the whole-schema
 fingerprint differs but `owned_matches` is `true`, only media tables drifted.
 That is evidence for relaxing the gate, not a reason to work around it.

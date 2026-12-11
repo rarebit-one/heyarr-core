@@ -54,6 +54,12 @@ type BeforeReport struct {
 	AutoVacuum           int              `json:"auto_vacuum"`
 	MediaRows            map[string]int64 `json:"media_rows"`
 	Jobs                 []JobCount       `json:"jobs"`
+	// Unavailable names each informational count (media_rows, jobs) the copy
+	// could not answer, with why. Those counts assume the legacy head's
+	// columns, so on a copy whose schema drifted one may fail; the rehearsal
+	// records that and carries on, because the refusal and fingerprints it
+	// goes on to report are what explain the drift.
+	Unavailable []string `json:"unavailable"`
 }
 
 // AppliedSummary describes the legacy chain's applied set against
@@ -270,7 +276,24 @@ func describeBefore(ctx context.Context, q *sql.DB) (BeforeReport, error) {
 	if err != nil {
 		return b, err
 	}
+	return b, countInformational(ctx, q, present, &b)
+}
+
+// countInformational fills b's media row and job counts for the tables in
+// present. A count the copy cannot answer, because a column it reads has
+// drifted, is listed in b.Unavailable and the rest carry on. A cancelled or
+// expired ctx says nothing about the copy, so it fails the rehearsal instead
+// of being reported as an unavailable count.
+func countInformational(ctx context.Context, q *sql.DB, present []string, b *BeforeReport) error {
 	b.MediaRows = make(map[string]int64)
+	b.Unavailable = []string{}
+	unavailable := func(what string, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("baseline: counting %s: %w", what, ctxErr)
+		}
+		b.Unavailable = append(b.Unavailable, fmt.Sprintf("%s: %v", what, err))
+		return nil
+	}
 	for _, name := range slices.Sorted(maps.Keys(rehearsedMediaRows)) {
 		table := name
 		if name == "derived_thumbnails_ready" {
@@ -281,16 +304,21 @@ func describeBefore(ctx context.Context, q *sql.DB) (BeforeReport, error) {
 		}
 		var n int64
 		if err := q.QueryRowContext(ctx, rehearsedMediaRows[name]).Scan(&n); err != nil {
-			return b, fmt.Errorf("baseline: counting %s: %w", name, err)
+			if err := unavailable("media_rows."+name, err); err != nil {
+				return err
+			}
+			continue
 		}
 		b.MediaRows[name] = n
 	}
 	if slices.Contains(present, "jobs") {
-		if b.Jobs, err = jobCounts(ctx, q); err != nil {
-			return b, err
+		jobs, err := jobCounts(ctx, q)
+		if err != nil {
+			return unavailable("jobs", err)
 		}
+		b.Jobs = jobs
 	}
-	return b, nil
+	return nil
 }
 
 func integrityCheck(ctx context.Context, q *sql.DB) ([]string, error) {
