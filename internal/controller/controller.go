@@ -200,8 +200,8 @@ func (c *Controller) Run(ctx context.Context) error {
 	return c.serve(ctx, srv, peerSrv, advertiser)
 }
 
-// schema is the schema this binary's profile runs (#975): one place decides
-// it, for startup, the drift check and every one-shot that migrates.
+// schema is the schema this controller's profile runs (#975), for startup and
+// the drift check. schemaset.For is the one place a profile maps to a set.
 func (c *Controller) schema() schemaset.Set {
 	return schemaset.For(c.cfg.Profile == config.ProfilePersonal)
 }

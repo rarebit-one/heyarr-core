@@ -16,6 +16,7 @@ import (
 	recover "github.com/rarebit-one/heyarr-core/internal/peer/recover"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/backup"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/schemaset"
 	"github.com/rarebit-one/heyarr-core/internal/testutil/testdb"
 )
 
@@ -82,6 +83,7 @@ func TestFetchVerifiesAndPlans(t *testing.T) {
 	dir, manifest, seed := signedBackup(t, "peer-a")
 
 	plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:       schemaset.Legacy{},
 		Fetcher:      fetcher{bundleDir: dir, manifest: manifest},
 		IdentitySeed: seed,
 		WorkDir:      t.TempDir(),
@@ -119,6 +121,7 @@ func TestFetchRefusesAWrongIdentity(t *testing.T) {
 	_, otherPriv, _ := ed25519.GenerateKey(nil)
 
 	_, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:       schemaset.Legacy{},
 		Fetcher:      fetcher{bundleDir: dir, manifest: manifest},
 		IdentitySeed: otherPriv.Seed(),
 		WorkDir:      t.TempDir(),
@@ -132,6 +135,7 @@ func TestApplyRestoresControlPlaneAndIdentity(t *testing.T) {
 	t.Parallel()
 	dir, manifest, seed := signedBackup(t, "peer-a")
 	plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:  schemaset.Legacy{},
 		Fetcher: fetcher{bundleDir: dir, manifest: manifest}, IdentitySeed: seed, WorkDir: t.TempDir(),
 	})
 	if err != nil {
@@ -143,7 +147,7 @@ func TestApplyRestoresControlPlaneAndIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir, Store: store}); err != nil {
+	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{Schema: schemaset.Legacy{}, DataDir: dataDir, Store: store}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 
@@ -186,6 +190,7 @@ func TestApplyRefusesToOverwriteAnIdentity(t *testing.T) {
 	t.Parallel()
 	dir, manifest, seed := signedBackup(t, "peer-a")
 	plan, err := recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:  schemaset.Legacy{},
 		Fetcher: fetcher{bundleDir: dir, manifest: manifest}, IdentitySeed: seed, WorkDir: t.TempDir(),
 	})
 	if err != nil {
@@ -197,7 +202,7 @@ func TestApplyRefusesToOverwriteAnIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	store, _ := cas.OpenFS(filepath.Join(dataDir, "cas"))
-	err = recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir, Store: store})
+	err = recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{Schema: schemaset.Legacy{}, DataDir: dataDir, Store: store})
 	if !errors.Is(err, identity.ErrKeyExists) {
 		t.Errorf("apply over an existing identity: got %v, want ErrKeyExists", err)
 	}
@@ -243,9 +248,35 @@ func TestFetchRefusesASchemaTooNew(t *testing.T) {
 		t.Fatalf("backup schema %d is not ahead of known %d", art.Manifest.SchemaVersion, known)
 	}
 	_, err = recover.Fetch(t.Context(), recover.FetchOptions{
+		Schema:  schemaset.Legacy{},
 		Fetcher: fetcher{bundleDir: art.Dir, manifest: art.Manifest}, IdentitySeed: priv.Seed(), WorkDir: t.TempDir(),
 	})
 	if !errors.Is(err, recover.ErrSchemaTooNew) {
 		t.Errorf("fetch of a too-new backup: got %v, want ErrSchemaTooNew", err)
+	}
+}
+
+// A caller that names no schema set is refused before anything is fetched or
+// installed, rather than recovering onto a chain nobody chose (#975).
+func TestRecoverRequiresASchemaSet(t *testing.T) {
+	dir, manifest, seed := signedBackup(t, "peer-a")
+	opts := recover.FetchOptions{
+		Fetcher: fetcher{bundleDir: dir, manifest: manifest}, IdentitySeed: seed, WorkDir: t.TempDir(),
+	}
+	if _, err := recover.Fetch(t.Context(), opts); !errors.Is(err, recover.ErrNoSchema) {
+		t.Errorf("Fetch without a schema set = %v, want ErrNoSchema", err)
+	}
+
+	opts.Schema = schemaset.Legacy{}
+	plan, err := recover.Fetch(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir}); !errors.Is(err, recover.ErrNoSchema) {
+		t.Errorf("Apply without a schema set = %v, want ErrNoSchema", err)
+	}
+	if entries, err := os.ReadDir(dataDir); err != nil || len(entries) != 0 {
+		t.Errorf("a refused Apply installed %v (%v)", entries, err)
 	}
 }

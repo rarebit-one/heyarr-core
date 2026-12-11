@@ -102,7 +102,8 @@ type FetchOptions struct {
 	// Now stamps the age (ADR-0017).
 	Now func() time.Time
 	// Schema is the schema the recovering binary runs; a backup newer than
-	// it is refused. Nil is the legacy chain.
+	// it is refused. Required: a caller that forgot it must not silently
+	// recover onto the wrong chain.
 	Schema schemaset.Set
 }
 
@@ -165,7 +166,10 @@ func Fetch(ctx context.Context, opts FetchOptions) (Plan, error) {
 	// anything is installed. The schema's Prepare makes the same refusal as a backstop
 	// during Apply, but catching it here means the operator learns it from a
 	// report rather than from a half-finished restore.
-	known, err := schemaOrLegacy(opts.Schema).Known()
+	if opts.Schema == nil {
+		return Plan{}, ErrNoSchema
+	}
+	known, err := opts.Schema.Known()
 	if err != nil {
 		return Plan{}, err
 	}
@@ -213,17 +217,12 @@ type ApplyOptions struct {
 	// Now stamps the reclaim.
 	Now func() time.Time
 	// Schema is the schema the restored database is prepared for: the one
-	// the recovering binary runs. Nil is the legacy chain.
+	// the recovering binary runs. Required, as for FetchOptions.
 	Schema schemaset.Set
 }
 
-// schemaOrLegacy is set, or the legacy chain when the caller named none.
-func schemaOrLegacy(set schemaset.Set) schemaset.Set {
-	if set == nil {
-		return schemaset.Legacy{}
-	}
-	return set
-}
+// ErrNoSchema is a Fetch or Apply whose options name no schema set.
+var ErrNoSchema = errors.New("recover: no schema set was given")
 
 // Apply installs the identity, restores the control database, binds the CAS
 // marker and voids the dead node's leases. The caller has already refused a live
@@ -234,6 +233,9 @@ func Apply(ctx context.Context, plan Plan, seed []byte, opts ApplyOptions) error
 	}
 	if opts.DataDir == "" {
 		return errors.New("recover: a data directory is required")
+	}
+	if opts.Schema == nil {
+		return ErrNoSchema
 	}
 
 	// 1. The identity first, so the restored control plane and the key agree, and
@@ -260,7 +262,7 @@ func Apply(ctx context.Context, plan Plan, seed []byte, opts ApplyOptions) error
 		return fmt.Errorf("recover: opening the restored database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
-	if err := schemaOrLegacy(opts.Schema).Prepare(ctx, db); err != nil {
+	if err := opts.Schema.Prepare(ctx, db); err != nil {
 		return fmt.Errorf("recover: migrating the restored database: %w", err)
 	}
 
