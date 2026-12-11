@@ -136,9 +136,21 @@ func Fresh(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
-// checkFresh refuses a database holding anything but the two chains' tables.
+// CheckFresh refuses, without writing, a database Fresh would refuse: one
+// holding anything but the two chains' tables and a legacy table that holds
+// only the fence.
+func CheckFresh(ctx context.Context, db *sql.DB) error { return checkFresh(ctx, db) }
+
+// checkFresh refuses a database holding anything but the two chains' tables,
+// and a goose_db_version that holds only the fence (a split build fences
+// before it builds).
 func checkFresh(ctx context.Context, db *sql.DB) error {
 	allowed := map[string]bool{FabricVersionTable: true, PersonalVersionTable: true}
+	onlyFenced, err := OnlyFenced(ctx, db)
+	if err != nil {
+		return err
+	}
+	allowed[schemachain.LegacyTable] = onlyFenced
 	for _, t := range OwnedTables() {
 		allowed[t] = true
 	}

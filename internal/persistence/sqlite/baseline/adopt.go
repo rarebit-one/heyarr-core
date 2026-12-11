@@ -100,9 +100,9 @@ var afterFabricStamp func(*sql.Tx) error
 // The checks run again inside the one IMMEDIATE transaction that stamps, so
 // a concurrent migration or adoption cannot slip between check and stamp.
 // The transaction creates the two version tables and their rows, and records
-// FenceVersion in goose_db_version so no legacy binary opens the database
-// again, and nothing else: the legacy rows and the media tables stay as they
-// are, inert.
+// FenceVersion (and WorkerFenceVersion as rolled back) in goose_db_version so
+// no legacy controller or worker opens the database again, and nothing else:
+// the legacy rows and the media tables stay as they are, inert.
 func Adopt(ctx context.Context, db *sqlite.DB) (Outcome, error) {
 	// The early check refuses without taking the write lock. It reads in one
 	// transaction because its checks are several statements: read outside
@@ -129,7 +129,10 @@ func Adopt(ctx context.Context, db *sqlite.DB) (Outcome, error) {
 		if err := stamp(ctx, tx, PersonalVersionTable, personalBaseline); err != nil {
 			return err
 		}
-		return fence(ctx, tx)
+		if err := fence(ctx, tx); err != nil {
+			return err
+		}
+		return fenceWorkers(ctx, tx)
 	})
 	if err != nil {
 		return 0, err

@@ -48,7 +48,7 @@ func seededLegacy(t *testing.T) *sqlite.DB {
 // database it started from.
 // state is every schema object and every row, as text. adopted leaves out
 // what adoption adds and nothing else: the two chains' version tables, the
-// legacy table's fence row and the sequence counter that row advanced.
+// legacy table's two fence rows and the sequence counter they advanced.
 func state(t *testing.T, db *sqlite.DB, adopted bool) string {
 	t.Helper()
 	skip := func(name string) bool {
@@ -56,7 +56,8 @@ func state(t *testing.T, db *sqlite.DB, adopted bool) string {
 	}
 	fenceRow := func(l string) bool {
 		fields := strings.Split(l, "|")
-		return len(fields) > 1 && fields[1] == fmt.Sprint(baseline.FenceVersion)
+		return len(fields) > 2 && (fields[1] == fmt.Sprint(baseline.FenceVersion) ||
+			(fields[1] == fmt.Sprint(baseline.WorkerFenceVersion) && fields[2] == "0"))
 	}
 	q := db.Reader()
 	var b strings.Builder
@@ -159,8 +160,9 @@ func applied(t *testing.T, db *sqlite.DB, ns schemachain.Namespace) []int64 {
 // 🔴 Adoption is a stamp, not a migration: afterwards both chains read as
 // fully applied, and every object and every row the database held before is
 // exactly as it was — the legacy chain's rows and the media tables included.
-// Only the two version tables and the legacy table's one fence row are new,
-// and the fence makes the legacy migrator refuse the database from then on.
+// Only the two version tables and the legacy table's two fence rows are new:
+// the fence, which makes the legacy migrator refuse the database, and the
+// worker fence, which makes a legacy worker's wait refuse it.
 func TestAdoptStampsTheBaselinesWithoutDDL(t *testing.T) {
 	db := seededLegacy(t)
 	before := state(t, db, true)
@@ -179,11 +181,17 @@ func TestAdoptStampsTheBaselinesWithoutDDL(t *testing.T) {
 	}
 	afterGoose := tableRows(t, db.Reader(), schemachain.LegacyTable)
 	added := slices.DeleteFunc(slices.Clone(afterGoose), func(l string) bool { return slices.Contains(beforeGoose, l) })
-	if len(afterGoose) != len(beforeGoose)+1 || len(added) != 1 {
-		t.Errorf("%s: want the legacy rows unchanged plus one row; before %d rows, after %d, new %q",
+	var addedKinds []string
+	for _, l := range added {
+		fields := strings.Split(l, "|")
+		addedKinds = append(addedKinds, fields[1]+"/"+fields[2])
+	}
+	slices.Sort(addedKinds)
+	wantKinds := []string{fmt.Sprint(baseline.FenceVersion) + "/1", fmt.Sprint(baseline.WorkerFenceVersion) + "/0"}
+	slices.Sort(wantKinds)
+	if len(afterGoose) != len(beforeGoose)+2 || !slices.Equal(addedKinds, wantKinds) {
+		t.Errorf("%s: want the legacy rows unchanged plus the fence and the worker fence; before %d rows, after %d, new %q",
 			schemachain.LegacyTable, len(beforeGoose), len(afterGoose), added)
-	} else if fields := strings.Split(added[0], "|"); fields[1] != fmt.Sprint(baseline.FenceVersion) || fields[2] != "1" {
-		t.Errorf("the new %s row is %q, want the applied fence %d", schemachain.LegacyTable, added[0], baseline.FenceVersion)
 	}
 	if got := applied(t, db, baseline.Fabric()); !slices.Equal(got, []int64{1, 2}) {
 		t.Errorf("fabric applied %v, want [1 2]", got)
@@ -205,8 +213,14 @@ func TestAdoptStampsTheBaselinesWithoutDDL(t *testing.T) {
 		t.Errorf("adopted owned fingerprint %s, want a fresh database's %s", got, ownedFingerprint)
 	}
 
-	// The legacy migrator — every legacy binary's, unchanged — refuses the
-	// adopted database as newer than itself, and writes nothing.
+	// A legacy worker's wait — every legacy binary's, unchanged — finds a
+	// migration it embeds missing, so it refuses rather than starting.
+	if missing, err := sqlite.UnappliedMigrations(t.Context(), db); err != nil ||
+		!slices.Equal(missing, []int64{baseline.WorkerFenceVersion}) {
+		t.Errorf("legacy chain unapplied after adoption: %v, %v; want [%d]", missing, err, baseline.WorkerFenceVersion)
+	}
+	// The legacy migrator refuses the adopted database as newer than itself,
+	// and writes nothing.
 	if err := sqlite.Migrate(t.Context(), db); !errors.Is(err, sqlite.ErrSchemaNewerThanBinary) {
 		t.Fatalf("sqlite.Migrate after adoption = %v, want ErrSchemaNewerThanBinary", err)
 	}

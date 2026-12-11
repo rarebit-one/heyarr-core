@@ -66,20 +66,25 @@ whatever the fabric and personal chains have since made of it. That is the
 silent corruption the legacy migrator's downgrade guard exists to stop.
 
 So adoption, in its one transaction, also records `FenceVersion` (1,000,000)
-in `goose_db_version`. A fresh database built by the chains gets a
-`goose_db_version` holding only that row. The number is far above any legacy
-migration, so every legacy binary ever shipped refuses the database with its
-existing guard, unchanged:
-- `sqlite.Migrate` returns `ErrSchemaNewerThanBinary`;
-- recovery's dry run refuses, because a backup's manifest reports the
-  legacy table's reading, now the fence, as its schema version.
+in `goose_db_version`, and records the last legacy version, 81, as rolled
+back. A fresh database is fenced **before** the chains build it, so its
+`goose_db_version` holds only the fence. Every legacy binary ever shipped then
+refuses the database with its existing checks, unchanged:
+- `sqlite.Migrate` returns `ErrSchemaNewerThanBinary`, because the fence is
+  far above any legacy migration;
+- recovery's dry run refuses, because a backup's manifest reports the legacy
+  table's reading, now the fence, as its schema version;
+- a worker's schema wait finds a migration it embeds unapplied, so it
+  refuses rather than starting. That is 81 on an adopted database, and all of
+  them on a fresh one.
 
 The signed backup manifest's shape is unchanged, so peers of mixed versions
 keep verifying each other's backups.
 
-`schemaset.Split` runs the chains: it builds a fresh database, adopts a legacy
-one, fences one adopted before the fence existed, and brings both chains up.
-It refuses a chain above what the binary embeds, with the same sentinel.
+`schemaset.Split` runs the chains. It fences and builds a fresh database, or
+finishes one interrupted after its fence; it adopts a legacy one; and it
+brings both chains up. It refuses any other state, and a chain above what the
+binary embeds, with the same sentinel.
 
 ## Consequences
 

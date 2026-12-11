@@ -20,16 +20,21 @@ const (
 // Split is the fabric chain and then the personal chain (ADR-0131): the schema
 // Mnemosyne moves to. Nothing selects it yet.
 //
-// Prepare takes a database from whatever state it is found in:
+// Prepare takes a database from one of the states it can explain:
 //
-//   - empty: built by the baselines (baseline.Fresh), then fenced;
-//   - on the legacy chain and unfenced: adopted (baseline.Adopt), which refuses
-//     anything but the exact adoptable head and fences in the same transaction;
-//   - already on the chains: fenced if it is not yet (a database adopted before
-//     the fence existed, or a fresh build interrupted after the baselines);
+//   - empty: fenced first, then built by the baselines (baseline.Fresh), so
+//     no moment exists when a legacy binary could take the half-built
+//     database for one of its own;
+//   - fenced, holding the fence alone: a fresh build interrupted after the
+//     fence, finished the same way;
+//   - on the legacy chain and unfenced: adopted (baseline.Adopt), which
+//     refuses anything but the exact adoptable head and fences in the same
+//     transaction;
+//   - fenced and on the chains: a split database;
 //
-// then both chains are brought up. A chain at a version this binary does not
-// embed is refused as newer than the binary, before anything is written.
+// then both chains are brought up. Any other state is refused
+// (ErrUnrecognised) before anything is written, and so is a chain at a
+// version this binary does not embed (sqlite.ErrSchemaNewerThanBinary).
 type Split struct{}
 
 var _ Set = Split{}
@@ -37,8 +42,8 @@ var _ Set = Split{}
 // Name implements Set.
 func (Split) Name() string { return "split" }
 
-// ErrUnrecognised is a database Split will not take: it holds the legacy
-// chain's table in a shape neither adoption nor the fence explains.
+// ErrUnrecognised is a database Split will not take: no build, adoption or
+// fence it performs leaves a database in that state.
 var ErrUnrecognised = errors.New("schemaset: the database is in no state the split schema can take")
 
 // Prepare implements Set.
@@ -49,30 +54,29 @@ func (s Split) Prepare(ctx context.Context, db *sqlite.DB) error {
 	}
 	switch {
 	case !st.legacyTable && !st.chains:
-		// Fresh refuses a database holding anything but the chains' tables.
+		// Refuse a database holding tables of its own before the fence
+		// writes anything.
+		if err := baseline.CheckFresh(ctx, db.Writer()); err != nil {
+			return fmt.Errorf("schemaset: building a fresh database: %w", err)
+		}
+		if err := baseline.Fence(ctx, db); err != nil {
+			return err
+		}
 		if err := baseline.Fresh(ctx, db.Writer()); err != nil {
 			return fmt.Errorf("schemaset: building a fresh database: %w", err)
+		}
+	case st.onlyFenced && !st.chains:
+		if err := baseline.Fresh(ctx, db.Writer()); err != nil {
+			return fmt.Errorf("schemaset: finishing a fresh database: %w", err)
 		}
 	case st.legacyTable && !st.fenced && !st.chains:
 		if _, err := baseline.Adopt(ctx, db); err != nil {
 			return fmt.Errorf("schemaset: adopting the legacy database: %w", err)
 		}
-	case st.fenced && !st.chains:
-		// The fence is written after the chains' tables, never before.
-		return fmt.Errorf("%w: it is fenced but holds neither chain", ErrUnrecognised)
-	case st.legacyTable && !st.fenced && st.chains:
-		// On the chains but unfenced: only an adoption that predates the
-		// fence explains it, and Adopt says whether it is one.
-		outcome, err := baseline.Adopt(ctx, db)
-		if err != nil {
-			return fmt.Errorf("schemaset: %w: %w", ErrUnrecognised, err)
-		}
-		if outcome != baseline.AlreadyAdopted {
-			return fmt.Errorf("%w: adoption reported %v", ErrUnrecognised, outcome)
-		}
-	}
-	if err := baseline.Fence(ctx, db); err != nil {
-		return err
+	case st.fenced && st.chains:
+	default:
+		return fmt.Errorf("%w: legacy table %v, fenced %v, chains %v",
+			ErrUnrecognised, st.legacyTable, st.fenced, st.chains)
 	}
 	chains, err := s.chains(db.Writer())
 	if err != nil {
@@ -176,6 +180,7 @@ func refuseNewer(ctx context.Context, c *schemachain.Chain, name string) error {
 type state struct {
 	legacyTable bool // goose_db_version exists
 	fenced      bool // and records the fence
+	onlyFenced  bool // and holds nothing but the fence
 	chains      bool // either chain's version table exists
 }
 
@@ -202,6 +207,9 @@ func inspect(ctx context.Context, q *sql.DB) (state, error) {
 	}
 	if st.legacyTable {
 		if st.fenced, err = baseline.Fenced(ctx, q); err != nil {
+			return st, err
+		}
+		if st.onlyFenced, err = baseline.OnlyFenced(ctx, q); err != nil {
 			return st, err
 		}
 	}

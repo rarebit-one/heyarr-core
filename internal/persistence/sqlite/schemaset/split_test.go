@@ -63,6 +63,10 @@ func requireSplit(t *testing.T, db *sqlite.DB) {
 	if err := sqlite.Migrate(ctx, db); !errors.Is(err, sqlite.ErrSchemaNewerThanBinary) {
 		t.Errorf("the legacy migrator on a split database: %v, want ErrSchemaNewerThanBinary", err)
 	}
+	// A legacy worker's wait finds migrations it embeds missing, so it refuses.
+	if missing, err := (schemaset.Legacy{}).Unapplied(ctx, db); err != nil || len(missing) == 0 {
+		t.Errorf("a legacy worker's wait on a split database: unapplied %v, %v; want some", missing, err)
+	}
 	before := tables(t, db)
 	if err := set.Prepare(ctx, db); err != nil {
 		t.Fatalf("a second Prepare: %v", err)
@@ -90,37 +94,21 @@ func TestSplitAdoptsTheLegacyHead(t *testing.T) {
 	requireSplit(t, db)
 }
 
-// A database adopted before the fence existed, or a fresh build interrupted
-// after the baselines, is fenced on the next Prepare.
-func TestSplitFencesAnUnfencedSplitDatabase(t *testing.T) {
-	for name, build := range map[string]func(t *testing.T) *sqlite.DB{
-		"adopted before the fence": func(t *testing.T) *sqlite.DB {
-			db := testdb.Migrated(t)
-			if _, err := baseline.Adopt(t.Context(), db); err != nil {
-				t.Fatal(err)
-			}
-			exec(t, db, `DELETE FROM goose_db_version WHERE version_id = 1000000`)
-			return db
-		},
-		"fresh, interrupted before the fence": func(t *testing.T) *sqlite.DB {
-			db := open(t)
-			if err := baseline.Fresh(t.Context(), db.Writer()); err != nil {
-				t.Fatal(err)
-			}
-			return db
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			db := build(t)
-			if fenced, _ := baseline.Fenced(t.Context(), db.Reader()); fenced {
-				t.Fatal("the setup is already fenced")
-			}
-			if err := (schemaset.Split{}).Prepare(t.Context(), db); err != nil {
-				t.Fatal(err)
-			}
-			requireSplit(t, db)
-		})
+// A fresh build interrupted after its fence — the fence comes first — is
+// finished, and in the meantime a legacy controller refuses it.
+func TestSplitFinishesAFreshBuildInterruptedAfterTheFence(t *testing.T) {
+	ctx := t.Context()
+	db := open(t)
+	if err := baseline.Fence(ctx, db); err != nil {
+		t.Fatal(err)
 	}
+	if err := sqlite.Migrate(ctx, db); !errors.Is(err, sqlite.ErrSchemaNewerThanBinary) {
+		t.Fatalf("a legacy migrator on the half-built database: %v, want ErrSchemaNewerThanBinary", err)
+	}
+	if err := (schemaset.Split{}).Prepare(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	requireSplit(t, db)
 }
 
 // What Split will not take, it refuses before writing anything.
@@ -139,9 +127,27 @@ func TestSplitRefusesWhatItCannotTake(t *testing.T) {
 			exec(t, db, `CREATE TABLE stranger (id INTEGER)`)
 			return db
 		}, baseline.ErrNotFresh},
-		"fenced with neither chain": {func(t *testing.T) *sqlite.DB {
-			db := open(t)
+		"a legacy database fenced without the chains": {func(t *testing.T) *sqlite.DB {
+			db := testdb.Migrated(t)
 			if err := baseline.Fence(t.Context(), db); err != nil {
+				t.Fatal(err)
+			}
+			return db
+		}, schemaset.ErrUnrecognised},
+		// No real database was ever adopted before the fence existed, and a
+		// split build fences first, so an unfenced database on the chains has
+		// an explanation Split cannot check.
+		"on the chains but unfenced (adopted, fence removed)": {func(t *testing.T) *sqlite.DB {
+			db := testdb.Migrated(t)
+			if _, err := baseline.Adopt(t.Context(), db); err != nil {
+				t.Fatal(err)
+			}
+			exec(t, db, `DELETE FROM goose_db_version WHERE version_id = 1000000`)
+			return db
+		}, schemaset.ErrUnrecognised},
+		"on the chains with no legacy table (built without the fence)": {func(t *testing.T) *sqlite.DB {
+			db := open(t)
+			if err := baseline.Fresh(t.Context(), db.Writer()); err != nil {
 				t.Fatal(err)
 			}
 			return db
