@@ -50,13 +50,13 @@ func (s *Server) handleCatalogSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.snapshots == nil {
-		// Not a 500. This node genuinely has no catalogue to snapshot — it is
-		// a peer, not a controller (ADR-0029) — and saying so is more useful
-		// than an internal error, which would send an operator looking for a
-		// bug in the controller they are not talking to.
+		// Not a 500. This node genuinely has no media catalogue to snapshot:
+		// it is a peer, not a controller (ADR-0029), or a controller whose
+		// service keeps none (Mnemosyne, #975). Saying so is more useful than
+		// an internal error, which would send an operator looking for a bug.
 		httpapi.Fail(w, r, problem.New(http.StatusServiceUnavailable, problem.TypeInternal,
-			"Service Unavailable", "this node serves the peer fabric but holds no catalogue to snapshot; "+
-				"a catalog snapshot comes from the controller a Full Peer is attached to (ADR-0029)"))
+			"Service Unavailable", "this node serves the peer fabric but holds no media catalogue to snapshot; "+
+				"a catalog snapshot comes from the media controller a Full Peer is attached to (ADR-0029)"))
 		return
 	}
 

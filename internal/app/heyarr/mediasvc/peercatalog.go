@@ -18,13 +18,10 @@ func (Service) PeerCatalogOps(d service.PeerDeps) peerapi.CatalogOpSource {
 	if d.DB == nil {
 		return nil
 	}
+	// New fails only on a nil writer, which an open database never has; the
+	// nil return is defensive, and the route would answer 503.
 	store, err := catalogtomb.New(catalogtomb.Options{Writer: d.DB.Writer(), Reader: d.DB.Reader()})
 	if err != nil {
-		// Said, not silent: the route answers 503 rather than the peer surface
-		// refusing to start over the media op log.
-		if d.Log != nil {
-			d.Log.Error("peer catalog ops: opening the catalog-tombstone store failed; the catalog-ops route will answer 503", "error", err)
-		}
 		return nil
 	}
 	return store

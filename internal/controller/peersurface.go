@@ -304,9 +304,7 @@ func (c *Controller) newPeerSurface(
 	// Two-site vault placement (ADR-0114): Mnemosyne's service answers a
 	// sibling asking which blobs it wants kept there. heyarr's offers none, and
 	// its route answers 503.
-	peerDeps := service.PeerDeps{
-		Config: c.cfg, Log: c.log, DB: db, Events: peerEvents, Ledger: peerLedger, SelfPeerID: self.PeerID,
-	}
+	peerDeps := c.peerDeps(db, peerEvents, peerLedger, self)
 	placements := c.svc.PeerPlacements(peerDeps)
 	// What this node did with the acquire ops a sibling signed (ADR-0119 #924
 	// amendment): media fan-out, heyarr's service's. Mnemosyne's answers none,
@@ -401,6 +399,17 @@ func (s siblingKeys) PeerKeys(ctx context.Context) (map[string]ed25519.PublicKey
 // DIALS with it (#184). Deriving it twice would be two certificates for one
 // identity, which is not wrong so much as it is two places to get a lifetime
 // wrong.
+// peerDeps is what the service's peer routes are built from. SelfPeerID is
+// bound here, once: heyarr's catalog snapshot names this controller with it,
+// and an empty one would make every snapshot request fail.
+func (c *Controller) peerDeps(
+	db *sqlite.DB, eventLog *events.Log, ledger *corestore.Store, self identity.Identity,
+) service.PeerDeps {
+	return service.PeerDeps{
+		Config: c.cfg, Log: c.log, DB: db, Events: eventLog, Ledger: ledger, SelfPeerID: self.PeerID,
+	}
+}
+
 func (c *Controller) peerMaterial(self identity.Identity) (*mtls.Material, error) {
 	// The private half, read here and nowhere else in the controller. It never
 	// reaches Identity, a log field or a response body — it exists to sign one
