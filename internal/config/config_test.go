@@ -184,9 +184,17 @@ func TestMnemosyneRefusesALibrariesBlock(t *testing.T) {
 		t.Fatalf("heyarr loaded %d libraries, want 1", len(cfg.Libraries))
 	}
 
-	// And a Mnemosyne config without one still loads.
-	if _, err := LoadMnemosyne(writeConfig(t, "peer:\n  name: peer-a\n")); err != nil {
-		t.Fatalf("LoadMnemosyne refused a config with no libraries block: %v", err)
+	// And a Mnemosyne config that lists no library still loads, including an
+	// explicitly empty block: bootstrap tooling and deployment roles render
+	// `libraries: []`, and refusing it would stop a node at its next upgrade.
+	for name, body := range map[string]string{
+		"empty list": "peer:\n  name: peer-a\nlibraries: []\n",
+		"null block": "peer:\n  name: peer-a\nlibraries:\n",
+		"no block":   "peer:\n  name: peer-a\n",
+	} {
+		if _, err := LoadMnemosyne(writeConfig(t, body)); err != nil {
+			t.Errorf("%s: LoadMnemosyne refused a config that lists no library: %v", name, err)
+		}
 	}
 }
 

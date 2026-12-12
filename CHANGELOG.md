@@ -430,13 +430,14 @@ stable.
   starting, now from its own loader rather than from the shared config
   validation. Provider rows already in a Mnemosyne database are left in place,
   inert. This continues #961 on the director's decision, pending owner review.
-- **Mnemosyne refuses a `libraries:` block, and no longer seeds quality
-  profiles** (#961, #757). Library reconcile and quality-profile seeding are
-  heyarr's media control plane: on Mnemosyne a library became rows and scan
-  jobs that no Mnemosyne worker runs, and the profiles were never read. Both now
-  run only in heyarr's service, and `mnemosyne` fails at startup, naming the
-  block, if its configuration has one. Remove any `libraries:` block from a
-  Mnemosyne config **before** upgrading. Library and quality-profile rows an
+- **Mnemosyne refuses library entries under `libraries:`, and no longer seeds
+  quality profiles** (#961, #757). Library reconcile and quality-profile
+  seeding are heyarr's media control plane: on Mnemosyne a library became rows
+  and scan jobs that no Mnemosyne worker runs, and the profiles were never read.
+  Both now run only in heyarr's service, and `mnemosyne` fails at startup,
+  naming the block, if its configuration lists a library. An explicitly empty
+  `libraries: []` (as bootstrap tooling writes) is accepted. Remove any library
+  entries from a Mnemosyne config **before** upgrading. Library and quality-profile rows an
   earlier release seeded into a Mnemosyne database are left in place, inert;
   nothing deletes them.
 - **`mnemosyne device gateway` and `mnemosyne device mcp` are gone** (#757).
@@ -490,6 +491,13 @@ stable.
   device route's), and an over-limit change is refused naming its size.
   **The receiving site needs this release:** a stalled space resumes at the next
   reconcile after its sibling upgrades, with nothing else to do.
+- **`GET /api/v1/system` no longer fails three reads at once on a busy node**
+  (#1006). Its 2-second read budget was shared and started before the drift
+  report, whose placement read it does not bound. A slow placement read spent
+  it, so the schema chains, the database check and the event head then all
+  failed with `context deadline exceeded`, logged three warnings, and reported
+  unknown or not ok. Each read now has its own 2 seconds, starting when it
+  starts.
 - **A sibling's withdrawal emits its events in a fixed order.** When one
   placement exchange withdrew several blobs, Mnemosyne's `blob.released`
   events came out in a different order on each run. They are now emitted in

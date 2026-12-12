@@ -329,10 +329,22 @@ func chainsBehind(report drift.Schema, chains []SchemaChain) drift.Schema {
 	return report
 }
 
-func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
+// probe runs one of GET /api/v1/system's reads under its own probeTimeout,
+// started when that read starts.
+//
+// One budget shared across the whole handler was the bug in #1006: it started
+// before the drift report, whose placement read is not bounded by it, so on a
+// busy node a slow placement read spent the budget and every read after it
+// failed at once with "context deadline exceeded". Each read now answers or
+// times out on its own, and the request is still bounded: the placement read,
+// plus one probeTimeout per read.
+func probe(r *http.Request, read func(ctx context.Context)) {
 	ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 	defer cancel()
+	read(ctx)
+}
 
+func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	report, bad := s.driftReport(r)
 	if bad != nil {
 		Fail(w, r, bad)
@@ -342,7 +354,8 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	var chains []SchemaChain
 	if s.schemaChains != nil {
 		var err error
-		if chains, err = s.schemaChains(ctx); err != nil {
+		probe(r, func(ctx context.Context) { chains, err = s.schemaChains(ctx) })
+		if err != nil {
 			s.log.Warn("schema chains could not be read", "error", err)
 			chains = nil
 		}
@@ -351,9 +364,11 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	dbCheck := s.checkDatabase(ctx)
+	var dbCheck Check
+	probe(r, func(ctx context.Context) { dbCheck = s.checkDatabase(ctx) })
 	casCheck := s.checkCAS()
-	eventsInfo := s.eventsHead(ctx)
+	var eventsInfo EventsInfo
+	probe(r, func(ctx context.Context) { eventsInfo = s.eventsHead(ctx) })
 
 	WriteJSON(w, r, s.log, http.StatusOK, SystemInfo{
 		Build:         s.build,
