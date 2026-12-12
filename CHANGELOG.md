@@ -480,6 +480,17 @@ stable.
   alternative.
 
 ### Fixed
+- **A change a device can push now replicates to every sibling** (#1009). A
+  device could push a change of up to 4 MiB, but a sibling accepted at most
+  1 MiB. A change between the two was stored at its first site and refused by
+  every other one forever, with `unexpected EOF`. Replication stops at a
+  space's first failure, so everything after it in that space stopped
+  replicating to that sibling too. The bulk is usually the parents list, not
+  the ciphertext: a merge names every head it saw, so a wide DAG makes a large
+  change. Both routes now share one bound, `protocol.MaxChangeBody` (4 MiB, the
+  device route's), and an over-limit change is refused naming its size.
+  **The receiving site needs this release:** a stalled space resumes at the next
+  reconcile after its sibling upgrades, with nothing else to do.
 - **`GET /api/v1/system` no longer fails three reads at once on a busy node**
   (#1006). Its 2-second read budget was shared and started before the drift
   report, whose placement read it does not bound. A slow placement read spent

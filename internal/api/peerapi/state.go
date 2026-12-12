@@ -19,7 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -29,10 +29,13 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/personalstate/protocol"
 )
 
-// maxStateChangeBody bounds a pushed change. A change is a small encrypted CRDT
-// delta, not a blob (that is CAS sync's job), so a megabyte is generous — and an
-// unbounded decode is a memory-exhaustion primitive even behind mTLS.
-const maxStateChangeBody = 1 << 20
+// maxStateMetaBody bounds the small bodies of the state surface: a space, a
+// wrapped key, a key-history row, a held query (batched at MaxHeldQuery ids) and
+// a base pin. A megabyte is generous for every one of them, and an unbounded
+// decode is a memory-exhaustion primitive even behind mTLS. A change has its own
+// bound, protocol.MaxChangeBody, shared with the device route (#1009); a snapshot
+// has protocol.MaxSnapshotBody.
+const maxStateMetaBody = 1 << 20
 
 // ErrNoSuchSpace is a state operation naming a space this peer does not hold. It
 // is declared here, not imported from the store, because this package does not
@@ -232,9 +235,16 @@ func (s *Server) handleStateChangePush(w http.ResponseWriter, r *http.Request) {
 	spaceID := chi.URLParam(r, "space")
 
 	var ch protocol.EncryptedChange
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxStateChangeBody))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, protocol.MaxChangeBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&ch); err != nil {
+		// Said as a size, not as the decode error a truncated body gives
+		// ("unexpected EOF"), which named nothing an operator could act on.
+		if maxErr := (*http.MaxBytesError)(nil); errors.As(err, &maxErr) {
+			httpapi.Fail(w, r, problem.BadRequest(fmt.Sprintf(
+				"the change body is larger than %d bytes, the most a change may be", protocol.MaxChangeBody)))
+			return
+		}
 		httpapi.Fail(w, r, problem.BadRequest("the change body must be a JSON encrypted change: "+err.Error()))
 		return
 	}

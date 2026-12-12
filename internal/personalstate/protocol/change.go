@@ -27,6 +27,15 @@ var (
 	ErrIDMismatch = errors.New("protocol: change id does not match its content")
 )
 
+// MaxChangeBody bounds the JSON body of one pushed change, on the device route
+// and on the peer route alike, so a change a device can push is one every sibling
+// accepts when it replicates (#1009). The two once differed (4 MiB from a device,
+// 1 MiB from a sibling), and a change between them was stored at its first site
+// and refused by every other one forever, stalling everything after it in the
+// space. The size that matters is rarely the ciphertext: a merge names every head
+// it saw as a parent, so a wide DAG makes the parents list the bulk of the body.
+const MaxChangeBody = 4 << 20
+
 // An EncryptedChange is one change as it crosses the peer surface and rests in a
 // peer's store. Every field is what a peer is permitted to see (§38); the
 // Ciphertext is opaque to it.

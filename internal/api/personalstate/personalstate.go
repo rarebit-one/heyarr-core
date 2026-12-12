@@ -560,7 +560,7 @@ func (a *API) putChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ch protocol.EncryptedChange
-	if err := httpapi.DecodeJSON(w, r, &ch, maxRequestBody); err != nil {
+	if err := httpapi.DecodeJSON(w, r, &ch, protocol.MaxChangeBody); err != nil {
 		httpapi.Fail(w, r, problem.BadRequest(err.Error()))
 		return
 	}
