@@ -479,6 +479,13 @@ stable.
   alternative.
 
 ### Fixed
+- **`GET /api/v1/system` no longer fails three reads at once on a busy node**
+  (#1006). Its 2-second read budget was shared and started before the drift
+  report, whose placement read it does not bound. A slow placement read spent
+  it, so the schema chains, the database check and the event head then all
+  failed with `context deadline exceeded`, logged three warnings, and reported
+  unknown or not ok. Each read now has its own 2 seconds, starting when it
+  starts.
 - **A sibling's withdrawal emits its events in a fixed order.** When one
   placement exchange withdrew several blobs, Mnemosyne's `blob.released`
   events came out in a different order on each run. They are now emitted in
