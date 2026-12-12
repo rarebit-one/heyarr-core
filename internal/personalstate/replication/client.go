@@ -316,3 +316,15 @@ type postError struct {
 }
 
 func (e *postError) Error() string { return e.msg }
+
+// SpaceRefused reports whether the answer refuses the one space the push was
+// about: a 4xx other than the ones that speak for the whole target, namely
+// "not you" (401, 403) and "not now" (408, 429). The reconcile then moves on to
+// the target's next space instead of skipping them all (#1009).
+func (e *postError) SpaceRefused() bool {
+	switch e.status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return false
+	}
+	return e.status >= 400 && e.status < 500
+}

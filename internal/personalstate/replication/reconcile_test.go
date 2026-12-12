@@ -586,3 +586,90 @@ func TestReconcileSurfacesAForkedHistory(t *testing.T) {
 		t.Fatalf("the target's own row was overwritten: %+v", h)
 	}
 }
+
+// errSpaceRefused is a target refusing one space, as the real client reports a
+// 4xx about that space (#1009): the target is up and accepts this node.
+type errSpaceRefused struct{ space string }
+
+func (e errSpaceRefused) Error() string      { return "target refused a change in space " + e.space }
+func (e errSpaceRefused) SpaceRefused() bool { return true }
+
+// refusingPusher is a storePusher that refuses every change of one space.
+type refusingPusher struct {
+	storePusher
+	refuse string
+}
+
+func (p refusingPusher) PushChange(ctx context.Context, t replication.Target, ch protocol.EncryptedChange) error {
+	if ch.SpaceID == p.refuse {
+		return errSpaceRefused{space: ch.SpaceID}
+	}
+	return p.storePusher.PushChange(ctx, t, ch)
+}
+
+// firstSpace is the space a reconcile visits first: the one whose refusal used to
+// hold back every space after it.
+func firstSpace(t *testing.T, s *store.Store) string {
+	t.Helper()
+	list, err := s.ListSpaces(context.Background())
+	if err != nil || len(list) == 0 {
+		t.Fatalf("listing spaces: %d (%v)", len(list), err)
+	}
+	return list[0].ID
+}
+
+// TestReconcileMovesPastASpaceTheTargetRefuses: a target that refuses one space's
+// change is still up, so its other spaces converge in the same pass (#1009). It
+// used to skip every space after the refused one, so a single change the target
+// would never accept held back everything listed after it, indefinitely.
+//
+// SABOTAGE: break on every error again, and the second space never reaches the
+// target.
+func TestReconcileMovesPastASpaceTheTargetRefuses(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	local := newStore(t)
+	target := newStore(t)
+	seed(t, local)
+	seed(t, local)
+	refused := firstSpace(t, local)
+
+	tgt := replication.Target{Peer: mtls.Peer{PeerID: "peer-b"}}
+	outcomes := replication.Reconcile(ctx, local, refusingPusher{storePusher{target: target}, refused},
+		[]replication.Target{tgt}, nil, nil)
+
+	var deferred, converged []string
+	for _, o := range outcomes {
+		if o.Err != nil {
+			deferred = append(deferred, o.SpaceID)
+		} else {
+			converged = append(converged, o.SpaceID)
+		}
+	}
+	if len(deferred) != 1 || deferred[0] != refused {
+		t.Fatalf("deferred %v, want only the refused space %s", deferred, refused)
+	}
+	if len(converged) != 1 {
+		t.Fatalf("converged %v, want the other space; the refusal held it back (%+v)", converged, outcomes)
+	}
+	changes, err := target.ChangesFor(ctx, converged[0])
+	if err != nil || len(changes) != 2 {
+		t.Fatalf("the target holds %d changes of the other space (%v), want 2", len(changes), err)
+	}
+}
+
+// TestReconcileStillStopsAtATargetThatIsDown: an unreachable target is not tried
+// once per space. Its first failure ends the pass for it, as before #1009: only a
+// refusal about one space moves on to the next.
+func TestReconcileStillStopsAtATargetThatIsDown(t *testing.T) {
+	t.Parallel()
+	local := newStore(t)
+	seed(t, local)
+	seed(t, local)
+
+	tgt := replication.Target{Peer: mtls.Peer{PeerID: "peer-down"}}
+	outcomes := replication.Reconcile(context.Background(), local, downPusher{}, []replication.Target{tgt}, nil, nil)
+	if len(outcomes) != 1 || outcomes[0].Err == nil {
+		t.Fatalf("outcomes = %+v, want one deferral for the down target", outcomes)
+	}
+}
