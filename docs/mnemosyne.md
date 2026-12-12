@@ -167,9 +167,9 @@ mnemosyne space rotate <space-id> --revoke <device-key> [...]
 All settings can be overridden via the config file or `MNEMOSYNE_*` environment
 variables. The config file format is identical to heyarr's; unused fields are
 silently ignored, except the media-only blocks that would make Mnemosyne queue
-work it never runs: a `libraries:` block is refused at startup (#961), as are
-provider entries under `providers:` (#959; an explicitly empty `providers: []`
-is accepted), `acquisition.fan_out` and `acquisition.peer_pull`. Mnemosyne
+work it never runs: library entries under `libraries:` are refused at startup
+(#961), as are provider entries under `providers:` (#959; an explicitly empty
+`libraries: []` or `providers: []` is accepted), `acquisition.fan_out` and `acquisition.peer_pull`. Mnemosyne
 reconciles no library, seeds no quality profile and runs no indexer, download
 client or metadata provider.
 

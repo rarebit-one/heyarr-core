@@ -430,13 +430,14 @@ stable.
   starting, now from its own loader rather than from the shared config
   validation. Provider rows already in a Mnemosyne database are left in place,
   inert. This continues #961 on the director's decision, pending owner review.
-- **Mnemosyne refuses a `libraries:` block, and no longer seeds quality
-  profiles** (#961, #757). Library reconcile and quality-profile seeding are
-  heyarr's media control plane: on Mnemosyne a library became rows and scan
-  jobs that no Mnemosyne worker runs, and the profiles were never read. Both now
-  run only in heyarr's service, and `mnemosyne` fails at startup, naming the
-  block, if its configuration has one. Remove any `libraries:` block from a
-  Mnemosyne config **before** upgrading. Library and quality-profile rows an
+- **Mnemosyne refuses library entries under `libraries:`, and no longer seeds
+  quality profiles** (#961, #757). Library reconcile and quality-profile
+  seeding are heyarr's media control plane: on Mnemosyne a library became rows
+  and scan jobs that no Mnemosyne worker runs, and the profiles were never read.
+  Both now run only in heyarr's service, and `mnemosyne` fails at startup,
+  naming the block, if its configuration lists a library. An explicitly empty
+  `libraries: []` (as bootstrap tooling writes) is accepted. Remove any library
+  entries from a Mnemosyne config **before** upgrading. Library and quality-profile rows an
   earlier release seeded into a Mnemosyne database are left in place, inert;
   nothing deletes them.
 - **`mnemosyne device gateway` and `mnemosyne device mcp` are gone** (#757).
