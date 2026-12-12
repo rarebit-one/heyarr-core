@@ -54,7 +54,7 @@ func (s *Server) handleStatePutSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	spaceID := chi.URLParam(r, "space")
 	var req statePutSpaceRequest
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxStateChangeBody))
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxStateMetaBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		httpapi.Fail(w, r, problem.BadRequest("the space body must name a kind: "+err.Error()))
@@ -82,7 +82,7 @@ func (s *Server) handleStatePutWrappedKey(w http.ResponseWriter, r *http.Request
 	}
 	spaceID := chi.URLParam(r, "space")
 	var req statePutWrappedKeyRequest
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxStateChangeBody))
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxStateMetaBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		httpapi.Fail(w, r, problem.BadRequest("the wrapped-key body is malformed: "+err.Error()))
@@ -113,7 +113,7 @@ func (s *Server) handleStatePutKeyHistory(w http.ResponseWriter, r *http.Request
 	}
 	spaceID := chi.URLParam(r, "space")
 	var req statePutKeyHistoryRequest
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxStateChangeBody))
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxStateMetaBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		httpapi.Fail(w, r, problem.BadRequest("the key-history body is malformed: "+err.Error()))

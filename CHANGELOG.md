@@ -479,6 +479,17 @@ stable.
   alternative.
 
 ### Fixed
+- **A change a device can push now replicates to every sibling** (#1009). A
+  device could push a change of up to 4 MiB, but a sibling accepted at most
+  1 MiB. A change between the two was stored at its first site and refused by
+  every other one forever, with `unexpected EOF`. Replication stops at a
+  space's first failure, so everything after it in that space stopped
+  replicating to that sibling too. The bulk is usually the parents list, not
+  the ciphertext: a merge names every head it saw, so a wide DAG makes a large
+  change. Both routes now share one bound, `protocol.MaxChangeBody` (4 MiB, the
+  device route's), and an over-limit change is refused naming its size.
+  **The receiving site needs this release:** a stalled space resumes at the next
+  reconcile after its sibling upgrades, with nothing else to do.
 - **A sibling's withdrawal emits its events in a fixed order.** When one
   placement exchange withdrew several blobs, Mnemosyne's `blob.released`
   events came out in a different order on each run. They are now emitted in

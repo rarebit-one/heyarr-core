@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -403,7 +404,7 @@ func TestStateSnapshotPushRejectsForgedID(t *testing.T) {
 // snapshot a device could push must be able to store it, so the peer route shares
 // the device route's protocol.MaxSnapshotBody instead of a change's 1 MiB.
 //
-// SABOTAGE: bound handleStateSnapshotPush by maxStateChangeBody (1 MiB) again, and the
+// SABOTAGE: bound handleStateSnapshotPush by maxStateMetaBody (1 MiB) again, and the
 // push below is refused.
 func TestStateSnapshotPushAcceptsMoreThanAChangeBody(t *testing.T) {
 	t.Parallel()
@@ -428,6 +429,87 @@ func TestStateSnapshotPushAcceptsMoreThanAChangeBody(t *testing.T) {
 	}
 	if st.gotSnap == nil || st.gotSnap.SnapshotID != big.SnapshotID {
 		t.Fatalf("peer did not store the large snapshot")
+	}
+}
+
+// wideMerge mints a change whose parents are n distinct synthetic change ids: the
+// shape of a merge over a wide DAG, where the parents list, not the ciphertext,
+// is the bulk of the body (#1009).
+func wideMerge(t *testing.T, space string, n int) protocol.EncryptedChange {
+	t.Helper()
+	parents := make([]string, n)
+	for i := range parents {
+		parents[i] = fmt.Sprintf("blake3:%064x", i)
+	}
+	return mustChange(t, space, parents, []byte("OPAQUE-MERGE"))
+}
+
+// TestStateChangePushAcceptsWhatADeviceCanPush: a sibling replicating a change a
+// device could push must be able to store it, so the peer route shares the device
+// route's protocol.MaxChangeBody (#1009). The change below is shaped like the one
+// that stalled a space for weeks: a merge naming about 45,000 parents, over 3 MiB
+// of JSON, with a few bytes of ciphertext.
+//
+// SABOTAGE: bound handleStateChangePush by maxStateMetaBody (1 MiB) again, and the
+// push below is refused.
+func TestStateChangePushAcceptsWhatADeviceCanPush(t *testing.T) {
+	t.Parallel()
+	const space = "0199ffff-0000-7000-8000-00000000c4a1"
+	a := newPeerNode(t, "peer-a-id", "peer-a")
+	b := newPeerNode(t, "peer-b-id", "peer-b")
+	root := newTrustRoot(a.member(), b.member())
+
+	st := &stubState{changes: map[string][]protocol.EncryptedChange{space: nil}}
+	l := serveState(t, a, root, st)
+	client := dialler(t, b, root)
+
+	merge := wideMerge(t, space, 45_000)
+	payload, err := json.Marshal(merge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) <= 3<<20 || len(payload) > protocol.MaxChangeBody {
+		t.Fatalf("the merge is %d bytes; the test wants one over 3 MiB and within MaxChangeBody", len(payload))
+	}
+	status, body, _, err := peerSend(t, client, http.MethodPost, stateURL(l, space, "/changes"), string(payload))
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("POST a %d-byte change: status=%d err=%v\n%.200s", len(payload), status, err, body)
+	}
+	if len(st.got) != 1 || st.got[0].ChangeID != merge.ChangeID {
+		t.Fatalf("the peer did not store the wide merge (stored %d changes)", len(st.got))
+	}
+}
+
+// TestStateChangePushSaysAnOversizedChangeIsTooLarge: a change over the bound is
+// refused naming its size, not with the decode error a truncated body gives
+// ("unexpected EOF"), which said nothing an operator could act on (#1009).
+func TestStateChangePushSaysAnOversizedChangeIsTooLarge(t *testing.T) {
+	t.Parallel()
+	const space = "0199ffff-0000-7000-8000-00000000c4a2"
+	a := newPeerNode(t, "peer-a-id", "peer-a")
+	b := newPeerNode(t, "peer-b-id", "peer-b")
+	root := newTrustRoot(a.member(), b.member())
+
+	st := &stubState{changes: map[string][]protocol.EncryptedChange{space: nil}}
+	l := serveState(t, a, root, st)
+	client := dialler(t, b, root)
+
+	payload, err := json.Marshal(wideMerge(t, space, 60_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) <= protocol.MaxChangeBody {
+		t.Fatalf("the merge is %d bytes; the test wants one over MaxChangeBody", len(payload))
+	}
+	status, body, _, err := peerSend(t, client, http.MethodPost, stateURL(l, space, "/changes"), string(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != http.StatusBadRequest || !strings.Contains(body, "larger than") {
+		t.Fatalf("POST an oversized change: status=%d, want 400 naming the size\n%.300s", status, body)
+	}
+	if len(st.got) != 0 {
+		t.Fatal("the peer stored an oversized change")
 	}
 }
 

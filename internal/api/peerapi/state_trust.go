@@ -18,7 +18,7 @@ import (
 
 // MaxHeldQuery bounds the ids one held query may carry. A canonical change id is
 // 71 bytes and its JSON framing a few more, so this keeps a query well under
-// maxStateChangeBody; a sibling auditing a longer log asks in batches.
+// maxStateMetaBody; a sibling auditing a longer log asks in batches.
 const MaxHeldQuery = 4096
 
 // stateHeldRequest is the audit's question: which of these change ids are held.
@@ -66,7 +66,7 @@ func (s *Server) handleStateHeld(w http.ResponseWriter, r *http.Request) {
 	}
 	spaceID := chi.URLParam(r, "space")
 	var req stateHeldRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStateChangeBody))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStateMetaBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		httpapi.Fail(w, r, problem.BadRequest("the held query must be a JSON list of change_ids: "+err.Error()))
@@ -118,7 +118,7 @@ func (s *Server) handleStatePinBase(w http.ResponseWriter, r *http.Request) {
 	}
 	spaceID := chi.URLParam(r, "space")
 	var req statePinBaseRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStateChangeBody))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStateMetaBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || req.SnapshotID == "" {
 		httpapi.Fail(w, r, problem.BadRequest("the base body must name a snapshot_id"))
