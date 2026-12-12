@@ -480,6 +480,12 @@ stable.
   alternative.
 
 ### Fixed
+- **One space a sibling refuses no longer holds back the others** (#1009). A
+  reconcile that met any failure for a sibling skipped every space after it in
+  that pass. So one change the sibling would never accept also stopped every
+  later space from replicating there. A 4xx about one space now moves on to the
+  sibling's next space. A sibling that is down, failing, or refusing this node
+  (401, 403, 408, 429, 5xx, transport errors) still ends the pass for it.
 - **A change a device can push now replicates to every sibling** (#1009). A
   device could push a change of up to 4 MiB, but a sibling accepted at most
   1 MiB. A change between the two was stored at its first site and refused by

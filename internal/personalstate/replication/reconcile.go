@@ -68,6 +68,15 @@ func Reconcile(ctx context.Context, local ReadStore, pusher Pusher, targets []Ta
 	return reconcile(ctx, local, pusher, targets, ev, log, func(string, string) bool { return true })
 }
 
+// spaceRefused reports whether err is a target refusing the one space it was
+// about (a 4xx answer to a push for that space) rather than being unreachable,
+// failing, or refusing this node altogether. Only the first means the target's
+// other spaces are still worth trying in this pass.
+func spaceRefused(err error) bool {
+	var r interface{ SpaceRefused() bool }
+	return errors.As(err, &r) && r.SpaceRefused()
+}
+
 func reconcile(ctx context.Context, local ReadStore, pusher Pusher, targets []Target, ev *events.Log, log *slog.Logger,
 	auditDue func(peerID, spaceID string) bool,
 ) []Outcome {
@@ -92,6 +101,13 @@ func reconcile(ctx context.Context, local ReadStore, pusher Pusher, targets []Ta
 				emit(ctx, ev, events.TypeReplicationDeferred, sp.ID,
 					map[string]any{"peer_id": t.Peer.PeerID, "reason": err.Error()})
 				outcomes = append(outcomes, Outcome{PeerID: t.Peer.PeerID, SpaceID: sp.ID, Err: err})
+				// A target that refused this one space is still up and still
+				// accepts this node: move on to its next space (#1009). Skipping
+				// them all let one change the target would never accept hold
+				// every later space back with it.
+				if spaceRefused(err) {
+					continue
+				}
 				break
 			}
 			// Pinning the base and auditing are snapshot trust (#681, #682). A
