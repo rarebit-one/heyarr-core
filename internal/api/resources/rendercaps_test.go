@@ -210,3 +210,21 @@ func TestRenderCapabilitiesRefuseUnroutedBytes(t *testing.T) {
 		t.Errorf("capabilities = %+v, want a routing refusal", got.Capabilities)
 	}
 }
+
+func TestPublicMatroskaCapabilityKeepsOriginalType(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, withRender(testRenderSecret, rendererOrigin, publicOrigin)).seed().seedBrowse().seedTrackReplicas()
+	h.exec("UPDATE assets SET mime = ? WHERE id = ?", "video/x-matroska", track1AssetID)
+	status, _, got := h.mintCapabilities(t, `{"asset_ids":["`+track1AssetID+`"]}`)
+	if status != http.StatusOK || len(got.Capabilities) != 1 {
+		t.Fatalf("status %d, capabilities %d", status, len(got.Capabilities))
+	}
+	token, name, ok := strings.Cut(strings.TrimPrefix(got.Capabilities[0].RenderURL, publicOrigin+"/render/"), "/")
+	if !ok || name != "stream.mkv" {
+		t.Fatalf("unexpected render filename %q", name)
+	}
+	capability, err := render.Verify(testRenderSecret, token, fixedTime)
+	if err != nil || capability.MIME != "video/x-matroska" || capability.BlobHash != track1BlobHash {
+		t.Fatalf("unexpected Matroska capability or signature error: %v", err)
+	}
+}
