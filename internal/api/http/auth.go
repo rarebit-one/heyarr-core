@@ -640,13 +640,12 @@ func guestCapabilityRefusal(want auth.Scope) *problem.Problem {
 		WithCode(guest.ReasonCapabilityDenied)
 }
 
-// RequireWriteOrGuestPlay guards POST /playback (ADR-0094). Starting a playback
+// RequireWriteOrGuestPlay guards playback (ADR-0094, ADR-0132). Starting a playback
 // session is write-scoped — it opens a session and mints a stream credential —
 // so an ordinary caller still needs `write`. The one exception is a guest whose
 // lease carries the `play` capability: playing the shared library is the whole
-// point of the guest tier, so its play capability reaches EXACTLY this route.
-// Nothing else write-scoped becomes reachable — this middleware guards one route
-// and the rest keep RequireScope(write).
+// point of the guest tier. Renderer commands additionally require the UDN
+// and session checks in rendererMutation. Other writes keep RequireScope(write).
 //
 // A read-only token that is not a guest is refused as before: `play` is a guest
 // capability, not a scope any bearer token carries.

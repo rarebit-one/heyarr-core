@@ -59,6 +59,7 @@ func registryOrEmpty(r *providers.Registry) *providers.Registry {
 
 // Options configure the resource API.
 type Options struct {
+	GuestRendererUDNs []string
 	// DB is the controller database. Reads go to the reader pool so they never
 	// queue behind a write; writes go through DB.InTx on the single writer.
 	DB *sqlite.DB
@@ -189,6 +190,7 @@ type Options struct {
 
 // API holds the handlers.
 type API struct {
+	guestSlots map[string]*guestRenderer
 	db         *sqlite.DB
 	reader     *sql.DB
 	jobs       *jobs.Queue
@@ -356,6 +358,7 @@ func New(opts Options) (*API, error) {
 		now:   now,
 		newID: newID,
 
+		guestSlots:          guestRenderers(opts.GuestRendererUDNs),
 		rendererCache:       &rendererCache{},
 		rendererClient:      &http.Client{Timeout: 15 * time.Second},
 		sites:               opts.Sites,
@@ -488,14 +491,14 @@ func (a *API) Mount(r chi.Router) {
 	// admin token for it would put an admin credential on every set-top box in
 	// the house.
 	r.With(httpapi.RequireScope(auth.ScopeWrite)).Post("/devices", a.registerDevice)
-	// Driving a renderer needs `write` and not `admin`. Playing something in
+	// Except for opted-in guest playback (ADR-0132), driving a renderer needs `write` and not `admin`. Playing something in
 	// the living room is ordinary use, and requiring an admin credential for
 	// it would put one on every phone in the house.
-	r.With(httpapi.RequireScope(auth.ScopeWrite)).Post("/renderers/{udn}/play", a.playOnRenderer)
-	r.With(httpapi.RequireScope(auth.ScopeWrite)).Post("/renderers/{udn}/pause", a.transportAction("pause"))
-	r.With(httpapi.RequireScope(auth.ScopeWrite)).Post("/renderers/{udn}/resume", a.transportAction("resume"))
-	r.With(httpapi.RequireScope(auth.ScopeWrite)).Post("/renderers/{udn}/stop", a.transportAction("stop"))
-	r.With(httpapi.RequireScope(auth.ScopeWrite)).Post("/renderers/{udn}/seek", a.seekRenderer)
+	r.With(a.rendererMutation).Post("/renderers/{udn}/play", a.playOnRenderer)
+	r.With(a.rendererMutation).Post("/renderers/{udn}/pause", a.transportAction("pause"))
+	r.With(a.rendererMutation).Post("/renderers/{udn}/resume", a.transportAction("resume"))
+	r.With(a.rendererMutation).Post("/renderers/{udn}/stop", a.transportAction("stop"))
+	r.With(a.rendererMutation).Post("/renderers/{udn}/seek", a.seekRenderer)
 	// Client-reported renderers (ADR-0111 phase 1a): a client on the same site
 	// tells us about a renderer it can see.
 	r.With(httpapi.RequireScope(auth.ScopeWrite)).Post("/renderers/reported", a.reportRenderer)

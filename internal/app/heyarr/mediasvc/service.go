@@ -368,16 +368,17 @@ func (s *Service) resourceAPI(ctx context.Context, d service.RouteDeps, legs str
 		return nil, nil, fmt.Errorf("controller: opening the catalog: %w", err)
 	}
 	apiOpts := resources.Options{
-		AudioLanguages: d.Config.Media.AudioLanguages,
-		DB:             d.DB,
-		Jobs:           d.Queue,
-		Events:         d.Events,
-		Tokens:         d.Tokens,
-		Catalog:        cat,
-		Providers:      providerRegistry,
-		Membership:     d.Members,
-		Identities:     d.Identities,
-		Logger:         d.Log,
+		GuestRendererUDNs: d.Config.HTTP.Guest.RendererUDNs,
+		AudioLanguages:    d.Config.Media.AudioLanguages,
+		DB:                d.DB,
+		Jobs:              d.Queue,
+		Events:            d.Events,
+		Tokens:            d.Tokens,
+		Catalog:           cat,
+		Providers:         providerRegistry,
+		Membership:        d.Members,
+		Identities:        d.Identities,
+		Logger:            d.Log,
 
 		CatalogTombstones: catalogTomb,
 		CatalogSigner:     catalogSigner,

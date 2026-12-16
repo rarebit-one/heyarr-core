@@ -726,7 +726,9 @@ type Auth struct {
 // (principal="guest"), but ONLY when its source address falls inside
 // TrustedNets.
 type Guest struct {
-	Enabled bool `koanf:"enabled"`
+	// RendererUDNs opts specific renderers into trusted guest playback (ADR-0132).
+	RendererUDNs []string `koanf:"renderer_udns"`
+	Enabled      bool     `koanf:"enabled"`
 	// TrustedNets is the source-address allow-list (ADR-0094): the CIDRs a
 	// credential-less caller may be admitted as a Guest from. It is the trust
 	// boundary — the site LANs and the WireGuard estate client nets, the same
