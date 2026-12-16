@@ -130,6 +130,9 @@ const (
 // a limit of zero: a client that omits a maximum bitrate is not claiming it can
 // play nothing.
 type DeviceProfile struct {
+	// PreferMKVMIME records an HTTP sink advertising only the short Matroska
+	// alias. It is a delivery hint, never persisted or used to widen a plan.
+	PreferMKVMIME bool `json:"-"`
 	Containers    []string
 	VideoCodecs   []string
 	AudioCodecs   []string

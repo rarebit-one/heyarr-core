@@ -134,7 +134,7 @@ type playbackStart struct {
 // from it is returned unchanged and nothing is opened — the renderer path uses
 // it for the ADR-0111 route check, so a refused route leaves no session behind
 // in "continue watching".
-func (a *API) beginPlayback(ctx context.Context, assetID, deviceID, wantVerb string, forceDirect bool, gate func(routing.Decision) *problem.Problem) (playbackStart, *problem.Problem) {
+func (a *API) beginPlayback(ctx context.Context, assetID, deviceID, wantVerb string, forceDirect, preferMKV bool, gate func(routing.Decision) *problem.Problem) (playbackStart, *problem.Problem) {
 	device, err := a.deviceProfile(ctx, deviceID)
 	if err != nil {
 		return playbackStart{}, a.problemFor(ctx, "device", err)
@@ -226,7 +226,7 @@ func (a *API) beginPlayback(ctx context.Context, assetID, deviceID, wantVerb str
 	}
 	a.events.Publish(event)
 
-	renderURL, unavailable := a.renderURL(ctx, route, blobHash, assetID, now)
+	renderURL, unavailable := a.renderURLAt(ctx, a.renderBaseURL, route, blobHash, assetID, now, preferMKV)
 
 	return playbackStart{
 		SessionID:         session.ID,
@@ -257,7 +257,7 @@ func (a *API) startPlayback(w http.ResponseWriter, r *http.Request) {
 	// The direct-client endpoint keeps the honest refusal: a client that cannot
 	// direct-play has the /playback/plan fragmented-MP4 route (ADR-0069) as its
 	// path, so it needs no force-direct escape hatch. That is a renderer concern.
-	started, prob := a.beginPlayback(r.Context(), body.AssetID, body.DeviceID, body.Verb, false, nil)
+	started, prob := a.beginPlayback(r.Context(), body.AssetID, body.DeviceID, body.Verb, false, false, nil)
 	if prob != nil {
 		httpapi.Fail(w, r, prob)
 		return
@@ -275,20 +275,17 @@ func (a *API) startPlayback(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// renderURL mints the capability URL a dumb renderer can fetch (ADR-0040).
+// renderURLAt mints the capability URL a dumb renderer can fetch (ADR-0040).
 //
 // It returns a URL or a reason, never neither and never both. Every path that
 // declines says why, in the same idiom as the rest of §68: a client that
 // cannot tell "this peer does not mint these" from "something failed" retries
 // the wrong one forever.
-func (a *API) renderURL(ctx context.Context, route routing.Decision, blobHash, assetID string, now time.Time) (url, unavailable string) {
-	return a.renderURLAt(ctx, a.renderBaseURL, route, blobHash, assetID, now)
-}
-
-// renderURLAt is renderURL against an explicit origin: the renderer's
+//
+// Choose an explicit origin: the renderer's
 // (http.render_addr when set) for a television, the public origin for a
 // first-party client minting ahead of a locked screen (rendercaps.go).
-func (a *API) renderURLAt(ctx context.Context, base string, route routing.Decision, blobHash, assetID string, now time.Time) (url, unavailable string) {
+func (a *API) renderURLAt(ctx context.Context, base string, route routing.Decision, blobHash, assetID string, now time.Time, preferMKV bool) (url, unavailable string) {
 	if len(a.renderSecret) == 0 || base == "" {
 		// Not configured, and not a fault. A node whose clients all send
 		// Authorization headers has no use for this route.
@@ -333,6 +330,7 @@ func (a *API) renderURLAt(ctx context.Context, base string, route routing.Decisi
 		return "", "this asset has no media type recorded, and a renderer will not accept bytes without one"
 	}
 
+	mime.String = rendererMIME(mime.String, preferMKV)
 	token, err := render.Capability{
 		BlobHash:  blobHash,
 		ExpiresAt: now.Add(renderCapabilityTTL),
@@ -350,10 +348,23 @@ func (a *API) renderURLAt(ctx context.Context, base string, route routing.Decisi
 	return base + render.Path(token) + "/" + renderFilename(mime.String), ""
 }
 
+// rendererMIME keeps the signed HTTP type and the DIDL offer identical.
+// Only substitute a fixed, equivalent MIME already allowed by the render route.
+func rendererMIME(mime string, preferMKV bool) string {
+	if preferMKV && strings.EqualFold(strings.TrimSpace(mime), "video/x-matroska") {
+		return "video/x-mkv"
+	}
+	return mime
+}
+
 // renderFilename is a plausible last path segment for a renderer that sniffs
 // one. It is not the asset's filename: that can contain anything, and this
 // value is going into a URL that a television will parse with its own rules.
 func renderFilename(mime string) string {
+	mime = strings.ToLower(strings.TrimSpace(mime))
+	if mime == "video/x-matroska" || mime == "video/x-mkv" {
+		return "stream.mkv"
+	}
 	switch {
 	case strings.HasPrefix(mime, "video/"):
 		return "stream.mp4"

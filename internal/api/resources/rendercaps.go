@@ -148,6 +148,6 @@ func (a *API) renderCapabilityFor(r *http.Request, assetID string, now time.Time
 	if !route.Found {
 		return "", route.Refusal(), nil
 	}
-	url, unavailable = a.renderURLAt(ctx, a.renderPublicBaseURL, route, blobHash.String, assetID, now)
+	url, unavailable = a.renderURLAt(ctx, a.renderPublicBaseURL, route, blobHash.String, assetID, now, false)
 	return url, unavailable, nil
 }

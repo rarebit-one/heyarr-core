@@ -685,12 +685,13 @@ func (a *API) startForRendererCtx(ctx context.Context, assetID, udn string, rend
 	// watch when there is video, listen when there is not. A renderer is not
 	// the right place to decide that — the Devialet has no screen, and the
 	// asset already knows whether it has a picture.
-	started, prob := a.beginPlayback(ctx, assetID, deviceID, "", forceDirect, gate)
+	started, prob := a.beginPlayback(ctx, assetID, deviceID, "", forceDirect, profile.PreferMKVMIME, gate)
 	if prob != nil {
 		return startedPlayback{}, prob
 	}
 
 	title, mime := a.assetTitle(ctx, assetID)
+	mime = rendererMIME(mime, profile.PreferMKVMIME)
 	// Offer captions only once we know the video itself will be served — a
 	// caption URL with no video URL is nothing to hang it on.
 	subURL, subMIME := "", ""

@@ -39,6 +39,7 @@ import "strings"
 // conversation this system will never have.
 func ProfileFromProtocolInfo(sink string) DeviceProfile {
 	var containers, video, audio []string
+	var mkv, matroska bool
 
 	for _, entry := range strings.Split(sink, ",") {
 		entry = strings.TrimSpace(entry)
@@ -50,6 +51,12 @@ func ProfileFromProtocolInfo(sink string) DeviceProfile {
 			continue
 		}
 		mime := strings.ToLower(strings.TrimSpace(fields[2]))
+		switch mime {
+		case "video/x-mkv":
+			mkv = true
+		case "video/x-matroska":
+			matroska = true
+		}
 		if m, ok := mimeVocabulary[mime]; ok {
 			containers = appendMissing(containers, m.containers...)
 			video = appendMissing(video, m.video...)
@@ -72,7 +79,7 @@ func ProfileFromProtocolInfo(sink string) DeviceProfile {
 	// than no ceiling: it makes the planner refuse content the device would
 	// have played. A device that wants a limit enforced can still declare one
 	// through POST /devices; discovery does not overwrite what it cannot see.
-	return DeviceProfile{Containers: containers, VideoCodecs: video, AudioCodecs: audio}
+	return DeviceProfile{PreferMKVMIME: mkv && !matroska, Containers: containers, VideoCodecs: video, AudioCodecs: audio}
 }
 
 // mimeEntry is what one content-format string tells us.
