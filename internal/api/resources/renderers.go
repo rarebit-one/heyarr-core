@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/domain/playback"
 	"github.com/rarebit-one/heyarr-core/internal/domain/renderroute"
 	"github.com/rarebit-one/heyarr-core/internal/domain/routing"
+	"github.com/rarebit-one/heyarr-core/internal/guest"
 	"github.com/rarebit-one/heyarr-core/internal/renderer"
 )
 
@@ -400,6 +402,9 @@ func (a *API) playOnRenderer(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(w, r, problem.BadRequest(err.Error()))
 		return
 	}
+	if !a.guestMayPlay(w, r, body) {
+		return
+	}
 	udn := httpapi.PathParam(r, "udn")
 
 	rend, ctrl, err := a.controllerFor(r.Context(), udn)
@@ -408,6 +413,11 @@ func (a *API) playOnRenderer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	slot := a.guestSlots[udn]
+	id, _ := httpapi.IdentityFrom(r.Context())
+	if id.Guest && !idleForGuest(w, r, ctrl) {
+		return
+	}
 	// The renderer's own declared capabilities become the device profile the
 	// planner decides against, so a plan for a television is judged on what
 	// that television said about itself rather than on what somebody typed in.
@@ -445,6 +455,12 @@ func (a *API) playOnRenderer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if id.Guest && !idleForGuest(w, r, ctrl) {
+		return
+	}
+	if slot != nil {
+		slot.owner = netip.Addr{}
+	}
 	if err := ctrl.Start(r.Context(), started.RenderURL, started.Title, started.MIME,
 		renderer.Subtitle{URL: started.SubtitleURL, MIME: started.SubtitleMIME}); err != nil {
 		// The renderer refused. That is the device's answer and belongs to the
@@ -455,6 +471,11 @@ func (a *API) playOnRenderer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if id.Guest {
+		slot.owner = guestSource(r)
+		slot.expires = a.now().Add(renderCapabilityTTL)
+		slot.track = sha256.Sum256([]byte(started.RenderURL))
+	}
 	a.write(w, r, http.StatusOK, map[string]any{
 		"session_id":                 started.SessionID,
 		"renderer":                   RendererView{UDN: rend.UDN, Name: rend.FriendlyName, Model: rend.ModelName},
@@ -479,6 +500,9 @@ func (a *API) transportAction(verb string) http.HandlerFunc {
 			a.failRenderer(w, r, err)
 			return
 		}
+		if !a.guestMayControl(w, r, ctrl) {
+			return
+		}
 		switch verb {
 		case "pause":
 			err = ctrl.Pause(r.Context())
@@ -496,6 +520,9 @@ func (a *API) transportAction(verb string) http.HandlerFunc {
 			httpapi.Fail(w, r, problem.New(http.StatusBadGateway, problem.TypeConflict,
 				"The renderer refused", err.Error()))
 			return
+		}
+		if slot := a.guestSlots[httpapi.PathParam(r, "udn")]; slot != nil && verb == "stop" {
+			slot.owner = netip.Addr{}
 		}
 		a.rendererStatus(w, r)
 	}
@@ -517,6 +544,9 @@ func (a *API) seekRenderer(w http.ResponseWriter, r *http.Request) {
 	_, ctrl, err := a.controllerFor(r.Context(), httpapi.PathParam(r, "udn"))
 	if err != nil {
 		a.failRenderer(w, r, err)
+		return
+	}
+	if !a.guestMayControl(w, r, ctrl) {
 		return
 	}
 	if err := ctrl.Seek(r.Context(), time.Duration(body.Seconds*float64(time.Second))); err != nil {
@@ -738,16 +768,18 @@ func (a *API) captionForRenderer(ctx context.Context, assetID string) (blobHash,
 	if vStem == "" {
 		return "", ""
 	}
+	identity, _ := httpapi.IdentityFrom(ctx)
 	rows, err := a.reader.QueryContext(ctx,
-		`SELECT blob_hash, mime, source_path, filename FROM assets
-		 WHERE edition_id = ? AND role = 'subtitle' AND blob_hash IS NOT NULL`, editionID.String)
+		`SELECT blob_hash, mime, source_path, filename, source_class FROM assets
+   WHERE edition_id = ? AND role = 'subtitle' AND blob_hash IS NOT NULL`, editionID.String)
 	if err != nil {
 		return "", ""
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var b, m, sp, fn sql.NullString
-		if err := rows.Scan(&b, &m, &sp, &fn); err != nil {
+		var source string
+		if err := rows.Scan(&b, &m, &sp, &fn, &source); err != nil || (identity.Guest && !guest.Visible(source)) {
 			continue
 		}
 		if !b.Valid || b.String == "" || !render.CaptionMIME(m.String) {
@@ -889,10 +921,11 @@ func (a *API) upsertRendererDevice(ctx context.Context, udn string, rend rendere
 		device := Device{
 			ID: id, DeviceKey: udn, Name: rend.FriendlyName, Platform: rendererPlatform,
 			CreatedAt: now, UpdatedAt: now, LastSeenAt: now,
+			// Even an undeclared profile must marshal to arrays for the device schema.
 			Profile: DeviceProfile{
-				Containers:  profile.Containers,
-				VideoCodecs: profile.VideoCodecs,
-				AudioCodecs: profile.AudioCodecs,
+				Containers:  append([]string{}, profile.Containers...),
+				VideoCodecs: append([]string{}, profile.VideoCodecs...),
+				AudioCodecs: append([]string{}, profile.AudioCodecs...),
 			},
 		}
 		// A renderer that would not answer GetProtocolInfo must not blank out
@@ -989,6 +1022,8 @@ func (a *API) RenderersFor(ctx context.Context, refresh bool) ([]RendererView, e
 // PlayOnRenderer plans, mints and pushes. forceDirect is the "cast anyway"
 // override (see playOnRendererRequest.ForceDirect); false keeps the honest refusal.
 func (a *API) PlayOnRenderer(ctx context.Context, udn, assetID string, forceDirect bool) (map[string]any, error) {
+	slot := a.guestSlots[udn]
+	defer slot.lock()()
 	rend, ctrl, err := a.controllerFor(ctx, udn)
 	if err != nil {
 		return nil, err
@@ -1012,6 +1047,9 @@ func (a *API) PlayOnRenderer(ctx context.Context, udn, assetID string, forceDire
 			"this peer cannot serve these bytes to a renderer"))
 	}
 
+	if slot != nil {
+		slot.owner = netip.Addr{}
+	}
 	if err := ctrl.Start(ctx, started.RenderURL, started.Title, started.MIME,
 		renderer.Subtitle{URL: started.SubtitleURL, MIME: started.SubtitleMIME}); err != nil {
 		return nil, err
@@ -1032,6 +1070,8 @@ func (a *API) PlayOnRenderer(ctx context.Context, udn, assetID string, forceDire
 
 // ControlRenderer applies pause, resume or stop.
 func (a *API) ControlRenderer(ctx context.Context, udn, action string) (map[string]any, error) {
+	slot := a.guestSlots[udn]
+	defer slot.lock()()
 	_, ctrl, err := a.controllerFor(ctx, udn)
 	if err != nil {
 		return nil, err
@@ -1048,6 +1088,9 @@ func (a *API) ControlRenderer(ctx context.Context, udn, action string) (map[stri
 	}
 	if err != nil {
 		return nil, err
+	}
+	if action == "stop" && slot != nil {
+		slot.owner = netip.Addr{}
 	}
 	return a.RendererStatusFor(ctx, udn)
 }

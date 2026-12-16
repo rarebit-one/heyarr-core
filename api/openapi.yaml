@@ -2231,6 +2231,11 @@ paths:
       operationId: playOnRenderer
       summary: Plan a playback, mint a capability URL and push it to a renderer.
       description: >-
+        Requires write access or a trusted guest play lease on an idle
+        renderer listed in `http.guest.renderer_udns`. Guests may only play
+        shared assets without force_direct.
+
+
         One call, deliberately. Plan, mint and push always happen together, and
         a client made to orchestrate them is a client that can get the order
         wrong, hold a capability it never uses, or open a session for a
@@ -2250,6 +2255,7 @@ paths:
               properties:
                 asset_id: { type: string }
       responses:
+        '403': { description: Requires write access or eligible guest playback. }
         '200':
           description: Playing.
           content:
@@ -2363,6 +2369,7 @@ paths:
       operationId: pauseRenderer
       summary: Hold position.
       responses:
+        '403': { description: Requires write access or the guest source controlling its own live track. }
         '200': { description: The renderer's state after pausing. }
         '502': { description: The renderer refused. }
   /api/v1/renderers/{udn}/resume:
@@ -2380,6 +2387,7 @@ paths:
         This is UPnP's Play. There is no separate resume verb: Play from
         PAUSED_PLAYBACK continues, and Play from STOPPED restarts.
       responses:
+        '403': { description: Requires write access or the guest source controlling its own live track. }
         '200': { description: The renderer's state after resuming. }
         '502': { description: The renderer refused. }
   /api/v1/renderers/{udn}/stop:
@@ -2394,6 +2402,7 @@ paths:
       operationId: stopRenderer
       summary: End playback and release the content.
       responses:
+        '403': { description: Requires write access or the guest source controlling its own live track. }
         '200': { description: The renderer's state after stopping. }
         '502': { description: The renderer refused. }
   /api/v1/renderers/{udn}/seek:
@@ -2420,6 +2429,7 @@ paths:
               properties:
                 seconds: { type: number, minimum: 0 }
       responses:
+        '403': { description: Requires write access or the guest source controlling its own live track. }
         '200': { description: The renderer's state after seeking. }
         '502': { description: The renderer refused. }
   /render/hls/{token}/index.m3u8:

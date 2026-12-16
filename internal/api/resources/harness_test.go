@@ -273,6 +273,7 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 	}
 
 	api, err := resources.New(resources.Options{
+		GuestRendererUDNs: hc.cfg.HTTP.Guest.RendererUDNs,
 		DB:                db,
 		Jobs:              queue,
 		Events:            eventLog,
