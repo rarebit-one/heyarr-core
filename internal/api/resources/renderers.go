@@ -464,10 +464,10 @@ func (a *API) playOnRenderer(w http.ResponseWriter, r *http.Request) {
 	if err := ctrl.Start(r.Context(), started.RenderURL, started.Title, started.MIME,
 		renderer.Subtitle{URL: started.SubtitleURL, MIME: started.SubtitleMIME}); err != nil {
 		// The renderer refused. That is the device's answer and belongs to the
-		// caller verbatim — "714 Illegal MIME-type" is a different problem
+		// enrolled caller verbatim — "714 Illegal MIME-type" is a different problem
 		// from "701 Transition not available" and they need different fixes.
 		httpapi.Fail(w, r, problem.New(http.StatusBadGateway, problem.TypeConflict,
-			"The renderer refused", err.Error()))
+			"The renderer refused", rendererErrorDetail(r, err)))
 		return
 	}
 
@@ -518,7 +518,7 @@ func (a *API) transportAction(verb string) http.HandlerFunc {
 		}
 		if err != nil {
 			httpapi.Fail(w, r, problem.New(http.StatusBadGateway, problem.TypeConflict,
-				"The renderer refused", err.Error()))
+				"The renderer refused", rendererErrorDetail(r, err)))
 			return
 		}
 		if slot := a.guestSlots[httpapi.PathParam(r, "udn")]; slot != nil && verb == "stop" {
@@ -551,7 +551,7 @@ func (a *API) seekRenderer(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := ctrl.Seek(r.Context(), time.Duration(body.Seconds*float64(time.Second))); err != nil {
 		httpapi.Fail(w, r, problem.New(http.StatusBadGateway, problem.TypeConflict,
-			"The renderer refused", err.Error()))
+			"The renderer refused", rendererErrorDetail(r, err)))
 		return
 	}
 	a.rendererStatus(w, r)
@@ -567,7 +567,7 @@ func (a *API) rendererStatus(w http.ResponseWriter, r *http.Request) {
 	state, err := ctrl.State(r.Context())
 	if err != nil {
 		httpapi.Fail(w, r, problem.New(http.StatusBadGateway, problem.TypeConflict,
-			"The renderer did not answer", err.Error()))
+			"The renderer did not answer", rendererErrorDetail(r, err)))
 		return
 	}
 	out := map[string]any{

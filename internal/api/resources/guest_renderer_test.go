@@ -72,6 +72,11 @@ func (tv *guestTV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var result string
 	switch action {
 	case "GetTransportInfo":
+		if tv.state == "fault" {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = fmt.Fprintf(w, `<Envelope><Body><Fault><detail><UPnPError><errorCode>714</errorCode><errorDescription>%s</errorDescription></UPnPError></detail></Fault></Body></Envelope>`, tv.uri)
+			return
+		}
 		result = "<CurrentTransportState>" + tv.state + "</CurrentTransportState>"
 	case "GetPositionInfo":
 		result = "<TrackURI>" + tv.uri + "</TrackURI>"
@@ -159,4 +164,16 @@ func TestGuestRendererSession(t *testing.T) {
 	tv.uri = "http://example.invalid/someone-else"
 	tv.mu.Unlock()
 	check("stop", "{}", 403)
+	tv.mu.Lock()
+	tv.state = "fault"
+	tv.mu.Unlock()
+	for _, tc := range []struct {
+		token   string
+		wantURL bool
+	}{{"", false}, {writer.Secret, true}} {
+		resp := h.do(http.MethodGet, guestScreen+"status", tc.token, nil)
+		if resp.StatusCode != 502 || strings.Contains(string(h.body(resp)), "someone-else") != tc.wantURL {
+			t.Fatalf("device fault detail visibility, want URL=%t with 502, status=%d", tc.wantURL, resp.StatusCode)
+		}
+	}
 }

@@ -115,3 +115,11 @@ func idleForGuest(w http.ResponseWriter, r *http.Request, ctrl *renderer.Control
 	httpapi.Fail(w, r, problem.New(http.StatusConflict, problem.TypeConflict, "Renderer busy", "guest playback requires an idle renderer"))
 	return false
 }
+
+// Device-provided SOAP faults may echo capability URLs.
+func rendererErrorDetail(r *http.Request, err error) string {
+	if id, ok := httpapi.IdentityFrom(r.Context()); ok && id.Guest {
+		return "The device could not complete the request."
+	}
+	return err.Error()
+}
