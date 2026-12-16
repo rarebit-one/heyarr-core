@@ -58,6 +58,7 @@ func TestGuestRendererGate(t *testing.T) {
 type guestTV struct {
 	mu         sync.Mutex
 	state, uri string
+	nextState  string
 }
 
 func (tv *guestTV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +79,9 @@ func (tv *guestTV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result = "<CurrentTransportState>" + tv.state + "</CurrentTransportState>"
+		if tv.nextState != "" {
+			tv.state, tv.nextState = tv.nextState, ""
+		}
 	case "GetPositionInfo":
 		result = "<TrackURI>" + tv.uri + "</TrackURI>"
 	case "SetAVTransportURI":
@@ -121,6 +125,17 @@ func TestGuestRendererSession(t *testing.T) {
 	}
 	check("play", play, 409)
 	check("stop", "{}", 403)
+	// Another controller starts playing between admission and the post-plan check.
+	sessions := h.count(t, "SELECT count(*) FROM consumption_sessions")
+	tokens := h.count(t, "SELECT count(*) FROM api_tokens WHERE name LIKE 'playback %'")
+	tv.mu.Lock()
+	tv.state, tv.nextState = "STOPPED", "PLAYING"
+	tv.mu.Unlock()
+	check("play", play, 409)
+	if h.count(t, "SELECT count(*) FROM consumption_sessions") != sessions ||
+		h.count(t, "SELECT count(*) FROM api_tokens WHERE name LIKE 'playback %'") != tokens {
+		t.Fatal("refused guest playback opened a session or minted a token")
+	}
 	tv.mu.Lock()
 	tv.state = "NO_MEDIA_PRESENT"
 	tv.mu.Unlock()

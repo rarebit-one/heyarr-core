@@ -106,14 +106,13 @@ func (a *API) guestMayControl(w http.ResponseWriter, r *http.Request, ctrl *rend
 }
 
 // A remote or another controller can intervene during planning. Recheck
-// immediately before SetAVTransportURI as well as before opening a session.
-func idleForGuest(w http.ResponseWriter, r *http.Request, ctrl *renderer.Controller) bool {
+// after routing, before creating a session or minting its token.
+func idleForGuest(r *http.Request, ctrl *renderer.Controller) *problem.Problem {
 	state, err := ctrl.State(r.Context())
 	if err == nil && (state == renderer.StateStopped || state == renderer.StateNoMediaPresent) {
-		return true
+		return nil
 	}
-	httpapi.Fail(w, r, problem.New(http.StatusConflict, problem.TypeConflict, "Renderer busy", "guest playback requires an idle renderer"))
-	return false
+	return problem.New(http.StatusConflict, problem.TypeConflict, "Renderer busy", "guest playback requires an idle renderer")
 }
 
 // Device-provided SOAP faults may echo capability URLs.

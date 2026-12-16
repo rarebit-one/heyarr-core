@@ -415,8 +415,11 @@ func (a *API) playOnRenderer(w http.ResponseWriter, r *http.Request) {
 
 	slot := a.guestSlots[udn]
 	id, _ := httpapi.IdentityFrom(r.Context())
-	if id.Guest && !idleForGuest(w, r, ctrl) {
-		return
+	if id.Guest {
+		if prob := idleForGuest(r, ctrl); prob != nil {
+			httpapi.Fail(w, r, prob)
+			return
+		}
 	}
 	// The renderer's own declared capabilities become the device profile the
 	// planner decides against, so a plan for a television is judged on what
@@ -439,11 +442,23 @@ func (a *API) playOnRenderer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var route renderroute.Result
+	var busy *problem.Problem
 	gate := func(d routing.Decision) *problem.Problem {
 		route = a.planRendererRoute(r.Context(), rend, clientSite, body.AssetID, d)
-		return routeRefusal(route)
+		if refusal := routeRefusal(route); refusal != nil {
+			return refusal
+		}
+		if id.Guest {
+			busy = idleForGuest(r, ctrl)
+			return busy
+		}
+		return nil
 	}
 	started, err := a.startForRendererCtx(r.Context(), body.AssetID, udn, rend, profile, body.ForceDirect, gate)
+	if busy != nil {
+		httpapi.Fail(w, r, busy)
+		return
+	}
 	if err != nil {
 		a.failRenderer(w, r, err)
 		return
@@ -455,9 +470,6 @@ func (a *API) playOnRenderer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if id.Guest && !idleForGuest(w, r, ctrl) {
-		return
-	}
 	if slot != nil {
 		slot.owner = netip.Addr{}
 	}
