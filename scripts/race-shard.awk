@@ -12,6 +12,16 @@ BEGIN {
 }
 {
     lane = ($0 in heavy) ? heavy[$0] % n : NR % n
-    if (lane == idx)
+    if (lane != idx)
+        next
+    # Start long suites first. A late sqlite start can leave the other
+    # go test workers idle while the last package finishes.
+    if ($0 in heavy)
         print
+    else
+        rest[++count] = $0
+}
+END {
+    for (i = 1; i <= count; i++)
+        print rest[i]
 }

@@ -22,6 +22,8 @@ done
 for i in 0 1 2 3; do
   result=$(printf '%s\n' "${heavy[@]}" | shard 4 "$i")
   [[ $result == "${heavy[i]}" ]]
+  result=$(printf '%s\n' "$root"/{one,two,three,four} "${heavy[@]}" | shard 4 "$i")
+  [[ ${result%%$'\n'*} == "${heavy[i]}" ]]
 done
 [[ -z $(shard 4 3 </dev/null) ]]
 if shard 4 4 </dev/null || shard 0 0 </dev/null; then exit 1; fi
