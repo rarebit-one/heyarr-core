@@ -1,6 +1,6 @@
 # Input is the complete go list output from both modules. A package keeps
-# its ordinary round-robin slot unless it is one of the four longest race
-# suites. Keep those separate even when adding a package shifts line numbers.
+# its round-robin slot except for the named suites. Keep the four longest
+# separate even when adding a package shifts line numbers.
 BEGIN {
     if (n !~ /^[1-9][0-9]*$/ || idx !~ /^(0|[1-9][0-9]*)$/ || idx + 0 >= n + 0)
         exit 2
@@ -12,6 +12,10 @@ BEGIN {
 }
 {
     lane = ($0 in heavy) ? heavy[$0] % n : NR % n
+    # Keep the two persistence suites apart. Catalog was the next
+    # longest suite on the sqlite runner in both trial runs.
+    if ($0 == prefix "persistence/catalog")
+        lane = 3 % n
     if (lane != idx)
         next
     # Start long suites first. A late sqlite start can leave the other
