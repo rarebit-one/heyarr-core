@@ -145,6 +145,10 @@ jobs:
       - name: the fabric module stays importable on its own
         if: matrix.goos == 'linux'
         run: make fabric-guard
+      - name: check race shard coverage
+        if: matrix.goos == 'linux'
+        run: bash scripts/test-race-shard.sh
+
       # A malformed workflow file does not fail — it silently never runs.
       # actionlint catches that before it can hide a broken pipeline.
       #
@@ -300,7 +304,7 @@ jobs:
   # `go test -race ./...` over the whole module in a single job — ~24m, and the
   # entire PR critical path (every other job finishes in ≤6m). The detector's
   # cost is per-package and embarrassingly parallel, so this partitions
-  # `go list ./...` deterministically across N runners by line index, runs -race
+  # `go list ./...` deterministically across N runners, runs -race
   # on each subset, and the aggregating `race` gate below turns the shards back
   # into one status. The SAME package set runs under -race as before, at ~1/N
   # the wall time. The full os/go -race matrix still runs nightly on main
@@ -338,14 +342,14 @@ jobs:
         run: ./scripts/toolchain.sh >> "$GITHUB_PATH"
       - name: run this shard's packages under -race
         run: |
-          # Deterministic partition: `go list` is sorted, and awk assigns
-          # each package to exactly one shard by line index (NR % SHARD_TOTAL).
+          # Split the longest race suites across runners. Line-number
+          # sharding alone put both sqlite and cli on the same runner.
           # The union over shards 0..SHARD_TOTAL-1 is the full list, no gaps and
           # no overlap. An empty shard (fewer packages than shards) is a no-op
           # success, never a failure.
           # The fabric module's packages are named explicitly: `./...` stops at
           # its go.mod (#757). The root builds them through its replace.
-          pkgs=$(go list ./... github.com/rarebit-one/heyarr-core/fabric/... | awk -v idx="$SHARD_INDEX" -v n="$SHARD_TOTAL" 'NR % n == idx')
+          pkgs=$(go list ./... github.com/rarebit-one/heyarr-core/fabric/... | awk -v idx="$SHARD_INDEX" -v n="$SHARD_TOTAL" -f scripts/race-shard.awk)
           if [ -z "$pkgs" ]; then
             echo "shard $SHARD_INDEX/$SHARD_TOTAL has no packages; nothing to test"
             exit 0
