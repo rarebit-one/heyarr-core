@@ -125,6 +125,7 @@ var rehearsedMediaRows = map[string]string{
 	"scanned_files":            `SELECT count(*) FROM scanned_files`,
 	"derived_thumbnails":       `SELECT count(*) FROM derived_thumbnails`,
 	"derived_thumbnails_ready": `SELECT count(*) FROM derived_thumbnails WHERE status = 'ready'`,
+	"music_albums":             `SELECT count(*) FROM music_albums WHERE cover_hash IS NOT NULL`,
 	"quality_profiles":         `SELECT count(*) FROM quality_profiles`,
 }
 

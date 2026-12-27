@@ -59,14 +59,14 @@ func TestRehearseAdoptsACopyAndLeavesTheSourceAlone(t *testing.T) {
 	if !b.FingerprintMatches || !b.OwnedMatches {
 		t.Errorf("before: fingerprints %s / %s did not match", b.Fingerprint, b.OwnedFingerprint)
 	}
-	if b.LegacyApplied.Count != 77 || b.LegacyApplied.Max != 81 ||
+	if b.LegacyApplied.Count != 78 || b.LegacyApplied.Max != 82 ||
 		len(b.LegacyApplied.Missing)+len(b.LegacyApplied.Extra)+len(b.LegacyApplied.RolledBack) > 0 {
 		t.Errorf("legacy applied: %+v", b.LegacyApplied)
 	}
 	if !slices.Equal(b.IntegrityCheck, []string{"ok"}) || b.ForeignKeyViolations != 0 || b.AutoVacuum != 2 {
 		t.Errorf("integrity %v, fk %d, auto_vacuum %d", b.IntegrityCheck, b.ForeignKeyViolations, b.AutoVacuum)
 	}
-	wantRows := map[string]int64{"assets": 0, "scanned_files": 0, "derived_thumbnails": 0, "derived_thumbnails_ready": 0, "quality_profiles": 1}
+	wantRows := map[string]int64{"assets": 0, "scanned_files": 0, "derived_thumbnails": 0, "derived_thumbnails_ready": 0, "music_albums": 0, "quality_profiles": 1}
 	if !maps.Equal(b.MediaRows, wantRows) || len(b.Unavailable) != 0 {
 		t.Errorf("media rows %v (unavailable %q), want %v", b.MediaRows, b.Unavailable, wantRows)
 	}
@@ -280,9 +280,9 @@ func TestReportOKRequiresEveryRow(t *testing.T) {
 	for name, mutate := range map[string]func(*baseline.Report){
 		"source changed":          func(r *baseline.Report) { r.Source.Untouched = false },
 		"copy differs":            func(r *baseline.Report) { r.Source.CopyMatches = false },
-		"legacy version missing":  func(r *baseline.Report) { r.Before.LegacyApplied.Missing = []int64{81} },
-		"legacy version extra":    func(r *baseline.Report) { r.Before.LegacyApplied.Extra = []int64{82} },
-		"legacy rolled back":      func(r *baseline.Report) { r.Before.LegacyApplied.RolledBack = []int64{81} },
+		"legacy version missing":  func(r *baseline.Report) { r.Before.LegacyApplied.Missing = []int64{82} },
+		"legacy version extra":    func(r *baseline.Report) { r.Before.LegacyApplied.Extra = []int64{83} },
+		"legacy rolled back":      func(r *baseline.Report) { r.Before.LegacyApplied.RolledBack = []int64{82} },
 		"whole fingerprint":       func(r *baseline.Report) { r.Before.FingerprintMatches = false },
 		"owned fingerprint":       func(r *baseline.Report) { r.Before.OwnedMatches = false },
 		"integrity_check":         func(r *baseline.Report) { r.Before.IntegrityCheck = []string{"row 1 missing from index"} },

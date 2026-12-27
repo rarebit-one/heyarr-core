@@ -3,6 +3,7 @@ package sqlite
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -356,5 +357,56 @@ func TestSchemaVersionIsTheHighestAppliedMigration(t *testing.T) {
 	}
 	if got != known {
 		t.Fatalf("SchemaVersion = %d after applying 00022 out of order, want %d (the highest applied)", got, known)
+	}
+}
+
+func TestMusicAlbumMigration(t *testing.T) {
+	for _, from := range []int64{0, 81} {
+		t.Run(fmt.Sprintf("from_%d", from), func(t *testing.T) {
+			db := openUnmigrated(t)
+			ctx := t.Context()
+			if from != 0 {
+				migrateTo(t, db, from)
+				if _, err := db.Writer().Exec(`INSERT INTO works(id,content_type,work_key,title,sort_title,created_at,updated_at)
+					VALUES ('w','music','music:album','Album','album','0','0')`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := Migrate(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkSchemaVersion(ctx, db, 81); !errors.Is(err, ErrSchemaNewerThanBinary) {
+				t.Fatalf("version 81 guard: %v", err)
+			}
+			if _, err := db.Writer().Exec(`INSERT INTO music_album_backfill VALUES(1,'w',0)`); err != nil {
+				t.Fatal(err)
+			}
+			if err := Migrate(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			var cursor string
+			if err := db.Reader().QueryRow(`SELECT after_work_id FROM music_album_backfill WHERE metadata_version=1 AND completed=0`).Scan(&cursor); err != nil || cursor != "w" {
+				t.Fatalf("cursor %q, %v", cursor, err)
+			}
+			if from != 0 {
+				var key string
+				if err := db.Reader().QueryRow(`SELECT work_key FROM works WHERE id='w'`).Scan(&key); err != nil || key != "music:album" {
+					t.Fatalf("existing Work %q, %v", key, err)
+				}
+			}
+			insert := `INSERT INTO music_albums(id,release_id,title,album_artist,tracks_complete) VALUES(?,?,'Album','',0)`
+			if _, err := db.Writer().Exec(insert, "a", "release"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Writer().Exec(insert, "b", "RELEASE"); err == nil {
+				t.Fatal("duplicate release accepted")
+			}
+			if _, err := db.Writer().Exec(`INSERT INTO music_album_tracks(album_id,disc,position,title,artist) VALUES ('a',1,1,'',''),('a',2,1,'','')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Writer().Exec(`INSERT INTO music_album_tracks(album_id,disc,position,title,artist) VALUES ('a',1,1,'','')`); err == nil {
+				t.Fatal("duplicate position accepted")
+			}
+		})
 	}
 }

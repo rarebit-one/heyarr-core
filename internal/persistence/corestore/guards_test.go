@@ -24,7 +24,7 @@ import (
 // (empty legacy tables are no media, and pass), and the ledger must be able to
 // create its own self peer row.
 
-var mediaTables = []string{"assets", "derived_thumbnails", "scanned_files"}
+var mediaTables = []string{"assets", "derived_thumbnails", "music_albums", "scanned_files"}
 
 const (
 	stamp    = "2026-12-07T00:00:00Z"
@@ -82,6 +82,9 @@ func seedMediaRow(t *testing.T, db *sqlite.DB, table, status string) {
 			VALUES ('root-s', 'lib-s', '/srv/media', 'link', 1, ?)`, stamp)
 		exec(t, db, `INSERT INTO scanned_files (root_id, path, size, mtime_ns, blob_hash, scanned_at)
 			VALUES ('root-s', 's.mkv', 1024, 1, ?, ?)`, someBlob, stamp)
+	case "music_albums":
+		exec(t, db, `INSERT INTO music_albums (id,provisional_key,title,album_artist,tracks_complete,cover_hash,cover_source)
+			VALUES ('album','key','Album','',0,?,'embedded')`, someBlob)
 	case "derived_thumbnails":
 		exec(t, db, `INSERT INTO derived_thumbnails (source_hash, bucket, recipe, status, thumb_hash, created_at)
 			VALUES (?, 1, 1, ?, ?, ?)`, "blake3:"+strings.Repeat("0", 64), status, someBlob, stamp)
@@ -155,6 +158,7 @@ func TestNoMediaIsRefusedOnlyWhereMediaRowsExist(t *testing.T) {
 		{name: "empty legacy media tables"},
 		{name: "an asset", seed: "assets", refused: true},
 		{name: "a scanned file", seed: "scanned_files", refused: true},
+		{name: "an album cover", seed: "music_albums", refused: true},
 		{name: "a ready thumbnail", seed: "derived_thumbnails", status: "ready", refused: true},
 		{name: "an undecodable thumbnail", seed: "derived_thumbnails", status: "undecodable"},
 	}

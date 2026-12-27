@@ -33,6 +33,10 @@ type mediaRef struct {
 }
 
 var mediaRefs = []mediaRef{
+	{name: "album cover", media: true, seed: func(t *testing.T, h *harness, blob string) {
+		h.exec(t, `INSERT INTO music_albums (id,provisional_key,title,album_artist,tracks_complete,cover_hash,cover_source)
+			VALUES ('album','key','Album','',0,?,'embedded')`, blob)
+	}},
 	{name: "none", rowless: true, seed: func(*testing.T, *harness, string) {}},
 	{name: "asset", media: true, seed: seedAssetOn},
 	{name: "scanned file", media: true, seed: seedScannedFileOn},
@@ -237,7 +241,7 @@ func TestTheIntegrityReadHidesOnlyAReleaseMediaAloneReaches(t *testing.T) {
 // unlink each return an error and change nothing.
 func TestGCFailsClosedWhenTheMediaCheckCannotAnswer(t *testing.T) {
 	t.Parallel()
-	for _, table := range []string{"scanned_files", "derived_thumbnails"} {
+	for _, table := range []string{"scanned_files", "derived_thumbnails", "music_albums"} {
 		t.Run(table, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)

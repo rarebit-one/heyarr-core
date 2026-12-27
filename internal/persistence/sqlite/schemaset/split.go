@@ -154,7 +154,7 @@ func (s Split) Unapplied(ctx context.Context, db *sqlite.DB) ([]Migration, error
 // Admit implements Set. A recovery may install exactly what Prepare will take:
 // a split database whose chains hold nothing this binary does not embed, a
 // fresh build interrupted after its fence, or a legacy database at the
-// adoptable head, which Prepare will adopt (a legacy-81 backup must not be
+// adoptable head, which Prepare will adopt (a legacy-82 backup must not be
 // refused just because the chains start at 1). Anything else is refused
 // before it is installed. manifestVersion is not used: on a split database
 // it is the fence.

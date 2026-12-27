@@ -29,7 +29,8 @@ var _ Media = MediaTables{}
 // read and the restricted-read check. A blob is media when
 //
 //   - an asset points at it;
-//   - a scanned library file has its hash; or
+//   - a scanned library file has its hash;
+//   - an album uses it as a cached cover; or
 //   - it is a READY derived thumbnail (ADR-0109). An undecodable row has no
 //     thumbnail bytes to keep.
 //
@@ -38,6 +39,7 @@ var _ Media = MediaTables{}
 // inside its transaction, and the two cannot drift: change the list here and
 // every caller follows.
 const mediaReferencesTemplate = `(EXISTS (SELECT 1 FROM assets WHERE blob_hash = {blob})
+	OR EXISTS (SELECT 1 FROM music_albums WHERE cover_hash = {blob})
 	OR EXISTS (SELECT 1 FROM scanned_files WHERE blob_hash = {blob})
 	OR EXISTS (SELECT 1 FROM derived_thumbnails WHERE thumb_hash = {blob} AND status = 'ready'))`
 
@@ -51,10 +53,11 @@ func mediaReferencedSQL(blob string) string {
 var mediaReferencesQuery = `SELECT ` + mediaReferencedSQL("?1")
 
 // mediaCountTemplate counts the media records that keep a blob's bytes, for
-// the integrity read's reference count: its assets and the ready thumbnails it
+// the integrity read's reference count: its assets, covers and ready thumbnails it
 // is. A scanned library file is media (above) but keeps no CAS bytes, so it is
 // not counted; the read uses the definition above to keep its release hidden.
 const mediaCountTemplate = `((SELECT count(*) FROM assets a WHERE a.blob_hash = {blob})
+	+ (SELECT count(*) FROM music_albums ma WHERE ma.cover_hash = {blob})
 	+ (SELECT count(*) FROM derived_thumbnails dt WHERE dt.thumb_hash = {blob} AND dt.status = 'ready'))`
 
 // desiredBlobsQuery is the canonical blob set: every blob a live asset still
@@ -99,7 +102,7 @@ func (MediaTables) ReferencedTx(ctx context.Context, tx *sql.Tx, blobHash string
 // ReferencedSQL is the definition over the SQL expression blob.
 func (MediaTables) ReferencedSQL(blob string) string { return mediaReferencedSQL(blob) }
 
-// ReferenceCountSQL counts blob's assets and the ready thumbnails it is.
+// ReferenceCountSQL counts assets, cached covers and ready thumbnails.
 func (MediaTables) ReferenceCountSQL(blob string) string {
 	return strings.ReplaceAll(mediaCountTemplate, "{blob}", blob)
 }
