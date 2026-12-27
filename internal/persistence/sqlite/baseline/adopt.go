@@ -21,7 +21,7 @@ import (
 const (
 	// LegacyHeadFingerprint is every object of a database the legacy chain
 	// brought to the head LegacyAdoptable names.
-	LegacyHeadFingerprint = "17489f6ab47422f4642ec3b3381b5b612aff9ce5cf2ef89cc501393911e080e8"
+	LegacyHeadFingerprint = "5af256ada1cda22563b42bb6386b9ebd4bf7e8fdd2931e0be91a931b764065bb"
 	// OwnedFingerprint is the fabric and personal chains' tables and indexes.
 	OwnedFingerprint = "70d4032d7cd61599b27135ccb0950de74084a6810c276a1faa338e6a285a67cd"
 )
@@ -36,7 +36,7 @@ const (
 // that migration did to the owned tables.
 var LegacyAdoptable = func() []int64 {
 	var v []int64
-	for i := int64(1); i <= 81; i++ {
+	for i := int64(1); i <= 82; i++ {
 		if i != 26 && i != 27 && i != 30 && i != 31 {
 			v = append(v, i)
 		}

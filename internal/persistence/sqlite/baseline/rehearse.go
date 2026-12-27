@@ -118,13 +118,15 @@ func (r Report) OK() bool {
 		len(a.Unapplied) == 0
 }
 
-// The media tables whose rows a rehearsal counts: the three the no-media
+// The media tables whose rows a rehearsal counts: those the no-media
 // guard reads, and the seeded profiles a fresh database lacks.
 var rehearsedMediaRows = map[string]string{
 	"assets":                   `SELECT count(*) FROM assets`,
 	"scanned_files":            `SELECT count(*) FROM scanned_files`,
 	"derived_thumbnails":       `SELECT count(*) FROM derived_thumbnails`,
 	"derived_thumbnails_ready": `SELECT count(*) FROM derived_thumbnails WHERE status = 'ready'`,
+	"music_album_candidates":   `SELECT count(*) FROM music_album_candidates WHERE cover_hash IS NOT NULL`,
+	"music_album_overrides":    `SELECT count(*) FROM music_album_overrides WHERE cover_hash IS NOT NULL`,
 	"quality_profiles":         `SELECT count(*) FROM quality_profiles`,
 }
 

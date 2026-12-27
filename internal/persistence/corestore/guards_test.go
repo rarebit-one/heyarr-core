@@ -24,7 +24,7 @@ import (
 // (empty legacy tables are no media, and pass), and the ledger must be able to
 // create its own self peer row.
 
-var mediaTables = []string{"assets", "derived_thumbnails", "scanned_files"}
+var mediaTables = []string{"assets", "derived_thumbnails", "music_album_candidates", "music_album_overrides", "scanned_files"}
 
 const (
 	stamp    = "2026-12-07T00:00:00Z"
@@ -82,6 +82,15 @@ func seedMediaRow(t *testing.T, db *sqlite.DB, table, status string) {
 			VALUES ('root-s', 'lib-s', '/srv/media', 'link', 1, ?)`, stamp)
 		exec(t, db, `INSERT INTO scanned_files (root_id, path, size, mtime_ns, blob_hash, scanned_at)
 			VALUES ('root-s', 's.mkv', 1024, 1, ?, ?)`, someBlob, stamp)
+	case "music_album_candidates", "music_album_overrides":
+		exec(t, db, `INSERT INTO works(id,content_type,work_key,title,sort_title,created_at,updated_at)
+			VALUES ('w','music','music-recording:r','A','a',?,?)`, stamp, stamp)
+		if table == "music_album_candidates" {
+			exec(t, db, `INSERT INTO music_album_candidates VALUES
+				('w','digest',1,'key','asset','embedded','','',0,?,'','',0,0,0,'provisional',0,'tags')`, someBlob)
+		} else {
+			exec(t, db, `INSERT INTO music_album_overrides VALUES ('w','digest','asset','manual',1,0,NULL,NULL,?)`, someBlob)
+		}
 	case "derived_thumbnails":
 		exec(t, db, `INSERT INTO derived_thumbnails (source_hash, bucket, recipe, status, thumb_hash, created_at)
 			VALUES (?, 1, 1, ?, ?, ?)`, "blake3:"+strings.Repeat("0", 64), status, someBlob, stamp)
@@ -155,6 +164,8 @@ func TestNoMediaIsRefusedOnlyWhereMediaRowsExist(t *testing.T) {
 		{name: "empty legacy media tables"},
 		{name: "an asset", seed: "assets", refused: true},
 		{name: "a scanned file", seed: "scanned_files", refused: true},
+		{name: "a candidate cover", seed: "music_album_candidates", refused: true},
+		{name: "an override cover", seed: "music_album_overrides", refused: true},
 		{name: "a ready thumbnail", seed: "derived_thumbnails", status: "ready", refused: true},
 		{name: "an undecodable thumbnail", seed: "derived_thumbnails", status: "undecodable"},
 	}

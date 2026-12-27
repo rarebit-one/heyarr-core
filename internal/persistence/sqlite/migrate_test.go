@@ -3,6 +3,7 @@ package sqlite
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -356,5 +357,66 @@ func TestSchemaVersionIsTheHighestAppliedMigration(t *testing.T) {
 	}
 	if got != known {
 		t.Fatalf("SchemaVersion = %d after applying 00022 out of order, want %d (the highest applied)", got, known)
+	}
+}
+
+func TestMusicAlbumMigration(t *testing.T) {
+	for _, from := range []int64{0, 81} {
+		t.Run(fmt.Sprintf("from_%d", from), func(t *testing.T) {
+			db := openUnmigrated(t)
+			ctx := t.Context()
+			backup := filepath.Join(t.TempDir(), "before.db")
+			if from != 0 {
+				migrateTo(t, db, from)
+				if _, err := db.Writer().Exec(`INSERT INTO works(id,content_type,work_key,title,sort_title,created_at,updated_at)
+					VALUES ('w','music','music:album','Album','album','0','0')`); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Writer().Exec(`VACUUM INTO ?`, backup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := Migrate(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkSchemaVersion(ctx, db, 81); !errors.Is(err, ErrSchemaNewerThanBinary) {
+				t.Fatalf("version 81 guard: %v", err)
+			}
+			if _, err := db.Writer().Exec(`INSERT INTO music_album_backfill VALUES(1,'w',0)`); err != nil {
+				t.Fatal(err)
+			}
+			if err := Migrate(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			var cursor string
+			if err := db.Reader().QueryRow(`SELECT after_work_id FROM music_album_backfill WHERE metadata_version=1 AND completed=0`).Scan(&cursor); err != nil || cursor != "w" {
+				t.Fatalf("cursor %q, %v", cursor, err)
+			}
+			if from != 0 {
+				var key string
+				if err := db.Reader().QueryRow(`SELECT work_key FROM works WHERE id='w'`).Scan(&key); err != nil || key != "music:album" {
+					t.Fatalf("existing Work %q, %v", key, err)
+				}
+			}
+			if from == 0 {
+				return
+			}
+			restored, err := Open(ctx, Options{Path: backup})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = restored.Close() }()
+			if v, err := SchemaVersion(ctx, restored); err != nil || v != from {
+				t.Fatalf("restored version %d, %v", v, err)
+			}
+			if err := Migrate(ctx, restored); err != nil {
+				t.Fatal(err)
+			}
+			var n int
+			if err := restored.Reader().QueryRow(`SELECT count(*) FROM works WHERE id='w'
+				AND work_key='music:album' AND NOT EXISTS (SELECT 1 FROM music_album_backfill)`).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("restored Work count %d, %v", n, err)
+			}
+		})
 	}
 }

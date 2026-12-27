@@ -120,7 +120,7 @@ func TestSplitRefusesWhatItCannotTake(t *testing.T) {
 	}{
 		"a legacy database short of the head": {func(t *testing.T) *sqlite.DB {
 			db := testdb.Migrated(t)
-			exec(t, db, `DELETE FROM goose_db_version WHERE version_id = 81`)
+			exec(t, db, `DELETE FROM goose_db_version WHERE version_id = 82`)
 			return db
 		}, baseline.ErrNotAdoptable},
 		"a database holding tables of its own": {func(t *testing.T) *sqlite.DB {

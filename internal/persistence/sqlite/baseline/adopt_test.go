@@ -256,7 +256,7 @@ func TestAdoptRefusesWithoutWriting(t *testing.T) {
 		},
 		"a legacy version the head does not have": func(t *testing.T) *sqlite.DB {
 			db := seededLegacy(t)
-			mustExec(t, db.Writer(), `INSERT INTO goose_db_version (version_id, is_applied) VALUES (82, 1)`)
+			mustExec(t, db.Writer(), `INSERT INTO goose_db_version (version_id, is_applied) VALUES (83, 1)`)
 			return db
 		},
 		"a legacy version rolled back": func(t *testing.T) *sqlite.DB {
@@ -467,7 +467,7 @@ func TestTheAdoptableSetIsTheEmbeddedLegacyChain(t *testing.T) {
 	if !slices.Equal(versions, baseline.LegacyAdoptable) {
 		t.Errorf("a freshly migrated legacy database applies %v\nLegacyAdoptable is %v", versions, baseline.LegacyAdoptable)
 	}
-	if len(baseline.LegacyAdoptable) != 77 {
-		t.Errorf("LegacyAdoptable has %d versions, want 77", len(baseline.LegacyAdoptable))
+	if len(baseline.LegacyAdoptable) != 78 {
+		t.Errorf("LegacyAdoptable has %d versions, want 78", len(baseline.LegacyAdoptable))
 	}
 }

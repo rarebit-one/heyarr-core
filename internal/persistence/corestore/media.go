@@ -153,18 +153,20 @@ var ErrMediaTablesPresent = ErrMediaRowsPresent
 // mediaTablesQuery lists the media tables present in a database.
 const mediaTablesQuery = `
 	SELECT name FROM sqlite_master
-	 WHERE type = 'table' AND name IN ('assets', 'derived_thumbnails', 'scanned_files')
+	 WHERE type = 'table' AND name IN ('assets', 'derived_thumbnails', 'music_album_candidates', 'music_album_overrides', 'scanned_files')
 	 ORDER BY name`
 
 // mediaRowProbes asks whether each media table holds a row that could be a
-// media reference: any asset, any scanned library file, a ready thumbnail.
+// media reference: any asset, any scanned library file, a ready thumbnail or a cached cover.
 // This is the condition under which NoMedia's "none" could be wrong for some
 // blob (MediaTables reads exactly these), so it is the one checked: an
 // undecodable thumbnail row references nothing and does not refuse.
 var mediaRowProbes = map[string]string{
-	"assets":             `SELECT EXISTS (SELECT 1 FROM assets)`,
-	"derived_thumbnails": `SELECT EXISTS (SELECT 1 FROM derived_thumbnails WHERE status = 'ready')`,
-	"scanned_files":      `SELECT EXISTS (SELECT 1 FROM scanned_files)`,
+	"music_album_candidates": `SELECT EXISTS (SELECT 1 FROM music_album_candidates WHERE cover_hash IS NOT NULL)`,
+	"music_album_overrides":  `SELECT EXISTS (SELECT 1 FROM music_album_overrides WHERE cover_hash IS NOT NULL)`,
+	"assets":                 `SELECT EXISTS (SELECT 1 FROM assets)`,
+	"derived_thumbnails":     `SELECT EXISTS (SELECT 1 FROM derived_thumbnails WHERE status = 'ready')`,
+	"scanned_files":          `SELECT EXISTS (SELECT 1 FROM scanned_files)`,
 }
 
 // queryer is what a *sql.DB and a *sql.Tx have in common for refuseMediaRows.
@@ -174,7 +176,7 @@ type queryer interface {
 }
 
 // RefuseMediaRows is NoMedia's guard on its own: ErrMediaRowsPresent when
-// assets, scanned_files or ready derived_thumbnails hold a row, nil otherwise
+// media references exist, nil otherwise
 // (absent and empty media tables both pass). A caller about to commit a
 // database to NoMedia — adopting it onto Mnemosyne's chains (#975) — asks
 // first, so a database NoMedia would refuse is refused untouched.
