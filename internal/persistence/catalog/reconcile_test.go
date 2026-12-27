@@ -474,6 +474,13 @@ func albumFixture(t *testing.T) (*harness, catalog.RecordingAlbum) {
 	}
 }
 
+func albumSnapshot(t *testing.T, h *harness, workID string) catalog.RecordingAlbum {
+	t.Helper()
+	r, err := h.cat.RecordingAlbum(t.Context(), workID)
+	mustDo(t, err)
+	return r
+}
+
 func TestMusicAlbumAtomicReplayAndStaleBytes(t *testing.T) {
 	t.Parallel()
 	h, r := albumFixture(t)
@@ -549,7 +556,8 @@ func TestMusicAlbumPins(t *testing.T) {
 	if pin, err := h.cat.MusicAlbumPin(ctx, r.WorkID); err != nil || pin != original {
 		t.Fatalf("pin %q, %v", pin, err)
 	}
-	mustDo(t, h.cat.RemoveMusicAlbum(ctx, r.WorkID, r.MatchedDigest))
+	pinned := albumSnapshot(t, h, r.WorkID)
+	mustDo(t, h.cat.RemoveMusicAlbum(ctx, pinned))
 	r.Album.ReleaseID = "33333333-3333-4333-8333-333333333333"
 	mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
 	got, err := h.cat.RecordingAlbum(ctx, r.WorkID)
@@ -558,7 +566,7 @@ func TestMusicAlbumPins(t *testing.T) {
 	}
 	before := h.eventCount(t)
 	for range 2 {
-		mustDo(t, h.cat.ClearMusicAlbumPin(ctx, r.WorkID))
+		mustDo(t, h.cat.ClearMusicAlbumPin(ctx, pinned))
 	}
 	if h.eventCount(t) != before+1 {
 		t.Fatal("pin clear did not emit exactly once")
@@ -600,7 +608,7 @@ func TestMusicAlbumProvisionalAndAmbiguous(t *testing.T) {
 	if err != nil || got.Resolution != "ambiguous" || got.Album.ID != "" || refCount(t, h, cover) != 1 {
 		t.Fatalf("ambiguous choice: %+v, %v", got, err)
 	}
-	mustDo(t, h.cat.RemoveMusicAlbum(ctx, "w1", r.MatchedDigest))
+	mustDo(t, h.cat.RemoveMusicAlbum(ctx, first))
 	if refCount(t, h, cover) != 0 || h.countRows(t, `SELECT count(*) FROM music_albums`) != 0 {
 		t.Fatal("last association retained cover")
 	}
@@ -726,7 +734,7 @@ func TestMusicAlbumSharedReleaseReplay(t *testing.T) {
 
 	for _, remove := range []bool{false, true} {
 		if remove {
-			mustDo(t, h.cat.RemoveMusicAlbum(ctx, second.WorkID, second.MatchedDigest))
+			mustDo(t, h.cat.RemoveMusicAlbum(ctx, albumSnapshot(t, h, second.WorkID)))
 		}
 		before := h.eventCount(t)
 		mustDo(t, h.cat.RecordMusicAlbum(ctx, first))
@@ -776,5 +784,194 @@ func TestMusicAlbumSharedReleaseRefresh(t *testing.T) {
 	provisional, err := h.cat.RecordingAlbum(ctx, "w2")
 	if err != nil || provisional.Album.ID == first.Album.ID || provisional.Album.ID == second.Album.ID || provisional.Album.TracksComplete {
 		t.Fatalf("tag-only result inferred a release: %+v, %v", provisional, err)
+	}
+}
+
+func TestMusicAlbumEqualVersionReplay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		partial     bool
+		provisional bool
+	}{
+		{name: "release"},
+		{name: "partial", partial: true},
+		{name: "tags", partial: true, provisional: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, reverse := range []bool{false, true} {
+				h, a := albumFixture(t)
+				ctx := t.Context()
+				seedSecondRecording(t, h, a.MatchedDigest)
+				h.seedBlobs(t, hashOf('b'), hashOf('c'))
+				a.Album.CoverHash, a.Album.CoverSource = hashOf('b'), "archive"
+				a.Album.TracksComplete = !tc.partial
+				a.Album.Tracks[1].RecordingID = "44444444-4444-4444-8444-444444444444"
+				b := a
+				b.WorkID, b.Disc = "w2", 1
+				b.Album.Title, b.Album.AlbumArtist, b.Album.Year = "Updated", "Updated", 2001
+				b.Album.CoverHash = hashOf('c')
+				b.Album.Tracks = []catalog.MusicAlbumTrack{a.Album.Tracks[1], a.Album.Tracks[0]}
+				b.Album.Tracks[0].Artist = "Updated"
+				if tc.provisional {
+					a.Resolution, b.Resolution = "provisional", "provisional"
+					a.Album.ReleaseID, b.Album.ReleaseID = "", ""
+					a.Album.Title = " ALBUM "
+					b.Album.Title, b.Album.AlbumArtist, b.Album.Year = "Album", a.Album.AlbumArtist, a.Album.Year
+				}
+				first, second := a, b
+				if reverse {
+					first, second = second, first
+				}
+				mustDo(t, h.cat.RecordMusicAlbum(ctx, first))
+				mustDo(t, h.cat.RecordMusicAlbum(ctx, second))
+				before := h.eventCount(t)
+				for range 2 {
+					for _, r := range []catalog.RecordingAlbum{first, second} {
+						mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+						got := albumSnapshot(t, h, r.WorkID).Album
+						if got.Title != b.Album.Title || got.AlbumArtist != b.Album.AlbumArtist || got.Year != b.Album.Year ||
+							got.CoverHash != b.Album.CoverHash || len(got.Tracks) != 2 || got.Tracks[0] != b.Album.Tracks[0] ||
+							h.eventCount(t) != before {
+							t.Fatalf("reverse=%t replay by %s changed shared metadata or events: %+v", reverse, r.WorkID, got)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestMusicAlbumConcurrentDelivery(t *testing.T) {
+	t.Parallel()
+	h, a := albumFixture(t)
+	ctx := t.Context()
+	seedSecondRecording(t, h, a.MatchedDigest)
+	a.Album.Tracks[1].RecordingID = "44444444-4444-4444-8444-444444444444"
+	b := a
+	b.WorkID, b.Disc, b.Album.Year = "w2", 1, 2001
+	before := h.eventCount(t)
+	for range 2 {
+		start := make(chan struct{})
+		results := make(chan error, 4)
+		for _, write := range []func() error{
+			func() error { return h.cat.PinMusicAlbum(ctx, a) },
+			func() error { return h.cat.RecordMusicAlbum(ctx, b) },
+		} {
+			for range 2 {
+				go func() {
+					<-start
+					results <- write()
+				}()
+			}
+		}
+		close(start)
+		for range 4 {
+			mustDo(t, <-results)
+		}
+	}
+	got := albumSnapshot(t, h, a.WorkID)
+	if got.PinnedReleaseID != a.Album.ReleaseID || got.Album.Year != b.Album.Year || h.eventCount(t) != before+2 {
+		t.Fatalf("concurrent writes changed the winner or emitted duplicate events: %+v", got)
+	}
+}
+
+func TestMusicAlbumDelayedRemoval(t *testing.T) {
+	t.Parallel()
+	h, r := albumFixture(t)
+	ctx := t.Context()
+	h.seedBlobs(t, hashOf('c'))
+	r.Album.CoverHash, r.Album.CoverSource = hashOf('c'), "embedded"
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+	old := albumSnapshot(t, h, r.WorkID)
+	r.MetadataVersion++
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+	before := h.eventCount(t)
+	for range 2 {
+		mustDo(t, h.cat.RemoveMusicAlbum(ctx, old))
+	}
+	got := albumSnapshot(t, h, r.WorkID)
+	if got.MetadataVersion != r.MetadataVersion || got.Album.ID != old.Album.ID ||
+		refCount(t, h, r.Album.CoverHash) != 1 || h.eventCount(t) != before {
+		t.Fatalf("delayed removal changed the current association: %+v", got)
+	}
+	for range 2 {
+		mustDo(t, h.cat.RemoveMusicAlbum(ctx, got))
+	}
+	if h.eventCount(t) != before+1 || refCount(t, h, r.Album.CoverHash) != 0 {
+		t.Fatal("duplicate removal did not release the cover exactly once")
+	}
+}
+
+func TestMusicAlbumDelayedPinAndClear(t *testing.T) {
+	t.Parallel()
+	h, r := albumFixture(t)
+	ctx := t.Context()
+	mustDo(t, h.cat.PinMusicAlbum(ctx, r))
+	old := albumSnapshot(t, h, r.WorkID)
+	r.MetadataVersion++
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+	before := h.eventCount(t)
+	mustDo(t, h.cat.PinMusicAlbum(ctx, old))
+	mustDo(t, h.cat.ClearMusicAlbumPin(ctx, old))
+	got := albumSnapshot(t, h, r.WorkID)
+	if got.MetadataVersion != r.MetadataVersion || got.PinnedReleaseID != r.Album.ReleaseID || h.eventCount(t) != before {
+		t.Fatalf("stale pin operation changed the current choice: %+v", got)
+	}
+}
+
+func TestMusicAlbumEqualVersionMove(t *testing.T) {
+	t.Parallel()
+	h, r := albumFixture(t)
+	ctx := t.Context()
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+	old := albumSnapshot(t, h, r.WorkID)
+	r.Album.ReleaseID = "55555555-5555-4555-8555-555555555555"
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+	before := h.eventCount(t)
+	mustDo(t, h.cat.RemoveMusicAlbum(ctx, old))
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, old))
+	got := albumSnapshot(t, h, r.WorkID)
+	if got.Album.ReleaseID != r.Album.ReleaseID || h.eventCount(t) != before || h.countRows(t, "SELECT count(*) FROM music_albums") != 1 {
+		t.Fatalf("reordered delivery reversed the move: %+v", got)
+	}
+}
+
+func TestMusicAlbumEqualVersionPosition(t *testing.T) {
+	t.Parallel()
+	h, r := albumFixture(t)
+	ctx := t.Context()
+	r.Album.TracksComplete = false
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+	old := albumSnapshot(t, h, r.WorkID)
+	r.Position++
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+	before := h.eventCount(t)
+	mustDo(t, h.cat.RemoveMusicAlbum(ctx, old))
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, old))
+	got := albumSnapshot(t, h, r.WorkID)
+	if got.Album.ID != old.Album.ID || got.Position != r.Position || h.eventCount(t) != before {
+		t.Fatalf("stale position changed the current association: %+v", got)
+	}
+}
+
+func TestMusicAlbumEqualVersionCover(t *testing.T) {
+	t.Parallel()
+	h, a := albumFixture(t)
+	ctx := t.Context()
+	seedSecondRecording(t, h, a.MatchedDigest)
+	h.seedBlobs(t, hashOf('b'), hashOf('c'))
+	a.Album.CoverHash, a.Album.CoverSource = hashOf('b'), "archive"
+	b := a
+	b.WorkID, b.Disc = "w2", 1
+	b.Album.CoverHash, b.Album.CoverSource = hashOf('c'), "cache"
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, b))
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, a))
+	before := h.eventCount(t)
+	for _, r := range []catalog.RecordingAlbum{b, a, b, a} {
+		mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+	}
+	if refCount(t, h, a.Album.CoverHash) != 0 || refCount(t, h, b.Album.CoverHash) != 1 || h.eventCount(t) != before {
+		t.Fatal("equal-version cover sources alternated on replay")
 	}
 }
