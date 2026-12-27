@@ -64,7 +64,15 @@ album artist, then the earliest official studio album or single, then other
 releases. Compilations come last even when tagged. Within a tier sort by
 date (unknown last), then release ID. Keep usable tags and front art for
 the selected release, discard rejected evidence and fill gaps from the
-release and the existing Cover Art Archive fetcher.
+release and the existing Cover Art Archive fetcher. If the embedded release
+ID identifies a compilation, discard its tags and art together even when
+the original has the same title and artist. An interrupted probe leaves
+an unresolved candidate and retries before lookup.
+
+Store candidate art in a separate `album-covers` CAS under the storage
+root, outside the blob tree served by the generic digest route. The
+catalog records the digest and reference. Future cover delivery must
+check the current source asset and caller visibility before opening it.
 
 Each enrichment beat queues at most two pages of ten held Works in Work ID
 order. Each page commits its jobs and versioned cursor together. Restart

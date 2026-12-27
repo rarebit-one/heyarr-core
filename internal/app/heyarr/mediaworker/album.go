@@ -10,6 +10,7 @@ import (
 	"image"
 	"io"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -51,6 +52,19 @@ func (r albumResolver) handle(ctx context.Context, job jobs.Job) error {
 		return fmt.Errorf("%w: opening recording: %w", jobs.ErrTransient, err)
 	}
 	tags := inspectAlbum(ctx, path)
+	if tags.probeErr != nil {
+		// A lookup cannot establish a final result until the preferred
+		// source has been inspected successfully.
+		a := catalog.AlbumCandidate{
+			AlbumEvidence: e, MetadataVersion: catalog.AlbumMetadataVersion,
+			SourceKind: "embedded", Resolution: "unresolved",
+			Provenance: "embedded_cover=" + tags.coverStatus + " lookup=deferred",
+		}
+		if err := r.cat.InsertAlbumCandidate(ctx, a); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: inspecting recording: %w", jobs.ErrTransient, tags.probeErr)
+	}
 	lookup, cancel := context.WithTimeout(ctx, 20*time.Second)
 	releases, lookupErr := r.client.RecordingAlbums(lookup, id)
 	cancel()
@@ -125,7 +139,14 @@ func (r albumResolver) record(ctx context.Context, a catalog.AlbumCandidate, dat
 	if len(data) == 0 {
 		return r.cat.InsertAlbumCandidate(ctx, a)
 	}
-	desc, err := r.store.Put(ctx, bytes.NewReader(data))
+	// The generic blob route serves any digest in the media CAS. Stage
+	// covers outside its blob tree, including before the catalog commit
+	// and if the source becomes stale during resolution.
+	covers, err := cas.OpenFS(filepath.Join(r.store.Root(), "album-covers"))
+	if err != nil {
+		return err
+	}
+	desc, err := covers.Put(ctx, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -165,6 +186,13 @@ func (r albumResolver) front(ctx context.Context, a musicbrainz.RecordingAlbum) 
 // The remaining fields order inconsistent duplicates of the same UUID.
 func chooseAlbum(t albumTags, rs []musicbrainz.RecordingAlbum) (musicbrainz.RecordingAlbum, bool) {
 	f := t.facts
+	// A known compilation UUID disqualifies the whole tag set, even
+	// when another release has exactly the same album and artist.
+	if f.ReleaseID != "" && slices.ContainsFunc(rs, func(a musicbrainz.RecordingAlbum) bool {
+		return a.ID == f.ReleaseID && a.Compilation
+	}) {
+		t.compilation = true
+	}
 	rank := func(a musicbrainz.RecordingAlbum) int {
 		sameID := f.ReleaseID == a.ID
 		sameName := strings.EqualFold(f.AlbumName, a.Title) && (f.AlbumArtist == "" || strings.EqualFold(f.AlbumArtist, a.Artist))

@@ -21,6 +21,7 @@ type albumTags struct {
 	compilation bool
 	art         []byte
 	coverStatus string
+	probeErr    error
 }
 
 func albumNumber(s string) int {
@@ -100,8 +101,14 @@ func inspectAlbum(ctx context.Context, path string) albumTags {
 	output.limit = 1 << 20
 	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format_tags:stream=index:stream_disposition=attached_pic:stream_tags=comment,title", "-of", "json", path) // #nosec G204 -- CAS path derived from a parsed digest
 	cmd.Stdout = &output
-	if cmd.Run() != nil || json.Unmarshal(output.buf.Bytes(), &probe) != nil {
-		return albumTags{coverStatus: "probe_failed"}
+	if err := cmd.Run(); err != nil {
+		if output.overflow {
+			return albumTags{coverStatus: "probe_oversized"}
+		}
+		return albumTags{coverStatus: "probe_failed", probeErr: err}
+	}
+	if err := json.Unmarshal(output.buf.Bytes(), &probe); err != nil {
+		return albumTags{coverStatus: "probe_failed", probeErr: err}
 	}
 	t := parseAlbumTags(probe.Format.Tags)
 	for _, s := range probe.Streams {
@@ -121,6 +128,8 @@ func inspectAlbum(ctx context.Context, path string) albumTags {
 			t.coverStatus = "malformed"
 			if output.overflow {
 				t.coverStatus = "oversized"
+			} else if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() < 0 || ctx.Err() != nil {
+				return albumTags{coverStatus: "extraction_failed", probeErr: err}
 			}
 			continue
 		}

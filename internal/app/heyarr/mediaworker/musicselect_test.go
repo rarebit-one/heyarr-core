@@ -1,11 +1,12 @@
 package mediaworker
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,12 +14,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
+	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
 	"github.com/rarebit-one/heyarr-core/internal/domain/ingest"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/providers"
 	"github.com/rarebit-one/heyarr-core/internal/providers/musicbrainz"
+	"github.com/rarebit-one/heyarr-core/internal/worker"
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 )
 
@@ -483,9 +488,9 @@ func TestAlbumResolution(t *testing.T) {
 	const first = "22222222-2222-4222-8222-222222222222"
 	const other = "33333333-3333-4333-8333-333333333333"
 	const group = "44444444-4444-4444-8444-444444444444"
-	const studio = `{"id":"` + first + `","title":"A","date":"2000","status":"Official","release-group":{"id":"` + group + `","primary-type":"Album"},"media":[{"position":2,"track-count":8,"tracks":[{"position":3}]}]}`
+	const studio = `{"id":"` + first + `","title":"A","artist-credit":[{"name":"C"}],"date":"2000","status":"Official","release-group":{"id":"` + group + `","primary-type":"Album"},"media":[{"position":2,"track-count":8,"tracks":[{"position":3}]}]}`
 	const tagged = `{"id":"` + other + `","title":"B","date":"2001","status":"Official","release-group":{"primary-type":"Album"}}`
-	const compilation = `{"id":"` + other + `","title":"B","date":"1990","release-group":{"primary-type":"Album","secondary-types":["Compilation"]}}`
+	const compilation = `{"id":"` + other + `","title":"A","artist-credit":[{"name":"C"}],"date":"1990","release-group":{"primary-type":"Album","secondary-types":["Compilation"]}}`
 	store, err := cas.OpenFS(filepath.Join(filepath.Dir(h.downloads), "cas"))
 	if err != nil {
 		t.Fatal(err)
@@ -519,10 +524,9 @@ func TestAlbumResolution(t *testing.T) {
 	write("ffmpeg", []byte("#!/bin/sh\ncat \"$ART\"\n"))
 	t.Setenv("ART", filepath.Join(bin, "art"))
 	png := makePNG(t)
-	embedded, err := store.Put(ctx, bytes.NewReader(png))
-	if err != nil {
-		t.Fatal(err)
-	}
+	embedded := hashOf(t, png)
+	jpeg := makeJPEG(t)
+	remote := hashOf(t, jpeg)
 	expectedID := id
 	var response string
 	var failure error
@@ -533,7 +537,11 @@ func TestAlbumResolution(t *testing.T) {
 		Name: "test", Now: func() time.Time { slots++; return time.Unix(int64(slots)*2, 0) },
 		HTTPClient: &http.Client{Transport: albumTransport(func(req *http.Request) (*http.Response, error) {
 			calls++
-			if !strings.HasSuffix(req.URL.Path, "/recording/"+expectedID) {
+			if expectedID == "" {
+				if !strings.HasSuffix(req.URL.Path, "/release/") {
+					t.Errorf("expected ordinary enrichment, got %s", req.URL.Path)
+				}
+			} else if !strings.HasSuffix(req.URL.Path, "/recording/"+expectedID) {
 				t.Errorf("unexpected path %s", req.URL.Path)
 			}
 			if failure != nil {
@@ -545,7 +553,7 @@ func TestAlbumResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fetcher := &scriptedFetcher{bodies: map[string]string{musicbrainz.RecordingAlbum{ID: first}.FrontCover().Reveal(): string(makeJPEG(t))}}
+	fetcher := &scriptedFetcher{bodies: map[string]string{musicbrainz.RecordingAlbum{ID: first}.FrontCover().Reveal(): string(jpeg)}}
 	r := albumResolver{cat: h.cat, store: store, client: client, fetcher: fetcher}
 	// A second held Work enters through the backfill, using the same handler.
 	h.exec(t, `INSERT INTO works(id,content_type,work_key,title,sort_title,attributes,created_at,updated_at)
@@ -558,6 +566,22 @@ func TestAlbumResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 	backfill := claim()
+	t.Run("interrupted probe", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "ffprobe"), []byte(killedProbe), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir)
+		for range 2 {
+			if err := r.handle(ctx, job); !errors.Is(err, jobs.ErrTransient) {
+				t.Fatalf("probe failure: %v", err)
+			}
+		}
+		rows, err := h.cat.AlbumCandidates(ctx, "w1")
+		if err != nil || calls != 0 || len(rows) != 1 || rows[0].Resolution != "unresolved" || rows[0].AuthoritativeNegative || !strings.Contains(rows[0].Provenance, "probe_failed") {
+			t.Fatalf("interrupted probe: calls=%d candidates=%+v err=%v", calls, rows, err)
+		}
+	})
 	const tags = `{"album":"B","album_artist":"C","MUSICBRAINZ_ALBUMID":"` + other + `","date":"2002","track":"4/9","disc":"1"}`
 	const stream = `, "streams":[{"index":1,"disposition":{"attached_pic":1},"tags":{"comment":"Cover (front)"}}]`
 	for _, tc := range []struct {
@@ -566,7 +590,7 @@ func TestAlbumResolution(t *testing.T) {
 		fail                                    error
 	}{
 		{"embedded", tags, stream, studio + "," + tagged, "embedded_cover=usable", 200, nil},
-		{"compilation", tags, stream, compilation + "," + studio, "tags=rejected", 200, nil},
+		{"compilation", strings.Replace(tags, `"B"`, `"A"`, 1), stream, compilation + "," + studio, "tags=rejected", 200, nil},
 		{"malformed", "{}", stream, studio, "embedded_cover=malformed", 200, nil},
 		{"missing", "{}", "", studio, "embedded_cover=missing", 200, nil},
 		{"oversized", "{}", stream, studio, "embedded_cover=oversized", 200, nil},
@@ -628,11 +652,11 @@ func TestAlbumResolution(t *testing.T) {
 					if a.SourceKind != "embedded" {
 						continue
 					}
-					if a.Resolution != "provisional" || a.CoverHash != embedded.Hash.String() || a.AlbumName != "B" {
+					if a.Resolution != "provisional" || a.CoverHash != embedded || a.AlbumName != "B" {
 						t.Fatalf("provisional %+v", a)
 					}
 				case "embedded":
-					if a.SourceKind != "embedded" || a.AlbumName != "B" || a.Year != 2002 || a.ReleaseID != other || a.Position != 4 || a.TotalTracks != 9 || a.CoverHash != embedded.Hash.String() || len(fetcher.fetched) != 0 {
+					if a.SourceKind != "embedded" || a.AlbumName != "B" || a.Year != 2002 || a.ReleaseID != other || a.Position != 4 || a.TotalTracks != 9 || a.CoverHash != embedded || len(fetcher.fetched) != 0 {
 						t.Fatalf("embedded %+v", a)
 					}
 				case "miss", "error", "timeout":
@@ -640,7 +664,7 @@ func TestAlbumResolution(t *testing.T) {
 						t.Fatalf("miss %+v", a)
 					}
 				default:
-					if a.SourceKind != "exact_recording" || a.AlbumName != "A" || a.Year != 2000 || a.ReleaseID != first || a.ReleaseGroupID != group || a.Disc != 2 || a.Position != 3 || a.TotalTracks != 8 || a.CoverHash == "" || a.CoverHash == embedded.Hash.String() {
+					if a.SourceKind != "exact_recording" || a.AlbumName != "A" || a.Year != 2000 || a.ReleaseID != first || a.ReleaseGroupID != group || a.Disc != 2 || a.Position != 3 || a.TotalTracks != 8 || a.CoverHash != remote {
 						t.Fatalf("lookup %+v", a)
 					}
 				}
@@ -656,16 +680,71 @@ func TestAlbumResolution(t *testing.T) {
 	if calls != slots {
 		t.Fatalf("match requests %d, limiter slots %d", calls, slots)
 	}
-	matchSlots := slots
-	expectedID = group
-	status = http.StatusOK
-	failure = nil
-	response = ""
-	if err := r.handle(ctx, backfill); err != nil {
+	checkAlbumCoverIsolation(t, store, digest, embedded, remote)
+
+	// Both production registrations must consume slots on the injected
+	// provider. Empty results keep artwork requests out of this check.
+	registry := providers.New(nil)
+	if err := registry.Register(client); err != nil {
 		t.Fatal(err)
 	}
-	if slots != matchSlots+1 || slots != calls {
-		t.Fatalf("requests %d, limiter slots %d", calls, slots)
+	reg := worker.NewRegistry()
+	registerProviderJobs(reg, workerDeps{providers: registry, cat: h.cat, store: store, log: slog.New(slog.DiscardHandler)})
+	h.exec(t, `INSERT INTO works(id,content_type,work_key,title,sort_title,attributes,created_at,updated_at)
+ SELECT 'w3',content_type,'music:album','A','A','{}',created_at,updated_at FROM works WHERE id='w1'`)
+	t.Setenv("PROBE", "{}")
+	status, failure, response = http.StatusOK, nil, ""
+	for _, tc := range []struct {
+		job       jobs.Job
+		recording string
+	}{
+		{job, id},
+		{jobs.Job{Type: acquisition.EnrichWorkJobType, Payload: []byte(`{"work_id":"w3"}`)}, ""},
+		{backfill, group},
+	} {
+		entry, ok := reg.Lookup(tc.job.Type)
+		if !ok {
+			t.Fatalf("missing handler for %s", tc.job.Type)
+		}
+		expectedID = tc.recording
+		before := slots
+		if err := entry.Handler.Handle(ctx, tc.job); err != nil {
+			t.Fatal(err)
+		}
+		if slots != before+1 || slots != calls {
+			t.Fatalf("%s: requests %d, limiter slots %d (was %d)", tc.job.Type, calls, slots, before)
+		}
+	}
+}
+
+func checkAlbumCoverIsolation(t *testing.T, store *cas.FS, recording string, hashes ...string) {
+	t.Helper()
+	covers, err := cas.OpenFS(filepath.Join(store.Root(), "album-covers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := blobs.New(blobs.Options{Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	handler.Mount(router)
+	check := func(hash string, want int) {
+		t.Helper()
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(method, "/blobs/"+hash+"/content", nil))
+			if w.Code != want {
+				t.Fatalf("%s blob: got %d, want %d", method, w.Code, want)
+			}
+		}
+	}
+	check(recording, http.StatusOK)
+	for _, hash := range hashes {
+		if err := covers.Verify(t.Context(), parseBlob(t, hash)); err != nil {
+			t.Fatal(err)
+		}
+		check(hash, http.StatusNotFound)
 	}
 }
 
