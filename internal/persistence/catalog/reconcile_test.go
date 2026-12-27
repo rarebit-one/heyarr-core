@@ -13,6 +13,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/fabric/catalogop"
 	"github.com/rarebit-one/heyarr-core/internal/catalogtomb"
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
+	"github.com/rarebit-one/heyarr-core/internal/events"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 )
 
@@ -658,23 +659,48 @@ func TestAlbumBackfillProgress(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := t.Context()
-	advance := func(id string, done bool) {
+	advance := func(id string, done, wantChanged bool) error {
 		t.Helper()
-		mustDo(t, h.db.InTx(ctx, func(tx *sql.Tx) error {
-			return h.cat.AdvanceAlbumBackfillTx(ctx, tx, catalog.AlbumBackfillCursor{
+		var event events.Event
+		var changed bool
+		err := h.db.InTx(ctx, func(tx *sql.Tx) error {
+			var err error
+			event, changed, err = h.cat.AdvanceAlbumBackfillTx(ctx, tx, catalog.AlbumBackfillCursor{
 				MetadataVersion: 1, AfterWorkID: id, Completed: done,
 			})
-		}))
+			return err
+		})
+		if changed != wantChanged {
+			t.Fatalf("advance(%q, %t): changed=%t, want %t (err=%v)", id, done, changed, wantChanged, err)
+		}
+		if err == nil && changed {
+			h.events.Publish(event)
+		}
+		return err
 	}
-	advance("b", false)
-	advance("a", false)
+	mustDo(t, advance("a", false, true))
+	mustDo(t, advance("b", false, true))
+	mustDo(t, advance("b", false, false))
+	mustDo(t, advance("a", true, false))
+	if n := h.eventsOf(t, events.TypeAlbumBackfillAdvanced); n != 2 {
+		t.Fatalf("progress events = %d, want 2", n)
+	}
+	h.exec(t, `CREATE TRIGGER fail_cursor_event BEFORE INSERT ON events BEGIN SELECT raise(ABORT,'event failure'); END`)
+	if advance("b", true, false) == nil {
+		t.Fatal("completion ignored event failure")
+	}
+	h.exec(t, `DROP TRIGGER fail_cursor_event`)
 	got, err := h.cat.AlbumBackfill(ctx, 1)
 	mustDo(t, err)
 	if got.AfterWorkID != "b" || got.Completed {
 		t.Fatalf("resume: %+v", got)
 	}
-	advance("b", true)
-	advance("c", false)
+	mustDo(t, advance("b", true, true))
+	mustDo(t, advance("b", true, false))
+	mustDo(t, advance("c", false, false))
+	if n := h.eventsOf(t, events.TypeAlbumBackfillAdvanced); n != 3 {
+		t.Fatalf("events after completion = %d, want 3", n)
+	}
 	got, err = h.cat.AlbumBackfill(ctx, 1)
 	mustDo(t, err)
 	if got.AfterWorkID != "b" || !got.Completed {

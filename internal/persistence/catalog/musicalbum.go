@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/rarebit-one/heyarr-core/internal/events"
 )
@@ -209,12 +210,27 @@ func (c *Catalog) AlbumBackfill(ctx context.Context, version int) (AlbumBackfill
 }
 
 // AdvanceAlbumBackfillTx shares the batch transaction. Late retries cannot
-// move a cursor backwards or reopen a completed version.
-func (c *Catalog) AdvanceAlbumBackfillTx(ctx context.Context, tx *sql.Tx, cursor AlbumBackfillCursor) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO music_album_backfill(metadata_version,after_work_id,completed)
+// move a cursor backwards or reopen a completed version. If changed is true,
+// the caller must publish the returned event only after the batch commits.
+func (c *Catalog) AdvanceAlbumBackfillTx(ctx context.Context, tx *sql.Tx, cursor AlbumBackfillCursor) (event events.Event, changed bool, err error) {
+	res, err := tx.ExecContext(ctx, `INSERT INTO music_album_backfill(metadata_version,after_work_id,completed)
 		VALUES (?,?,?) ON CONFLICT(metadata_version) DO UPDATE SET
 		after_work_id=excluded.after_work_id,completed=excluded.completed
-		WHERE completed=0 AND excluded.after_work_id>=after_work_id`,
+		WHERE completed=0 AND (excluded.after_work_id>after_work_id
+			OR (excluded.after_work_id=after_work_id AND excluded.completed=1))`,
 		cursor.MetadataVersion, cursor.AfterWorkID, cursor.Completed)
-	return err
+	if err != nil {
+		return events.Event{}, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return events.Event{}, false, err
+	}
+	event, err = c.events.EmitTx(ctx, tx, events.TypeAlbumBackfillAdvanced, "music_album_backfill",
+		strconv.Itoa(cursor.MetadataVersion), map[string]any{
+			"metadata_version": cursor.MetadataVersion,
+			"after_work_id":    cursor.AfterWorkID,
+			"completed":        cursor.Completed,
+		})
+	return event, err == nil, err
 }

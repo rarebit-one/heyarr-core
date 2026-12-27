@@ -115,6 +115,8 @@ const (
 	// index from content.work.created needs to know the difference between a
 	// work appearing and a work being renamed.
 	TypeWorkUpdated = "content.work.updated"
+	// TypeAlbumBackfillAdvanced records progress or completion for one metadata version.
+	TypeAlbumBackfillAdvanced = "content.music_album_backfill.advanced"
 	// TypeWorkDeleted is a work leaving the catalog, with its editions, assets
 	// and wants (#428). Logical, like every deletion here (ADR-0018): no byte
 	// is unlinked, and the payload says so — the blobs the removed assets
