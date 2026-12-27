@@ -8,12 +8,12 @@ A scanned music Work is an album (§11, ADR-0116,
 `internal/domain/identification/music.go:239-246`). An exact request gives
 each recording its own Work keyed by `music-recording:<uuid>` (ADR-0129,
 `internal/api/resources/desired.go:968-973,1024-1036`). Subsonic counts songs
-per Work (`internal/api/subsonic/browse.go:251-256`). Three songs from one
+per Work (`internal/api/subsonic/browse.go:243-256`). Three songs from one
 album therefore appear as three one-song albums.
 
 Ingest inspects embedded tags but uses only title and artist to select one
 file (`internal/app/heyarr/mediaworker/musicselect.go:120-134`,
-`internal/domain/identification/musicmatch.go:12-28`). Album enrichment skips
+`internal/domain/identification/musicmatch.go:12-32`). Album enrichment skips
 these Works at scheduling and correction
 (`internal/persistence/catalog/enrichschedule.go:80,184`,
 `internal/persistence/catalog/enrich.go:304-306`). It supplies no album,
@@ -65,9 +65,14 @@ Return only playable songs and their count there. Missing tracks have no
 stream id.
 
 “Get the rest of this album” is an explicit writer action in REST and MCP.
-Recheck the selected release and holdings, then create ordinary ADR-0129
-wants for distinct missing recordings by id, artist and title. Reuse existing
-wants and report unresolved tracks. Refuse an incomplete list. An album want
+Recheck the selected release against every eligible held recording, regardless
+of which album groups it for browsing. Count a track held on a single or
+another release as held and never request it again. Create ordinary ADR-0129
+wants for distinct missing recordings by id, artist and title. Reuse any
+compatible want for the recording regardless of quality profile, without
+creating a duplicate. If the recording id already has a different title or
+artist, report that track as unresolved and continue with the other tracks.
+Refuse an incomplete list. An album want
 could fetch held tracks again. Refresh and later removals never run the action.
 
 ## Implementation
@@ -86,7 +91,12 @@ could fetch held tracks again. Refresh and later removals never run the action.
    mixed libraries, singles, paging, visibility and digest changes.
 5. Project into Subsonic. Test XML and JSON, cover reads, old ids and streams.
 6. Add the explicit action. Test permissions, concurrent repeats, partial
-   lists and zero wants from browsing or backfill. Client UI can follow.
+   lists and zero wants from browsing or backfill. Test that tracks grouped
+   under a single or another release count as held and create no wants.
+   Verify that a compatible want under a different quality profile is reused
+   without duplication. Test title and artist conflicts separately, checking
+   that only the conflicting track is unresolved and a later missing track
+   gets its want. Client UI can follow.
 
 ## Open questions for the owner
 
