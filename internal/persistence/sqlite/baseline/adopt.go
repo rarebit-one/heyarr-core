@@ -19,6 +19,7 @@ import (
 // database built by Fresh carries OwnedFingerprint, so a change to an owned
 // table must change this constant, visibly, in the same review.
 const (
+	legacy81Fingerprint = "17489f6ab47422f4642ec3b3381b5b612aff9ce5cf2ef89cc501393911e080e8"
 	// LegacyHeadFingerprint is every object of a database the legacy chain
 	// brought to the head LegacyAdoptable names.
 	LegacyHeadFingerprint = "5af256ada1cda22563b42bb6386b9ebd4bf7e8fdd2931e0be91a931b764065bb"
@@ -26,23 +27,31 @@ const (
 	OwnedFingerprint = "70d4032d7cd61599b27135ccb0950de74084a6810c276a1faa338e6a285a67cd"
 )
 
-// LegacyAdoptable is the exact legacy applied set adoption accepts: every
-// migration the legacy chain embedded when the baselines were cut, with its
-// deliberate numbering gaps (26, 27, 30, 31).
-//
-// It is pinned here rather than read from the embedded chain, so a legacy
-// migration added later cannot silently widen what adoption accepts: a
-// database that has applied one is refused until adoption is taught what
-// that migration did to the owned tables.
-var LegacyAdoptable = func() []int64 {
+// The baseline cut includes every migration through 81 except the four
+// deliberate gaps in the legacy chain.
+var legacy81 = func() []int64 {
 	var v []int64
-	for i := int64(1); i <= 82; i++ {
+	for i := int64(1); i <= 81; i++ {
 		if i != 26 && i != 27 && i != 30 && i != 31 {
 			v = append(v, i)
 		}
 	}
 	return v
 }()
+
+// LegacyAdoptable is the newest reviewed legacy applied set, including
+// media-only migration 82. Keep it independent of the embedded migrations
+// so adding a migration requires a review of its effect on the baselines.
+var LegacyAdoptable = append(slices.Clone(legacy81), 82)
+
+// The baseline cut and the media-only extension have identical owned DDL.
+// Each requires its own exact applied set and whole-schema fingerprint.
+func legacyTarget(maxVersion int64) ([]int64, string) {
+	if maxVersion == 81 {
+		return legacy81, legacy81Fingerprint
+	}
+	return LegacyAdoptable, LegacyHeadFingerprint
+}
 
 // The applied sets the chains' baselines stamp.
 var (
@@ -51,7 +60,7 @@ var (
 )
 
 // ErrNotAdoptable is returned by Adopt for a database that is not exactly a
-// legacy database at the adoptable head, or that a previous adoption left in
+// legacy database at a reviewed head, or that a previous adoption left in
 // a state this one does not recognise. Nothing has been written.
 var ErrNotAdoptable = errors.New("baseline: database cannot be adopted")
 
@@ -88,9 +97,9 @@ var afterFabricStamp func(*sql.Tx) error
 //
 // It refuses (ErrNotAdoptable), before writing, unless
 //
-//   - the legacy chain's applied set is exactly LegacyAdoptable, with no
+//   - the legacy chain's applied set matches a reviewed head, with no
 //     version whose latest row records a rollback;
-//   - the whole schema's fingerprint is LegacyHeadFingerprint, which also
+//   - the whole schema's fingerprint matches that head, which also
 //     proves 00070_blob_releases.sql's NO TRANSACTION rebuild finished and
 //     left nothing behind, and the owned fingerprint is OwnedFingerprint;
 //   - auto_vacuum is incremental and foreign_key_check finds nothing; and
@@ -113,9 +122,10 @@ func Adopt(ctx context.Context, db *sqlite.DB) (Outcome, error) {
 		return 0, err
 	}
 	var outcome Outcome
+	var fingerprint string
 	err := db.InTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		if outcome, err = checkAdoptable(ctx, tx); err != nil || outcome == AlreadyAdopted {
+		if outcome, fingerprint, err = checkAdoptable(ctx, tx); err != nil || outcome == AlreadyAdopted {
 			return err
 		}
 		if err := stamp(ctx, tx, FabricVersionTable, fabricBaseline); err != nil {
@@ -138,7 +148,7 @@ func Adopt(ctx context.Context, db *sqlite.DB) (Outcome, error) {
 		return 0, err
 	}
 	if outcome == Adopted {
-		if err := verifyAdopted(ctx, db); err != nil {
+		if err := verifyAdopted(ctx, db, fingerprint); err != nil {
 			return 0, err
 		}
 	}
@@ -150,7 +160,10 @@ func Adopt(ctx context.Context, db *sqlite.DB) (Outcome, error) {
 // chains already hold at their baselines, ErrNotAdoptable otherwise. It is
 // how a recovery's dry run learns, against a read-only snapshot, whether the
 // restored database will adopt.
-func Adoptable(ctx context.Context, q Querier) (Outcome, error) { return checkAdoptable(ctx, q) }
+func Adoptable(ctx context.Context, q Querier) (Outcome, error) {
+	outcome, _, err := checkAdoptable(ctx, q)
+	return outcome, err
+}
 
 // checkInSnapshot runs checkAdoptable in a read transaction, which WAL gives
 // a single consistent snapshot.
@@ -160,7 +173,7 @@ func checkInSnapshot(ctx context.Context, reader *sql.DB) error {
 		return fmt.Errorf("baseline: beginning the adoption check: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	_, err = checkAdoptable(ctx, tx)
+	_, err = Adoptable(ctx, tx)
 	return err
 }
 
@@ -185,7 +198,7 @@ func stamp(ctx context.Context, tx *sql.Tx, table string, versions []int64) erro
 
 // verifyAdopted reads the committed result back through the chains
 // themselves: both fully applied, the legacy objects untouched, and fenced.
-func verifyAdopted(ctx context.Context, db *sqlite.DB) error {
+func verifyAdopted(ctx context.Context, db *sqlite.DB, want string) error {
 	fenced, err := Fenced(ctx, db.Writer())
 	if err != nil {
 		return err
@@ -215,77 +228,82 @@ func verifyAdopted(ctx context.Context, db *sqlite.DB) error {
 	if err != nil {
 		return err
 	}
-	if fp != LegacyHeadFingerprint {
-		return fmt.Errorf("baseline: after adoption the legacy schema reads %s, not %s", fp, LegacyHeadFingerprint)
+	if fp != want {
+		return fmt.Errorf("baseline: after adoption the legacy schema reads %s, not %s", fp, want)
 	}
 	return nil
 }
 
 // checkAdoptable runs every precondition, returning AlreadyAdopted for a
-// database both chains already hold at their baselines and Adopted for one
-// that may be stamped.
-func checkAdoptable(ctx context.Context, q Querier) (Outcome, error) {
+// database both chains already hold at their baselines and Adopted with the
+// checked legacy fingerprint for one that may be stamped.
+func checkAdoptable(ctx context.Context, q Querier) (Outcome, string, error) {
 	fabric, err := versionRows(ctx, q, FabricVersionTable)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	personal, err := versionRows(ctx, q, PersonalVersionTable)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	switch {
 	case fabric != nil && personal != nil:
 		if slices.Equal(fabric, fabricBaseline) && slices.Equal(personal, personalBaseline) {
-			return AlreadyAdopted, nil
+			return AlreadyAdopted, "", nil
 		}
-		return 0, fmt.Errorf("%w: %s holds %v and %s holds %v, not the baselines %v and %v",
+		return 0, "", fmt.Errorf("%w: %s holds %v and %s holds %v, not the baselines %v and %v",
 			ErrNotAdoptable, FabricVersionTable, fabric, PersonalVersionTable, personal,
 			fabricBaseline, personalBaseline)
 	case fabric != nil || personal != nil:
-		return 0, fmt.Errorf("%w: only one of %s and %s exists; a partial adoption is not resumed",
+		return 0, "", fmt.Errorf("%w: only one of %s and %s exists; a partial adoption is not resumed",
 			ErrNotAdoptable, FabricVersionTable, PersonalVersionTable)
 	}
 
 	legacy, err := versionRows(ctx, q, schemachain.LegacyTable)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if legacy == nil {
-		return 0, fmt.Errorf("%w: there is no %s; a database without the legacy chain is built by Fresh",
+		return 0, "", fmt.Errorf("%w: there is no %s; a database without the legacy chain is built by Fresh",
 			ErrNotAdoptable, schemachain.LegacyTable)
 	}
-	if missing, extra := diff(LegacyAdoptable, legacy); len(missing) > 0 || len(extra) > 0 {
-		return 0, fmt.Errorf("%w: the legacy chain's applied set is not the adoptable head: missing %v, extra %v",
+	var maxVersion int64
+	if len(legacy) > 0 {
+		maxVersion = legacy[len(legacy)-1]
+	}
+	versions, fingerprint := legacyTarget(maxVersion)
+	if missing, extra := diff(versions, legacy); len(missing) > 0 || len(extra) > 0 {
+		return 0, "", fmt.Errorf("%w: the legacy chain's applied set is not the adoptable head: missing %v, extra %v",
 			ErrNotAdoptable, missing, extra)
 	}
 
 	whole, err := Fingerprint(ctx, q, nil)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	owned, err := Fingerprint(ctx, q, OwnedTables())
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	if whole != LegacyHeadFingerprint || owned != OwnedFingerprint {
-		return 0, fmt.Errorf("%w: schema fingerprint %s (want %s); owned tables %s (want %s)",
-			ErrNotAdoptable, whole, LegacyHeadFingerprint, owned, OwnedFingerprint)
+	if whole != fingerprint || owned != OwnedFingerprint {
+		return 0, "", fmt.Errorf("%w: schema fingerprint %s (want %s); owned tables %s (want %s)",
+			ErrNotAdoptable, whole, fingerprint, owned, OwnedFingerprint)
 	}
 
 	var autoVacuum, violations int
 	if err := q.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&autoVacuum); err != nil {
-		return 0, fmt.Errorf("baseline: reading auto_vacuum: %w", err)
+		return 0, "", fmt.Errorf("baseline: reading auto_vacuum: %w", err)
 	}
 	if autoVacuum != 2 {
-		return 0, fmt.Errorf("%w: auto_vacuum is %d, not 2 (incremental)", ErrNotAdoptable, autoVacuum)
+		return 0, "", fmt.Errorf("%w: auto_vacuum is %d, not 2 (incremental)", ErrNotAdoptable, autoVacuum)
 	}
 	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM pragma_foreign_key_check`).Scan(&violations); err != nil {
-		return 0, fmt.Errorf("baseline: checking foreign keys: %w", err)
+		return 0, "", fmt.Errorf("baseline: checking foreign keys: %w", err)
 	}
 	if violations > 0 {
-		return 0, fmt.Errorf("%w: foreign_key_check reports %d violations", ErrNotAdoptable, violations)
+		return 0, "", fmt.Errorf("%w: foreign_key_check reports %d violations", ErrNotAdoptable, violations)
 	}
-	return Adopted, nil
+	return Adopted, whole, nil
 }
 
 // versionRows is a version table's applied set, ascending, or nil when the

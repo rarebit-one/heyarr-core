@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/pressly/goose/v3"
+
 	"github.com/rarebit-one/heyarr-core/internal/persistence/corestore"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite/baseline"
@@ -93,6 +95,70 @@ func TestSplitAdoptsTheLegacyHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireSplit(t, db)
+}
+
+// Build the release schema with its original migrations. Only heyarr runs
+// the media migration. Mnemosyne stamps its chains on the unchanged schema.
+func TestPrepareFromLegacy81(t *testing.T) {
+	for name, personal := range map[string]bool{"heyarr": false, "mnemosyne": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			db := open(t)
+			// SchemaVersion configures goose with the embedded legacy chain.
+			if _, err := sqlite.SchemaVersion(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			if err := goose.UpToContext(ctx, db.Writer(), "migrations", 81); err != nil {
+				t.Fatal(err)
+			}
+			if v, err := sqlite.SchemaVersion(ctx, db); err != nil || v != 81 {
+				t.Fatalf("starting version %d, %v", v, err)
+			}
+			exec(t, db, `INSERT INTO jobs (id, type, run_after, created_at, updated_at)
+				VALUES ('j1', 'replicate_blob', '0', '0', '0')`)
+			set := schemaset.For(personal)
+			if err := set.Admit(ctx, db.Reader(), 81); err != nil {
+				t.Fatal(err)
+			}
+			if err := set.Prepare(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			changes := func() [2]int64 {
+				t.Helper()
+				var counts [2]int64
+				if err := db.Writer().QueryRowContext(ctx, `SELECT total_changes(), schema_version FROM pragma_schema_version`).Scan(&counts[0], &counts[1]); err != nil {
+					t.Fatal(err)
+				}
+				return counts
+			}
+			before := changes()
+			if err := set.Prepare(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			if after := changes(); after != before {
+				t.Errorf("Prepare changed total_changes or schema_version on replay: %v -> %v", before, after)
+			}
+			if personal {
+				requireSplit(t, db)
+				missing, err := sqlite.UnappliedMigrations(ctx, db)
+				if err != nil || !slices.Contains(missing, int64(81)) {
+					t.Fatalf("legacy worker fence missing from %v, %v", missing, err)
+				}
+			} else if v, err := set.Version(ctx, db); err != nil || v != 82 {
+				t.Fatalf("upgraded version %d, %v", v, err)
+			}
+			got := tables(t, db)
+			for _, table := range []string{"music_album_candidates", "music_album_overrides", "music_album_backfill"} {
+				if present := slices.Contains(got, table); present == personal {
+					t.Errorf("%s present = %v, want %v", table, present, !personal)
+				}
+			}
+			var kind string
+			if err := db.Reader().QueryRowContext(ctx, `SELECT type FROM jobs WHERE id='j1'`).Scan(&kind); err != nil || kind != "replicate_blob" {
+				t.Fatalf("existing job type %q, %v", kind, err)
+			}
+		})
+	}
 }
 
 // A fresh build interrupted after its fence — the fence comes first — is

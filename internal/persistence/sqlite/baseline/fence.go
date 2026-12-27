@@ -33,7 +33,8 @@ const FenceVersion int64 = 1_000_000
 // version wins — that wait reports it missing and the worker refuses, as it
 // already does on a fresh split database. The readers a legacy controller and
 // a backup use skip rows that are not applied, so they still read the fence.
-var WorkerFenceVersion = LegacyAdoptable[len(LegacyAdoptable)-1]
+// Keep this at the baseline cut. Workers built at 81 do not know 82.
+const WorkerFenceVersion int64 = 81
 
 // Fenced reports whether the legacy chain's table records FenceVersion as
 // applied. A database with no such table is not fenced.

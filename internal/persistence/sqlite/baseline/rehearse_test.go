@@ -90,6 +90,30 @@ func TestRehearseAdoptsACopyAndLeavesTheSourceAlone(t *testing.T) {
 	}
 }
 
+func TestRehearseLegacy81(t *testing.T) {
+	ctx := t.Context()
+	db := testdb.Migrated(t)
+	if err := sqlite.MigrateDown(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	mustExec(t, db.Writer(), `VACUUM INTO ?`, path)
+	r, err := baseline.Rehearse(ctx, path, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() || r.Before.LegacyApplied.Count != 77 || r.Before.LegacyApplied.Max != 81 ||
+		r.Before.Fingerprint != "17489f6ab47422f4642ec3b3381b5b612aff9ce5cf2ef89cc501393911e080e8" {
+		t.Fatalf("legacy 81 rehearsal: %+v", r)
+	}
+
+	// An applied row alone cannot turn the schema at the cut into head 82.
+	mustExec(t, db.Writer(), `INSERT INTO goose_db_version (version_id, is_applied) VALUES (82, 1)`)
+	if _, err := baseline.Adopt(ctx, db); !errors.Is(err, baseline.ErrNotAdoptable) {
+		t.Fatalf("schema 81 claiming version 82: %v", err)
+	}
+}
+
 // A database adoption refuses is a rehearsal result, not a failure to
 // rehearse: the report carries the refusal and no after-section.
 func TestRehearseRecordsARefusal(t *testing.T) {

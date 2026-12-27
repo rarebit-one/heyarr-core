@@ -30,7 +30,7 @@ const (
 //   - fenced, holding the fence alone: a fresh build interrupted after the
 //     fence, finished the same way;
 //   - on the legacy chain and unfenced: adopted (baseline.Adopt), which
-//     refuses anything but the exact adoptable head and fences in the same
+//     requires an exact match for a reviewed head and fences in the same
 //     transaction;
 //   - fenced and on the chains: a split database;
 //
@@ -153,9 +153,8 @@ func (s Split) Unapplied(ctx context.Context, db *sqlite.DB) ([]Migration, error
 
 // Admit implements Set. A recovery may install exactly what Prepare will take:
 // a split database whose chains hold nothing this binary does not embed, a
-// fresh build interrupted after its fence, or a legacy database at the
-// adoptable head, which Prepare will adopt (a legacy-82 backup must not be
-// refused just because the chains start at 1). Anything else is refused
+// fresh build interrupted after its fence, or a legacy database at a
+// reviewed head (81 or 82). Anything else is refused
 // before it is installed. manifestVersion is not used: on a split database
 // it is the fence.
 func (s Split) Admit(ctx context.Context, snapshot *sql.DB, _ int64) error {

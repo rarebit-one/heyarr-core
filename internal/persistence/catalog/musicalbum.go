@@ -92,6 +92,7 @@ type AlbumDisplay struct {
 	CoverHash *string
 }
 
+// AlbumOverride records a Work's display edit, its source and its revision.
 type AlbumOverride struct {
 	AlbumEvidence
 	AlbumDisplay
@@ -100,6 +101,7 @@ type AlbumOverride struct {
 	Cleared    bool
 }
 
+// ErrAlbumRevision means the expected override revision is stale.
 var ErrAlbumRevision = errors.New("catalog: stale album override revision")
 
 // AlbumOverride returns revision zero before the first edit. A cleared row
@@ -122,10 +124,12 @@ func readAlbumOverride(ctx context.Context, q rowQuerier, workID string) (AlbumO
 	return o, err
 }
 
+// SetAlbumOverride replaces the display fields at the expected revision.
 func (c *Catalog) SetAlbumOverride(ctx context.Context, e AlbumEvidence, expected int64, display AlbumDisplay) error {
 	return c.writeAlbumOverride(ctx, e, expected, display, false)
 }
 
+// ClearAlbumOverride clears the display fields and keeps the latest revision.
 func (c *Catalog) ClearAlbumOverride(ctx context.Context, e AlbumEvidence, expected int64) error {
 	return c.writeAlbumOverride(ctx, e, expected, AlbumDisplay{}, true)
 }
@@ -193,12 +197,14 @@ func (c *Catalog) changeMusicAlbum(ctx context.Context, evidence AlbumEvidence, 
 	return nil
 }
 
+// AlbumBackfillCursor tracks progress through Works for one metadata version.
 type AlbumBackfillCursor struct {
 	MetadataVersion int
 	AfterWorkID     string
 	Completed       bool
 }
 
+// AlbumBackfill returns the saved cursor or a starting cursor for a new version.
 func (c *Catalog) AlbumBackfill(ctx context.Context, version int) (AlbumBackfillCursor, error) {
 	cursor := AlbumBackfillCursor{MetadataVersion: version}
 	err := c.db.Reader().QueryRowContext(ctx, `SELECT after_work_id,completed FROM music_album_backfill

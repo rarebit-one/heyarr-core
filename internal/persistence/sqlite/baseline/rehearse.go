@@ -63,7 +63,7 @@ type BeforeReport struct {
 }
 
 // AppliedSummary describes the legacy chain's applied set against
-// LegacyAdoptable.
+// the corresponding reviewed head.
 type AppliedSummary struct {
 	Count      int     `json:"count"`
 	Max        int64   `json:"max"`
@@ -196,7 +196,7 @@ func Rehearse(ctx context.Context, src, workDir string) (Report, error) {
 		r.Adoption.Error = err.Error()
 	} else {
 		r.Adoption.Outcome = outcome.String()
-		if r.After, err = describeAfter(ctx, db); err != nil {
+		if r.After, err = describeAfter(ctx, db, r.Before.Fingerprint); err != nil {
 			return r, err
 		}
 		second, err := Adopt(ctx, db)
@@ -264,7 +264,8 @@ func describeBefore(ctx context.Context, q *sql.DB) (BeforeReport, error) {
 			return b, err
 		}
 	}
-	b.FingerprintMatches = b.Fingerprint == LegacyHeadFingerprint
+	_, fingerprint := legacyTarget(b.LegacyApplied.Max)
+	b.FingerprintMatches = b.Fingerprint == fingerprint
 	b.OwnedMatches = b.OwnedFingerprint == OwnedFingerprint
 
 	if b.IntegrityCheck, err = integrityCheck(ctx, q); err != nil {
@@ -402,13 +403,14 @@ func summariseLegacy(ctx context.Context, q *sql.DB) (AppliedSummary, error) {
 	if len(applied) > 0 {
 		s.Max = applied[len(applied)-1]
 	}
-	s.Missing, s.Extra = diff(LegacyAdoptable, applied)
+	versions, _ := legacyTarget(s.Max)
+	s.Missing, s.Extra = diff(versions, applied)
 	// Empty lists read as [] in the report, not null.
 	s.Missing, s.Extra, s.RolledBack = nonNil(s.Missing), nonNil(s.Extra), nonNil(s.RolledBack)
 	return s, nil
 }
 
-func describeAfter(ctx context.Context, db *sqlite.DB) (*AfterReport, error) {
+func describeAfter(ctx context.Context, db *sqlite.DB, before string) (*AfterReport, error) {
 	a := &AfterReport{Unapplied: []int64{}}
 	legacy, err := tablesExcept(ctx, db.Reader(), FabricVersionTable, PersonalVersionTable)
 	if err != nil {
@@ -417,7 +419,7 @@ func describeAfter(ctx context.Context, db *sqlite.DB) (*AfterReport, error) {
 	if a.LegacyFingerprint, err = Fingerprint(ctx, db.Reader(), legacy); err != nil {
 		return nil, err
 	}
-	a.LegacyUnchanged = a.LegacyFingerprint == LegacyHeadFingerprint
+	a.LegacyUnchanged = a.LegacyFingerprint == before
 	if a.Fenced, err = Fenced(ctx, db.Reader()); err != nil {
 		return nil, err
 	}
