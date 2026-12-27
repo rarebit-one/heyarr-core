@@ -464,6 +464,7 @@ func albumFixture(t *testing.T) (*harness, catalog.RecordingAlbum) {
 	const recording = "11111111-1111-4111-8111-111111111111"
 	h.exec(t, `UPDATE works SET content_type='music',work_key=? WHERE id='w1'`, "music-recording:"+recording)
 	h.seedSatisfying(t, hashOf('a'), 1080, "web-dl")
+	mustDo(t, h.cat.RecordMusicMetadataMatch(t.Context(), "w1", "a-"+hashOf('a'), hashOf('a')))
 	return h, catalog.RecordingAlbum{
 		WorkID: "w1", MatchedDigest: hashOf('a'), MetadataVersion: 1, Resolution: "resolved", Source: "musicbrainz", Disc: 2, Position: 1,
 		Album: catalog.MusicAlbum{
@@ -507,6 +508,30 @@ func TestMusicAlbumAtomicReplayAndStaleBytes(t *testing.T) {
 	}
 	if n := h.eventCount(t) - before; n != 1 {
 		t.Fatalf("got %d events, want one", n)
+	}
+}
+
+func TestMusicAlbumRequiresLatestMatchWithBothPrimariesPresent(t *testing.T) {
+	t.Parallel()
+	h, first := albumFixture(t)
+	ctx := t.Context()
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, first))
+	second := first
+	second.MatchedDigest = hashOf('b')
+	h.exec(t, `UPDATE editions SET edition_key='first' WHERE work_id='w1'`)
+	h.seedSatisfying(t, second.MatchedDigest, 1080, "web-dl")
+	mustDo(t, h.cat.RecordMusicMetadataMatch(ctx, second.WorkID, "a-"+second.MatchedDigest, second.MatchedDigest))
+	if _, err := h.cat.RecordingAlbum(ctx, first.WorkID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("previous match still visible: %v", err)
+	}
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, second))
+	before := h.eventCount(t)
+	if err := h.cat.RecordMusicAlbum(ctx, first); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("delayed lookup: %v", err)
+	}
+	got, err := h.cat.RecordingAlbum(ctx, second.WorkID)
+	if err != nil || got.MatchedDigest != second.MatchedDigest || h.eventCount(t) != before {
+		t.Fatalf("delayed lookup changed the current choice: %+v, %v", got, err)
 	}
 }
 
@@ -593,6 +618,8 @@ func TestMusicAlbumNeverSatisfiesWants(t *testing.T) {
 	r.Album.Tracks = r.Album.Tracks[:1]
 	r.Album.Tracks[0].Disc, r.Disc = 1, 1
 	mustDo(t, h.cat.RecordMusicAlbum(ctx, r))
+	// Leave the association in place but withdraw the independent match evidence.
+	h.exec(t, `UPDATE works SET attributes=json_remove(attributes,'$.metadata_matched_blob','$.match_method') WHERE id='w1'`)
 	for _, want := range []string{h.want, "album-want"} {
 		if _, err := h.cat.StartAcquisition(ctx, want); err != nil {
 			t.Fatal(err)
@@ -618,6 +645,39 @@ func seedSecondRecording(t *testing.T, h *harness, digest string) {
 	h.exec(t, `INSERT INTO editions(id,work_id,edition_key,created_at) VALUES('e2','w2','',?)`, stamp)
 	h.exec(t, `INSERT INTO assets(id,edition_id,source_class,blob_hash,role,filename,identification_source,created_at,updated_at)
 		VALUES ('a2','e2','managed',?,'primary','audio','path',?,?)`, digest, stamp, stamp)
+	mustDo(t, h.cat.RecordMusicMetadataMatch(t.Context(), "w2", "a2", digest))
+}
+
+func TestMusicAlbumValidatesStoredTrackList(t *testing.T) {
+	t.Parallel()
+	h, first := albumFixture(t)
+	ctx := t.Context()
+	seedSecondRecording(t, h, first.MatchedDigest)
+	first.Album.Tracks[1].RecordingID = "44444444-4444-4444-8444-444444444444"
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, first))
+
+	second := first
+	second.WorkID = "w2"
+	second.Album.TracksComplete, second.Album.Tracks = false, nil
+	before := h.eventCount(t)
+	if err := h.cat.RecordMusicAlbum(ctx, second); err == nil {
+		t.Fatal("incomplete lookup claimed another recording's position")
+	}
+	if _, err := h.cat.RecordingAlbum(ctx, second.WorkID); !errors.Is(err, sql.ErrNoRows) || h.eventCount(t) != before {
+		t.Fatalf("conflicting association escaped rollback: %v", err)
+	}
+
+	second.Disc = 1
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, second))
+	second.Album.TracksComplete, second.Album.Tracks = true, first.Album.Tracks[1:]
+	before = h.eventCount(t)
+	if err := h.cat.RecordMusicAlbum(ctx, second); err == nil {
+		t.Fatal("replacement dropped another recording's unpinned position")
+	}
+	got, err := h.cat.RecordingAlbum(ctx, first.WorkID)
+	if err != nil || len(got.Album.Tracks) != 2 || got.Album.Tracks[1] != first.Album.Tracks[0] || h.eventCount(t) != before {
+		t.Fatalf("conflicting replacement escaped rollback: %+v, %v", got, err)
+	}
 }
 
 func TestMusicAlbumSharedReleaseRefresh(t *testing.T) {

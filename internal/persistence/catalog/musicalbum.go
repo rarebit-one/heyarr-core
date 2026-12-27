@@ -41,10 +41,14 @@ type RecordingAlbum struct {
 	Album                 MusicAlbum
 }
 
-const currentRecording = `SELECT substr(w.work_key, length('music-recording:')+1)
+func checkCurrentRecording(ctx context.Context, tx *sql.Tx, workID, digest string) error {
+	var present int
+	return tx.QueryRowContext(ctx, `SELECT 1
 	FROM works w JOIN editions e ON e.work_id=w.id JOIN assets a ON a.edition_id=e.id
 	WHERE w.id=? AND w.content_type='music' AND w.work_key LIKE 'music-recording:%'
-	AND a.role='primary' AND a.missing_since IS NULL AND a.blob_hash=?`
+	AND a.role='primary' AND a.missing_since IS NULL AND a.blob_hash=?
+	AND json_extract(w.attributes,'$.metadata_matched_blob')=a.blob_hash`, workID, digest).Scan(&present)
+}
 
 // RecordingAlbum reads the choice and its ordered tracks in one snapshot.
 // Replaced bytes hide the result, but the pin survives for the next lookup.
@@ -58,8 +62,7 @@ func (c *Catalog) RecordingAlbum(ctx context.Context, workID string) (RecordingA
 	if err != nil {
 		return RecordingAlbum{}, err
 	}
-	var recording string
-	if err := tx.QueryRowContext(ctx, currentRecording, workID, r.MatchedDigest).Scan(&recording); err != nil {
+	if err := checkCurrentRecording(ctx, tx, workID, r.MatchedDigest); err != nil {
 		return RecordingAlbum{}, err
 	}
 	if r.Album.ID != "" {
@@ -175,8 +178,7 @@ func (c *Catalog) changeMusicAlbum(ctx context.Context, workID string, change fu
 func (c *Catalog) writeMusicAlbum(ctx context.Context, r RecordingAlbum, pin bool) error {
 	r.Album.ReleaseID = strings.ToLower(strings.TrimSpace(r.Album.ReleaseID))
 	return c.changeMusicAlbum(ctx, r.WorkID, func(tx *sql.Tx) (bool, error) {
-		var recording string
-		if err := tx.QueryRowContext(ctx, currentRecording, r.WorkID, r.MatchedDigest).Scan(&recording); err != nil {
+		if err := checkCurrentRecording(ctx, tx, r.WorkID, r.MatchedDigest); err != nil {
 			return false, fmt.Errorf("catalog: album does not name current recording bytes: %w", err)
 		}
 		old, err := readChoice(ctx, tx, r.WorkID)
@@ -201,15 +203,6 @@ func (c *Catalog) writeMusicAlbum(ctx context.Context, r RecordingAlbum, pin boo
 		if err != nil {
 			return false, err
 		}
-		if r.Album.TracksComplete && r.PinnedReleaseID == "" {
-			found := slices.ContainsFunc(r.Album.Tracks, func(t MusicAlbumTrack) bool {
-				return (t.RecordingID == "" || strings.EqualFold(t.RecordingID, recording)) &&
-					(r.Disc == 0 || r.Disc == t.Disc) && (r.Position == 0 || r.Position == t.Position)
-			})
-			if !found {
-				return false, errors.New("catalog: recording conflicts with release track list")
-			}
-		}
 		if !changed && old.Album.ID == id && old.MatchedDigest == r.MatchedDigest && old.MetadataVersion == r.MetadataVersion &&
 			old.Source == r.Source && old.Resolution == r.Resolution && old.Disc == r.Disc && old.Position == r.Position && old.PinnedReleaseID == r.PinnedReleaseID {
 			return false, nil
@@ -224,30 +217,34 @@ func (c *Catalog) writeMusicAlbum(ctx context.Context, r RecordingAlbum, pin boo
 		if err != nil {
 			return false, err
 		}
-		if changed || r.PinnedReleaseID != "" {
-			return true, checkAlbumPins(ctx, tx, id)
+		if id != "" {
+			return true, checkAlbumAssociations(ctx, tx, id)
 		}
 		return true, nil
 	})
 }
 
-// Replacing a shared list must also preserve evidence for every other pin.
-func checkAlbumPins(ctx context.Context, tx *sql.Tx, id string) error {
+// Check the stored list after the upsert. An incomplete lookup can retain a
+// complete list, and replacing it can invalidate another recording's choice.
+// Only unpinned choices can match a track with an unknown recording ID.
+func checkAlbumAssociations(ctx context.Context, tx *sql.Tx, id string) error {
 	var invalid bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM music_recording_albums r JOIN works w ON w.id=r.work_id
 		JOIN music_albums a ON a.id=r.album_id
-		WHERE r.album_id=? AND r.pinned_release_id IS NOT NULL
-		AND (a.release_id IS NOT r.pinned_release_id OR NOT EXISTS (
+		WHERE r.album_id=? AND (a.tracks_complete OR r.pinned_release_id IS NOT NULL)
+		AND ((r.pinned_release_id IS NOT NULL AND a.release_id IS NOT r.pinned_release_id)
+		OR NOT EXISTS (
 			SELECT 1 FROM music_album_tracks t WHERE t.album_id=r.album_id
-			AND 'music-recording:' || t.recording_id = w.work_key COLLATE NOCASE
+			AND ((r.pinned_release_id IS NULL AND t.recording_id IS NULL)
+				OR 'music-recording:' || t.recording_id = w.work_key COLLATE NOCASE)
 			AND (r.disc IS NULL OR r.disc=t.disc)
 			AND (r.position IS NULL OR r.position=t.position))))`, id).Scan(&invalid)
 	if err != nil {
 		return err
 	}
 	if invalid {
-		return errors.New("catalog: release does not contain pinned recording at chosen position")
+		return errors.New("catalog: recording conflicts with release or track list")
 	}
 	return nil
 }
