@@ -57,17 +57,17 @@ func fetchWith(t *testing.T, set schemaset.Set, dir string, m backup.Manifest, s
 	})
 }
 
-// A legacy backup at the adoptable head (version 81) is not "too new" for a
+// A legacy backup at the adoptable head (version 82) is not "too new" for a
 // split binary whose chains start at 1 (#975): the dry run admits it and the
 // restore adopts it.
 func TestASplitBinaryRecoversALegacyBackup(t *testing.T) {
 	dir, m, seed := backupOfSet(t, schemaset.Legacy{}, nil)
-	if m.SchemaVersion != 81 {
-		t.Fatalf("the legacy backup's manifest says %d, want 81", m.SchemaVersion)
+	if m.SchemaVersion != 82 {
+		t.Fatalf("the legacy backup's manifest says %d, want 82", m.SchemaVersion)
 	}
 	plan, err := fetchWith(t, schemaset.Split{}, dir, m, seed)
 	if err != nil {
-		t.Fatalf("a split binary's dry run refused a legacy-81 backup: %v", err)
+		t.Fatalf("a split binary's dry run refused a legacy-82 backup: %v", err)
 	}
 	dataDir := t.TempDir()
 	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir, Schema: schemaset.Split{}}); err != nil {
@@ -119,7 +119,7 @@ func TestASplitBinaryRefusesANewerSplitBackup(t *testing.T) {
 // Prepare would refuse to adopt it after installing — and not as "too new".
 func TestASplitBinaryRefusesALegacyBackupThatWillNotAdopt(t *testing.T) {
 	dir, m, seed := backupOfSet(t, schemaset.Legacy{}, func(db *sqlite.DB) {
-		if _, err := db.Writer().ExecContext(t.Context(), `DELETE FROM goose_db_version WHERE version_id = 81`); err != nil {
+		if _, err := db.Writer().ExecContext(t.Context(), `DELETE FROM goose_db_version WHERE version_id = 82`); err != nil {
 			t.Fatal(err)
 		}
 	})

@@ -21,10 +21,53 @@ year or cover. Letting it rename the song would lose the requested title.
 
 ## Decision
 
-Keep a light album in the media catalog. It has no Editions or Assets of
-its own. Creating it neither writes a desired item nor fetches audio.
-Moving songs into an album Work would break their requests. Copying album
-fields onto each song would leave nowhere to put the tracks we lack.
+### First release — per-song enrichment
+
+Show the album name, year and cover on each held recording Work. Keep its
+title, identity and requests intact. Store immutable candidates per Work,
+matched digest, metadata version and canonical result, with the source
+asset, source kind, provenance and resolution status. Retain release and
+release-group IDs, album artist, disc, position and total tracks so grouping
+can reuse existing results without resolving those recordings again.
+Distinguish authoritative misses from transient failures. Keep manual
+display overrides separate and retain their revision across clears.
+
+Use usable embedded tags and the embedded front cover first, then look up
+the exact recording by UUID. Honour a non-compilation album tag, matching
+release ID first, then album and album artist. A tagged compilation cannot
+displace the original release. Otherwise prefer the earliest official studio
+album or single, with compilations last. Break ties by release ID so the same
+inputs always give the same answer. Discard fields and art from a rejected
+release. Fill gaps from the chosen release, using the Cover Art Archive for
+a missing front cover. Missing or malformed covers never block import or
+playback.
+
+Before choosing among results, require the current matched digest and apply
+the same source-class visibility used for primary assets and artwork in
+browse. Check the specific source asset for each candidate and override,
+even when other assets have identical bytes. Apply this rule to cover
+retrieval by ID or digest too. Without visible evidence, return exactly the
+same response as for no enrichment. Shared caches must isolate visibility
+scopes and recheck access before serving a result.
+
+Deliver this release in three changes.
+
+1. Add the media tables, transactional catalog writes, invalidation events
+   and cover references. Rolling back to an earlier release after this
+   migration needs a database restore. Older binaries refuse the newer schema.
+2. Resolve after a match and backfill in bounded pages through the same
+   durable job. Commit the versioned cursor with each batch of enqueues.
+   Share the MusicBrainz client limiter and retry transient failures with
+   capped exponential backoff respecting Retry-After.
+3. Return visible enrichment and covers in REST, MCP and Subsonic reads.
+
+### Next release — grouping and album browsing
+
+Add a light album with no Editions or Assets of its own. Creating it
+neither writes a desired item nor fetches audio. Keep recording Works
+separate so their requests survive. Introduce release pins, grouped album
+browsing, missing-track counts such as “3 of 12” and explicit actions to
+get the rest in this release.
 
 Give `music_albums` a stable local id, a unique nullable MusicBrainz release
 id, title, album artist, year and a reference to cached cover art. A release
@@ -34,13 +77,8 @@ choice per recording Work in `music_recording_albums`, with the matched
 digest, position, source and any manual release pin. A writer can pin a
 release containing that recording or clear the pin. Refresh preserves pins.
 
-Read album tags and the embedded front cover from the matched file first.
-Look up the recording's releases by UUID. Honour a non-compilation album
-tag, matching release id first, then album and album artist. Otherwise take
-the earliest official studio album or single before other releases, with
-compilations last. Break ties by release id. A pin wins. Fill gaps and read
-the ordered track list from that release, using the Cover Art Archive for a
-missing front cover. Discard fields and art belonging to a rejected release.
+A manual pin wins over automatic selection. Read the ordered track list
+from the selected release.
 
 Group tag-only results provisionally by normalised album artist, title and
 year. Keep unknown totals unknown until the release resolves. Without an
@@ -75,29 +113,7 @@ artist, report that track as unresolved and continue with the other tracks.
 Refuse an incomplete list. An album want
 could fetch held tracks again. Refresh and later removals never run the action.
 
-## Implementation
-
-1. Add the media migration and catalog reads and writes with events. Test
-   upgrades, repeated positions across discs and unchanged reconciliation.
-2. Queue a durable job after a match. Share the MusicBrainz client's limiter
-   (`internal/providers/musicbrainz/musicbrainz.go:127-137`) for all
-   lookups. Cache releases and retry throttles, timeouts and 5xx with capped
-   exponential backoff respecting Retry-After. Test tags, covers, release ranking,
-   pins, spacing and retries with fixtures and an injected clock.
-3. Backfill in bounded pages through the same job. Persist the cursor with
-   each batch of enqueues. Upsert by Work, digest and metadata version.
-   Test restart, replay and stale digest rejection.
-4. Add REST and MCP browse, detail and pin operations. Test golden responses,
-   mixed libraries, singles, paging, visibility and digest changes.
-5. Project into Subsonic. Test XML and JSON, cover reads, old ids and streams.
-6. Add the explicit action. Test permissions, concurrent repeats, partial
-   lists and zero wants from browsing or backfill. Test that tracks grouped
-   under a single or another release count as held and create no wants.
-   Verify that a compatible want under a different quality profile is reused
-   without duplication. Test title and artist conflicts separately, checking
-   that only the conflicting track is unresolved and a later missing track
-   gets its want. Client UI can follow.
-
-## Open questions for the owner
-
-None.
+Test release pins, repeated positions across discs, mixed libraries,
+paging, visibility and unchanged reconciliation. Verify that browsing and
+backfill create no wants, concurrent actions reuse compatible wants and
+a conflict on one track leaves other missing tracks eligible.

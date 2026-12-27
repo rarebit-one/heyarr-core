@@ -22,10 +22,9 @@ import (
 // than passing silently.
 //
 // legacyHead is every object of a database the legacy chain brought to
-// version 81. The two live Mnemosyne databases the Stage 1 rehearsal copied
-// carry exactly this value too.
+// version 82.
 const (
-	legacyHeadFingerprint = "17489f6ab47422f4642ec3b3381b5b612aff9ce5cf2ef89cc501393911e080e8"
+	legacyHeadFingerprint = "5af256ada1cda22563b42bb6386b9ebd4bf7e8fdd2931e0be91a931b764065bb"
 	ownedFingerprint      = "70d4032d7cd61599b27135ccb0950de74084a6810c276a1faa338e6a285a67cd"
 	fabricFingerprint     = "cad2c770970b19aa90d0514706ff7a43d0ad974a2c885cc03325a16345ec760e"
 	personalFingerprint   = "fc57f99a3671f1cc935bb67573661df86ad3500f46e423a4c48a5c7c2464fb31"

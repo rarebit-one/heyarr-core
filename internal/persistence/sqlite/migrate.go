@@ -58,17 +58,8 @@ func Migrate(ctx context.Context, db *DB) error {
 		return err
 	}
 
-	// goose creates its bookkeeping table on first use, so a database with no
-	// version yet is version 0 rather than an error.
-	current, err := SchemaVersion(ctx, db)
-	if err != nil {
-		return fmt.Errorf("sqlite: reading schema version: %w", err)
-	}
-	if current > known {
-		return fmt.Errorf("%w: database is at version %d, this binary knows up to %d — "+
-			"it was migrated by a newer build of heyarr; upgrade rather than downgrade, "+
-			"because an older binary writing against a newer schema corrupts it silently",
-			ErrSchemaNewerThanBinary, current, known)
+	if err := checkSchemaVersion(ctx, db, known); err != nil {
+		return err
 	}
 
 	// AllowMissing is required, not optional, because this project deliberately
@@ -296,4 +287,20 @@ func AppliedSchemaVersion(ctx context.Context, db *DB) (int64, error) {
 		return 0, fmt.Errorf("sqlite: reading the applied schema version: %w", err)
 	}
 	return 0, nil
+}
+
+func checkSchemaVersion(ctx context.Context, db *DB, known int64) error {
+	// goose creates its bookkeeping table on first use, so a database with no
+	// version yet is version 0 rather than an error.
+	current, err := SchemaVersion(ctx, db)
+	if err != nil {
+		return fmt.Errorf("sqlite: reading schema version: %w", err)
+	}
+	if current > known {
+		return fmt.Errorf("%w: database is at version %d, this binary knows up to %d — "+
+			"it was migrated by a newer build of heyarr; upgrade rather than downgrade, "+
+			"because an older binary writing against a newer schema corrupts it silently",
+			ErrSchemaNewerThanBinary, current, known)
+	}
+	return nil
 }

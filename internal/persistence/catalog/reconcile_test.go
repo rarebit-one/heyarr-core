@@ -2,9 +2,19 @@ package catalog_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"database/sql"
+	"errors"
+	"reflect"
+	"slices"
 	"testing"
+	"time"
 
+	"github.com/rarebit-one/heyarr-core/fabric/catalogop"
+	"github.com/rarebit-one/heyarr-core/internal/catalogtomb"
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
+	"github.com/rarebit-one/heyarr-core/internal/events"
+	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 )
 
 // Reconciliation against a real database (§56, §57).
@@ -452,5 +462,283 @@ func TestRecordingWantOnlyAcceptsMetadataMatchedCurrentBlob(t *testing.T) {
 	}
 	if got.Content.Satisfaction == acquisition.SatisfactionSatisfied {
 		t.Fatal("changed bytes retained old match")
+	}
+}
+
+const recordingKey = "music-recording:11111111-1111-4111-8111-111111111111"
+
+func albumFixture(t *testing.T) (*harness, catalog.AlbumCandidate) {
+	t.Helper()
+	h := newHarness(t)
+	h.exec(t, `UPDATE works SET content_type='music',work_key=? WHERE id='w1'`, recordingKey)
+	digest := hashOf('a')
+	h.seedSatisfying(t, digest, 1080, "web-dl")
+	mustDo(t, h.cat.RecordMusicMetadataMatch(t.Context(), "w1", "a-"+digest, digest))
+	return h, catalog.AlbumCandidate{
+		AlbumEvidence:   catalog.AlbumEvidence{WorkID: "w1", MatchedDigest: digest, SourceAssetID: "a-" + digest},
+		MetadataVersion: 1, SourceKind: "embedded", AlbumName: "Album", AlbumArtist: "Artist", Year: 2000,
+		ReleaseID: "release", ReleaseGroupID: "group", Disc: 2, Position: 1, TotalTracks: 12,
+		Resolution: "resolved", Provenance: "tags",
+	}
+}
+
+func TestAlbumCandidateReplayAndEvents(t *testing.T) {
+	t.Parallel()
+	h, a := albumFixture(t)
+	ctx := t.Context()
+	before := h.eventCount(t)
+	h.exec(t, `CREATE TRIGGER fail_album_event BEFORE INSERT ON events BEGIN SELECT raise(ABORT,'event failure'); END`)
+	if h.cat.InsertAlbumCandidate(ctx, a) == nil || h.cat.SetAlbumOverride(ctx, a.AlbumEvidence, 0, catalog.AlbumDisplay{}) == nil {
+		t.Fatal("event failure ignored")
+	}
+	for _, table := range []string{"music_album_candidates", "music_album_overrides"} {
+		if h.countRows(t, "SELECT count(*) FROM "+table) != 0 {
+			t.Fatalf("%s escaped rollback", table)
+		}
+	}
+	h.exec(t, `DROP TRIGGER fail_album_event`)
+	negative := catalog.AlbumCandidate{
+		AlbumEvidence: a.AlbumEvidence, MetadataVersion: 1, SourceKind: "exact_recording",
+		Resolution: "unresolved", AuthoritativeNegative: true, Provenance: "no releases",
+	}
+	other := a
+	other.Position++
+	// Equal bytes from a different source must remain independently filterable.
+	h.exec(t, `INSERT INTO assets(id,edition_id,source_class,blob_hash,role,created_at,updated_at)
+		SELECT 'second',edition_id,'vault',blob_hash,role,created_at,updated_at FROM assets WHERE id=?`, a.SourceAssetID)
+	second := a
+	second.SourceAssetID = "second"
+	want := []catalog.AlbumCandidate{a, other, negative, second}
+	for range 2 {
+		for _, candidate := range want {
+			mustDo(t, h.cat.InsertAlbumCandidate(ctx, candidate))
+		}
+	}
+	got, err := h.cat.AlbumCandidates(ctx, a.WorkID)
+	mustDo(t, err)
+	if len(got) != len(want) || h.eventCount(t)-before != len(want) {
+		t.Fatalf("got %d rows and %d events", len(got), h.eventCount(t)-before)
+	}
+	for _, candidate := range want {
+		if !slices.Contains(got, candidate) {
+			t.Fatalf("missing %+v in %+v", candidate, got)
+		}
+	}
+}
+
+func TestAlbumOverrideRevisions(t *testing.T) {
+	t.Parallel()
+	h, a := albumFixture(t)
+	ctx := t.Context()
+	e := a.AlbumEvidence
+	before := h.eventCount(t)
+	check := func(revision int64, cleared bool, display catalog.AlbumDisplay) {
+		t.Helper()
+		got, err := h.cat.AlbumOverride(ctx, e.WorkID)
+		mustDo(t, err)
+		if got.Revision != revision || got.Cleared != cleared || !reflect.DeepEqual(got.AlbumDisplay, display) ||
+			(revision > 0 && (got.AlbumEvidence != e || got.SourceKind != "manual")) {
+			t.Fatalf("override at revision %d: %+v", revision, got)
+		}
+	}
+	empty := catalog.AlbumDisplay{}
+	check(0, true, empty)
+	mustDo(t, h.cat.ClearAlbumOverride(ctx, e, 0))
+	d := catalog.AlbumDisplay{AlbumName: &a.AlbumName, Year: &a.Year}
+	mustDo(t, h.cat.SetAlbumOverride(ctx, e, 0, d))
+	mustDo(t, h.cat.SetAlbumOverride(ctx, e, 1, d))
+	mustDo(t, h.cat.InsertAlbumCandidate(ctx, a))
+	check(1, false, d)
+	if err := h.cat.ClearAlbumOverride(ctx, e, 0); !errors.Is(err, catalog.ErrAlbumRevision) {
+		t.Fatalf("stale clear: %v", err)
+	}
+	mustDo(t, h.cat.SetAlbumOverride(ctx, e, 1, empty))
+	check(2, false, empty)
+	mustDo(t, h.cat.ClearAlbumOverride(ctx, e, 2))
+	mustDo(t, h.cat.ClearAlbumOverride(ctx, e, 3))
+	if err := h.cat.SetAlbumOverride(ctx, e, 2, d); !errors.Is(err, catalog.ErrAlbumRevision) {
+		t.Fatalf("stale set: %v", err)
+	}
+	check(3, true, empty)
+	mustDo(t, h.cat.SetAlbumOverride(ctx, e, 3, d))
+	check(4, false, d)
+	if n := h.eventCount(t) - before; n != 5 {
+		t.Fatalf("got %d events, want four edits and one candidate", n)
+	}
+}
+
+func TestAlbumEvidenceMustStillMatch(t *testing.T) {
+	t.Parallel()
+	h, a := albumFixture(t)
+	ctx := t.Context()
+	mustDo(t, h.cat.InsertAlbumCandidate(ctx, a))
+	mustDo(t, h.cat.SetAlbumOverride(ctx, a.AlbumEvidence, 0, catalog.AlbumDisplay{Year: &a.Year}))
+	reject := func(stale catalog.AlbumCandidate) {
+		t.Helper()
+		before := h.eventCount(t)
+		for _, err := range []error{
+			h.cat.InsertAlbumCandidate(ctx, stale),
+			h.cat.SetAlbumOverride(ctx, stale.AlbumEvidence, 1, catalog.AlbumDisplay{}),
+			h.cat.ClearAlbumOverride(ctx, stale.AlbumEvidence, 1),
+		} {
+			if !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("stale evidence: %v", err)
+			}
+		}
+		if h.eventCount(t) != before {
+			t.Fatal("stale evidence emitted an event")
+		}
+	}
+	wrong := a
+	wrong.SourceAssetID = "other"
+	reject(wrong)
+	h.exec(t, `UPDATE editions SET edition_key='first' WHERE work_id='w1'`)
+	h.seedSatisfying(t, hashOf('b'), 1080, "web-dl")
+	mustDo(t, h.cat.RecordMusicMetadataMatch(ctx, "w1", "a-"+hashOf('b'), hashOf('b')))
+	reject(a) // The old primary still exists, but its match has been superseded.
+	h.exec(t, `UPDATE assets SET blob_hash=? WHERE id=?`, a.MatchedDigest, "a-"+hashOf('b'))
+	wrong.MatchedDigest, wrong.SourceAssetID = hashOf('b'), "a-"+hashOf('b')
+	reject(wrong)
+}
+
+func TestAlbumCoverReferencesAndDeletion(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"local", "replicated"} {
+		t.Run(mode, func(t *testing.T) {
+			h, a := albumFixture(t)
+			ctx := t.Context()
+			a.CoverHash = hashOf('c')
+			h.seedBlobs(t, a.CoverHash)
+			d := catalog.AlbumDisplay{CoverHash: &a.CoverHash}
+			mustDo(t, h.cat.InsertAlbumCandidate(ctx, a))
+			mustDo(t, h.cat.SetAlbumOverride(ctx, a.AlbumEvidence, 0, d))
+			got, err := h.cat.AlbumOverride(ctx, a.WorkID)
+			mustDo(t, err)
+			if got.CoverHash == nil || *got.CoverHash != a.CoverHash {
+				t.Fatalf("override cover: %+v", got)
+			}
+			if got := h.releaseOf(t, a.CoverHash).References; got != 2 {
+				t.Fatalf("shared cover references %d", got)
+			}
+			mustDo(t, h.cat.ClearAlbumOverride(ctx, a.AlbumEvidence, 1))
+			if got := h.releaseOf(t, a.CoverHash).References; got != 1 {
+				t.Fatalf("references after clear %d", got)
+			}
+			mustDo(t, h.cat.SetAlbumOverride(ctx, a.AlbumEvidence, 2, d))
+			if mode == "local" {
+				h.exec(t, `DELETE FROM works WHERE id='w1'`)
+			} else {
+				store, err := catalogtomb.New(catalogtomb.Options{Writer: h.db.Writer(), Reader: h.db.Reader()})
+				mustDo(t, err)
+				_, key, err := ed25519.GenerateKey(nil)
+				mustDo(t, err)
+				op, err := catalogop.Sign(key, catalogop.OpDelete, "music", recordingKey, nil, time.Unix(1700000000, 0).UTC())
+				mustDo(t, err)
+				mustDo(t, store.RecordOps(ctx, []string{op}))
+			}
+			for _, table := range []string{"music_album_candidates", "music_album_overrides"} {
+				if h.countRows(t, "SELECT count(*) FROM "+table) != 0 {
+					t.Fatalf("%s survived deletion", table)
+				}
+			}
+			if got := h.releaseOf(t, a.CoverHash).References; got != 0 {
+				t.Fatalf("references after deletion %d", got)
+			}
+			// Once both references are gone, normal release intent can resume.
+			self := h.seedRemotePeer(t)
+			mustDo(t, h.placements.PinPlacement(ctx, a.CoverHash, self))
+			mustDo(t, h.placements.UnpinPlacement(ctx, a.CoverHash, self))
+			if h.releaseOf(t, a.CoverHash).ReleasedAt.IsZero() {
+				t.Fatal("orphaned cover still protected")
+			}
+		})
+	}
+}
+
+func TestAlbumBackfillProgress(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := t.Context()
+	advance := func(id string, done, wantChanged bool) error {
+		t.Helper()
+		var event events.Event
+		var changed bool
+		err := h.db.InTx(ctx, func(tx *sql.Tx) error {
+			var err error
+			event, changed, err = h.cat.AdvanceAlbumBackfillTx(ctx, tx, catalog.AlbumBackfillCursor{
+				MetadataVersion: 1, AfterWorkID: id, Completed: done,
+			})
+			return err
+		})
+		if changed != wantChanged {
+			t.Fatalf("advance(%q, %t): changed=%t, want %t (err=%v)", id, done, changed, wantChanged, err)
+		}
+		if err == nil && changed {
+			h.events.Publish(event)
+		}
+		return err
+	}
+	mustDo(t, advance("a", false, true))
+	mustDo(t, advance("b", false, true))
+	mustDo(t, advance("b", false, false))
+	mustDo(t, advance("a", true, false))
+	if n := h.eventsOf(t, events.TypeAlbumBackfillAdvanced); n != 2 {
+		t.Fatalf("progress events = %d, want 2", n)
+	}
+	h.exec(t, `CREATE TRIGGER fail_cursor_event BEFORE INSERT ON events BEGIN SELECT raise(ABORT,'event failure'); END`)
+	if advance("b", true, false) == nil {
+		t.Fatal("completion ignored event failure")
+	}
+	h.exec(t, `DROP TRIGGER fail_cursor_event`)
+	got, err := h.cat.AlbumBackfill(ctx, 1)
+	mustDo(t, err)
+	if got.AfterWorkID != "b" || got.Completed {
+		t.Fatalf("resume: %+v", got)
+	}
+	mustDo(t, advance("b", true, true))
+	mustDo(t, advance("b", true, false))
+	mustDo(t, advance("c", false, false))
+	if n := h.eventsOf(t, events.TypeAlbumBackfillAdvanced); n != 3 {
+		t.Fatalf("events after completion = %d, want 3", n)
+	}
+	got, err = h.cat.AlbumBackfill(ctx, 1)
+	mustDo(t, err)
+	if got.AfterWorkID != "b" || !got.Completed {
+		t.Fatalf("completed: %+v", got)
+	}
+	got, err = h.cat.AlbumBackfill(ctx, 2)
+	mustDo(t, err)
+	if got != (catalog.AlbumBackfillCursor{MetadataVersion: 2}) {
+		t.Fatalf("new version: %+v", got)
+	}
+}
+
+func TestMusicAlbumNeverSatisfiesWants(t *testing.T) {
+	t.Parallel()
+	h, r := albumFixture(t)
+	ctx := t.Context()
+	h.setProfile(t, gate1080)
+	h.exec(t, `INSERT INTO works(id,content_type,work_key,title,sort_title,year,attributes,created_at,updated_at)
+		VALUES ('full','music','music:artist:album:2000','Album','album',2000,'{"artist":"Artist"}',?,?)`, stamp, stamp)
+	h.exec(t, `INSERT INTO desired_items(id,scope,work_id,quality_profile_id,monitor,reason,created_at,updated_at)
+		VALUES ('album-want','work','full','q1',1,'',?,?)`, stamp, stamp)
+	mustDo(t, h.cat.InsertAlbumCandidate(ctx, r))
+	// Leave the candidate in place but withdraw the independent match evidence.
+	h.exec(t, `UPDATE works SET attributes=json_remove(attributes,'$.metadata_matched_blob','$.match_method') WHERE id='w1'`)
+	for _, want := range []string{h.want, "album-want"} {
+		if _, err := h.cat.StartAcquisition(ctx, want); err != nil {
+			t.Fatal(err)
+		}
+		got, err := h.cat.ReconcileDesired(ctx, want)
+		if err != nil || got.Content.Satisfaction == acquisition.SatisfactionSatisfied {
+			t.Fatalf("album supplied evidence for %s: %+v, %v", want, got.Content, err)
+		}
+	}
+	mustDo(t, h.cat.RecordMusicMetadataMatch(ctx, "w1", "a-"+r.MatchedDigest, r.MatchedDigest))
+	for _, want := range []string{h.want, "album-want"} {
+		got, err := h.cat.ReconcileDesired(ctx, want)
+		if err != nil || (got.Content.Satisfaction == acquisition.SatisfactionSatisfied) != (want == h.want) {
+			t.Fatalf("after match %s: %+v, %v", want, got.Content, err)
+		}
 	}
 }

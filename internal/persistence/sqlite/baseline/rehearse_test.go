@@ -59,14 +59,14 @@ func TestRehearseAdoptsACopyAndLeavesTheSourceAlone(t *testing.T) {
 	if !b.FingerprintMatches || !b.OwnedMatches {
 		t.Errorf("before: fingerprints %s / %s did not match", b.Fingerprint, b.OwnedFingerprint)
 	}
-	if b.LegacyApplied.Count != 77 || b.LegacyApplied.Max != 81 ||
+	if b.LegacyApplied.Count != 78 || b.LegacyApplied.Max != 82 ||
 		len(b.LegacyApplied.Missing)+len(b.LegacyApplied.Extra)+len(b.LegacyApplied.RolledBack) > 0 {
 		t.Errorf("legacy applied: %+v", b.LegacyApplied)
 	}
 	if !slices.Equal(b.IntegrityCheck, []string{"ok"}) || b.ForeignKeyViolations != 0 || b.AutoVacuum != 2 {
 		t.Errorf("integrity %v, fk %d, auto_vacuum %d", b.IntegrityCheck, b.ForeignKeyViolations, b.AutoVacuum)
 	}
-	wantRows := map[string]int64{"assets": 0, "scanned_files": 0, "derived_thumbnails": 0, "derived_thumbnails_ready": 0, "quality_profiles": 1}
+	wantRows := map[string]int64{"assets": 0, "scanned_files": 0, "derived_thumbnails": 0, "derived_thumbnails_ready": 0, "music_album_candidates": 0, "music_album_overrides": 0, "quality_profiles": 1}
 	if !maps.Equal(b.MediaRows, wantRows) || len(b.Unavailable) != 0 {
 		t.Errorf("media rows %v (unavailable %q), want %v", b.MediaRows, b.Unavailable, wantRows)
 	}
@@ -87,6 +87,30 @@ func TestRehearseAdoptsACopyAndLeavesTheSourceAlone(t *testing.T) {
 	}
 	if strings.Contains(string(out), filepath.Dir(src)) {
 		t.Errorf("the report names the source's directory: %s", out)
+	}
+}
+
+func TestRehearseLegacy81(t *testing.T) {
+	ctx := t.Context()
+	db := testdb.Migrated(t)
+	if err := sqlite.MigrateDown(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	mustExec(t, db.Writer(), `VACUUM INTO ?`, path)
+	r, err := baseline.Rehearse(ctx, path, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() || r.Before.LegacyApplied.Count != 77 || r.Before.LegacyApplied.Max != 81 ||
+		r.Before.Fingerprint != "17489f6ab47422f4642ec3b3381b5b612aff9ce5cf2ef89cc501393911e080e8" {
+		t.Fatalf("legacy 81 rehearsal: %+v", r)
+	}
+
+	// An applied row alone cannot turn the schema at the cut into head 82.
+	mustExec(t, db.Writer(), `INSERT INTO goose_db_version (version_id, is_applied) VALUES (82, 1)`)
+	if _, err := baseline.Adopt(ctx, db); !errors.Is(err, baseline.ErrNotAdoptable) {
+		t.Fatalf("schema 81 claiming version 82: %v", err)
 	}
 }
 
@@ -153,10 +177,10 @@ func TestInformationalCountsFailOnACancelledContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	present := []string{"assets", "derived_thumbnails", "jobs", "quality_profiles", "scanned_files"}
+	present := []string{"assets", "derived_thumbnails", "jobs", "music_album_candidates", "music_album_overrides", "quality_profiles", "scanned_files"}
 
 	b, err := baseline.CountInformational(t.Context(), db.Reader(), present)
-	if err != nil || len(b.Unavailable) != 0 || len(b.MediaRows) != 5 || len(b.Jobs) != 1 {
+	if err != nil || len(b.Unavailable) != 0 || len(b.MediaRows) != 7 || len(b.Jobs) != 1 {
 		t.Fatalf("live context: %+v, %v", b, err)
 	}
 
@@ -280,9 +304,9 @@ func TestReportOKRequiresEveryRow(t *testing.T) {
 	for name, mutate := range map[string]func(*baseline.Report){
 		"source changed":          func(r *baseline.Report) { r.Source.Untouched = false },
 		"copy differs":            func(r *baseline.Report) { r.Source.CopyMatches = false },
-		"legacy version missing":  func(r *baseline.Report) { r.Before.LegacyApplied.Missing = []int64{81} },
-		"legacy version extra":    func(r *baseline.Report) { r.Before.LegacyApplied.Extra = []int64{82} },
-		"legacy rolled back":      func(r *baseline.Report) { r.Before.LegacyApplied.RolledBack = []int64{81} },
+		"legacy version missing":  func(r *baseline.Report) { r.Before.LegacyApplied.Missing = []int64{82} },
+		"legacy version extra":    func(r *baseline.Report) { r.Before.LegacyApplied.Extra = []int64{83} },
+		"legacy rolled back":      func(r *baseline.Report) { r.Before.LegacyApplied.RolledBack = []int64{82} },
 		"whole fingerprint":       func(r *baseline.Report) { r.Before.FingerprintMatches = false },
 		"owned fingerprint":       func(r *baseline.Report) { r.Before.OwnedMatches = false },
 		"integrity_check":         func(r *baseline.Report) { r.Before.IntegrityCheck = []string{"row 1 missing from index"} },
