@@ -126,3 +126,4 @@ An ADR that merely describes the code is not worth having.
 | [0130](0130-comic-issue-requests-are-explicit-and-local.md) | Comic issue requests are explicit and local | Proposed |
 | [0131](0131-schema-ownership-is-split-into-chains-and-adopted-by-stamping.md) | Schema ownership is split into chains, and an existing database is adopted by stamping | Accepted |
 | [0132](0132-guest-casting-is-opt-in-per-renderer.md) | Guest casting is opt-in per renderer | Proposed |
+| [0133](0133-light-albums-group-held-recordings-for-browsing.md) | Light albums group held recordings for browsing | Proposed |
