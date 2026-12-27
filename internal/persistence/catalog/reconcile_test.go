@@ -680,6 +680,66 @@ func TestMusicAlbumValidatesStoredTrackList(t *testing.T) {
 	}
 }
 
+func TestMusicAlbumIncompleteTrackList(t *testing.T) {
+	t.Parallel()
+	h, first := albumFixture(t)
+	ctx := t.Context()
+	seedSecondRecording(t, h, first.MatchedDigest)
+	first.Album.TracksComplete = false
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, first))
+
+	second := first
+	second.WorkID = "w2"
+	before := h.eventCount(t)
+	for _, tracks := range [][]catalog.MusicAlbumTrack{first.Album.Tracks, nil} {
+		second.Album.Tracks = tracks
+		if err := h.cat.RecordMusicAlbum(ctx, second); err == nil {
+			t.Fatal("claimed a known position on an incomplete list")
+		}
+		if _, err := h.cat.RecordingAlbum(ctx, second.WorkID); !errors.Is(err, sql.ErrNoRows) || h.eventCount(t) != before {
+			t.Fatalf("conflicting association escaped rollback: %v", err)
+		}
+	}
+	second.Disc = 1 // Listed position without a recording ID.
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, second))
+	second.Position = 2 // Unlisted position.
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, second))
+	got, err := h.cat.RecordingAlbum(ctx, second.WorkID)
+	if err != nil || got.Position != 2 || got.Album.TracksComplete || len(got.Album.Tracks) != 2 {
+		t.Fatalf("incomplete list: %+v, %v", got, err)
+	}
+}
+
+func TestMusicAlbumSharedReleaseReplay(t *testing.T) {
+	t.Parallel()
+	h, first := albumFixture(t)
+	ctx := t.Context()
+	seedSecondRecording(t, h, first.MatchedDigest)
+	h.seedBlobs(t, hashOf('b'), hashOf('c'))
+	first.Album.CoverHash, first.Album.CoverSource = hashOf('b'), "embedded"
+	first.Album.Tracks[1].RecordingID = "44444444-4444-4444-8444-444444444444"
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, first))
+	second := first
+	second.WorkID, second.Disc, second.MetadataVersion = "w2", 1, 2
+	second.Album.CoverHash, second.Album.Year = hashOf('c'), 2001
+	mustDo(t, h.cat.RecordMusicAlbum(ctx, second))
+
+	for _, remove := range []bool{false, true} {
+		if remove {
+			mustDo(t, h.cat.RemoveMusicAlbum(ctx, second.WorkID, second.MatchedDigest))
+		}
+		before := h.eventCount(t)
+		mustDo(t, h.cat.RecordMusicAlbum(ctx, first))
+		got, err := h.cat.RecordingAlbum(ctx, first.WorkID)
+		if err != nil || got.MetadataVersion != 1 || got.Album.Year != second.Album.Year || got.Album.CoverHash != second.Album.CoverHash {
+			t.Fatalf("replay regressed shared metadata: %+v, %v", got, err)
+		}
+		if h.eventCount(t) != before || refCount(t, h, hashOf('b')) != 0 || refCount(t, h, hashOf('c')) != 1 {
+			t.Fatal("replay emitted an event or changed cover references")
+		}
+	}
+}
+
 func TestMusicAlbumSharedReleaseRefresh(t *testing.T) {
 	t.Parallel()
 	h, r := albumFixture(t)

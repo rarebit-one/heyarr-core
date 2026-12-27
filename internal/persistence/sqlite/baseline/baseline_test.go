@@ -24,7 +24,7 @@ import (
 // legacyHead is every object of a database the legacy chain brought to
 // version 82.
 const (
-	legacyHeadFingerprint = "7c3235f7f384c8cbb8a0ebde9f43b3971dd49209649c1554eaddcb4c8e5a522e"
+	legacyHeadFingerprint = "2b44cf9bb0f856c19ba16fc4fe5b280e21726012c4ccdf8afba80ff858c1f9f3"
 	ownedFingerprint      = "70d4032d7cd61599b27135ccb0950de74084a6810c276a1faa338e6a285a67cd"
 	fabricFingerprint     = "cad2c770970b19aa90d0514706ff7a43d0ad974a2c885cc03325a16345ec760e"
 	personalFingerprint   = "fc57f99a3671f1cc935bb67573661df86ad3500f46e423a4c48a5c7c2464fb31"

@@ -21,7 +21,7 @@ import (
 const (
 	// LegacyHeadFingerprint is every object of a database the legacy chain
 	// brought to the head LegacyAdoptable names.
-	LegacyHeadFingerprint = "7c3235f7f384c8cbb8a0ebde9f43b3971dd49209649c1554eaddcb4c8e5a522e"
+	LegacyHeadFingerprint = "2b44cf9bb0f856c19ba16fc4fe5b280e21726012c4ccdf8afba80ff858c1f9f3"
 	// OwnedFingerprint is the fabric and personal chains' tables and indexes.
 	OwnedFingerprint = "70d4032d7cd61599b27135ccb0950de74084a6810c276a1faa338e6a285a67cd"
 )

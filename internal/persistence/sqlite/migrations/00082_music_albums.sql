@@ -10,6 +10,7 @@ CREATE TABLE music_albums (
     cover_hash TEXT REFERENCES blobs(hash),
     cover_source TEXT,
     tracks_complete INTEGER NOT NULL CHECK (tracks_complete IN (0, 1)),
+    metadata_version INTEGER NOT NULL DEFAULT 1 CHECK (metadata_version > 0),
     CHECK ((release_id IS NULL) = (provisional_key IS NOT NULL)),
     CHECK (tracks_complete = 0 OR release_id IS NOT NULL),
     CHECK ((cover_hash IS NULL) = (cover_source IS NULL))

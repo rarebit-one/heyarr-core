@@ -199,7 +199,7 @@ func (c *Catalog) writeMusicAlbum(ctx context.Context, r RecordingAlbum, pin boo
 		if (r.Resolution == "resolved") != (r.Album.ReleaseID != "") || r.Album.TracksComplete && len(r.Album.Tracks) == 0 {
 			return false, errors.New("catalog: inconsistent album resolution or track list")
 		}
-		id, changed, err := storeMusicAlbum(ctx, tx, r.Album)
+		id, changed, err := storeMusicAlbum(ctx, tx, r.Album, r.MetadataVersion)
 		if err != nil {
 			return false, err
 		}
@@ -232,7 +232,9 @@ func checkAlbumAssociations(ctx context.Context, tx *sql.Tx, id string) error {
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM music_recording_albums r JOIN works w ON w.id=r.work_id
 		JOIN music_albums a ON a.id=r.album_id
-		WHERE r.album_id=? AND (a.tracks_complete OR r.pinned_release_id IS NOT NULL)
+		WHERE r.album_id=? AND (a.tracks_complete OR r.pinned_release_id IS NOT NULL
+			OR EXISTS (SELECT 1 FROM music_album_tracks t
+				WHERE t.album_id=r.album_id AND t.disc=r.disc AND t.position=r.position))
 		AND ((r.pinned_release_id IS NOT NULL AND a.release_id IS NOT r.pinned_release_id)
 		OR NOT EXISTS (
 			SELECT 1 FROM music_album_tracks t WHERE t.album_id=r.album_id
@@ -254,7 +256,7 @@ func albumTagKey(a MusicAlbum) string {
 	return fmt.Sprintf("%q/%q/%d", normalize(a.AlbumArtist), normalize(a.Title), a.Year)
 }
 
-func storeMusicAlbum(ctx context.Context, tx *sql.Tx, a MusicAlbum) (string, bool, error) {
+func storeMusicAlbum(ctx context.Context, tx *sql.Tx, a MusicAlbum, version int) (string, bool, error) {
 	if a.Title == "" {
 		if a.ReleaseID != "" || a.CoverHash != "" || len(a.Tracks) > 0 {
 			return "", false, errors.New("catalog: album metadata without title")
@@ -265,16 +267,17 @@ func storeMusicAlbum(ctx context.Context, tx *sql.Tx, a MusicAlbum) (string, boo
 	if a.ReleaseID == "" {
 		key = albumTagKey(a)
 	}
-	a.Tracks = slices.Clone(a.Tracks)
-	slices.SortFunc(a.Tracks, func(x, y MusicAlbumTrack) int {
-		return cmp.Or(cmp.Compare(x.Disc, y.Disc), cmp.Compare(x.Position, y.Position))
-	})
-	err := tx.QueryRowContext(ctx, `SELECT id FROM music_albums WHERE release_id=? OR provisional_key=?`, nullString(a.ReleaseID), nullString(key)).Scan(&a.ID)
+	var storedVersion int
+	err := tx.QueryRowContext(ctx, `SELECT id,metadata_version FROM music_albums WHERE release_id=? OR provisional_key=?`,
+		nullString(a.ReleaseID), nullString(key)).Scan(&a.ID, &storedVersion)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		a.ID = uuid.Must(uuid.NewV7()).String()
 	case err != nil:
 		return "", false, err
+	case version < storedVersion:
+		// An older choice can still join the album, but cannot rewrite it.
+		return a.ID, false, nil
 	default:
 		old, err := readMusicAlbum(ctx, tx, a.ID)
 		if err != nil {
@@ -287,20 +290,30 @@ func storeMusicAlbum(ctx context.Context, tx *sql.Tx, a MusicAlbum) (string, boo
 		// An incomplete lookup cannot erase a known list or cached art.
 		if old.TracksComplete && !a.TracksComplete {
 			a.Tracks, a.TracksComplete = old.Tracks, true
+		} else {
+			a.Tracks = slices.Clone(a.Tracks)
+			if !a.TracksComplete {
+				a.Tracks = mergePartialTracks(old.Tracks, a.Tracks)
+			}
+			slices.SortFunc(a.Tracks, func(x, y MusicAlbumTrack) int {
+				return cmp.Or(cmp.Compare(x.Disc, y.Disc), cmp.Compare(x.Position, y.Position))
+			})
 		}
-		if a.CoverHash == "" || old.CoverSource == "embedded" && a.CoverSource != "embedded" {
+		// At equal versions keep the first cover of the same provenance.
+		if a.CoverHash == "" || old.CoverSource == "embedded" && a.CoverSource != "embedded" ||
+			version == storedVersion && old.CoverSource == a.CoverSource {
 			a.CoverHash, a.CoverSource = old.CoverHash, old.CoverSource
 		}
-		if old.Title == a.Title && old.AlbumArtist == a.AlbumArtist && old.Year == a.Year && old.CoverHash == a.CoverHash &&
+		if version == storedVersion && old.Title == a.Title && old.AlbumArtist == a.AlbumArtist && old.Year == a.Year && old.CoverHash == a.CoverHash &&
 			old.CoverSource == a.CoverSource && old.TracksComplete == a.TracksComplete && slices.Equal(old.Tracks, a.Tracks) {
 			return a.ID, false, nil
 		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO music_albums
-		(id,release_id,provisional_key,title,album_artist,year,cover_hash,cover_source,tracks_complete)
-		VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,album_artist=excluded.album_artist,
+		(id,release_id,provisional_key,title,album_artist,year,cover_hash,cover_source,tracks_complete,metadata_version)
+		VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET metadata_version=excluded.metadata_version,title=excluded.title,album_artist=excluded.album_artist,
 		year=excluded.year,cover_hash=excluded.cover_hash,cover_source=excluded.cover_source,tracks_complete=excluded.tracks_complete`,
-		a.ID, nullString(a.ReleaseID), nullString(key), a.Title, a.AlbumArtist, nullYear(a.Year), nullString(a.CoverHash), nullString(a.CoverSource), a.TracksComplete)
+		a.ID, nullString(a.ReleaseID), nullString(key), a.Title, a.AlbumArtist, nullYear(a.Year), nullString(a.CoverHash), nullString(a.CoverSource), a.TracksComplete, version)
 	if err != nil {
 		return "", false, err
 	}
@@ -315,4 +328,23 @@ func storeMusicAlbum(ctx context.Context, tx *sql.Tx, a MusicAlbum) (string, boo
 		}
 	}
 	return a.ID, true, nil
+}
+
+// A partial lookup supplies no evidence against omitted positions or IDs.
+func mergePartialTracks(old, incoming []MusicAlbumTrack) []MusicAlbumTrack {
+	remaining := make(map[[2]int]MusicAlbumTrack, len(old))
+	for _, track := range old {
+		remaining[[2]int{track.Disc, track.Position}] = track
+	}
+	for i, track := range incoming {
+		key := [2]int{track.Disc, track.Position}
+		if track.RecordingID == "" {
+			incoming[i].RecordingID = remaining[key].RecordingID
+		}
+		delete(remaining, key)
+	}
+	for _, track := range remaining {
+		incoming = append(incoming, track)
+	}
+	return incoming
 }
