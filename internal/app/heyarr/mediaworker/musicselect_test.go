@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/domain/acquisition"
 	"github.com/rarebit-one/heyarr-core/internal/domain/ingest"
+	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 )
@@ -56,6 +58,8 @@ func TestSelectMusicArtifactChoosesUniqueTaggedFile(t *testing.T) {
 		t.Fatalf("source replacement was not rejected: %v", err)
 	}
 }
+
+const killedProbe = "#!/bin/sh\nkill -KILL $$\n"
 
 func TestRecordingRequestSearchAndPackIngest(t *testing.T) {
 	h := newIngestHarness(t)
@@ -102,6 +106,19 @@ func TestRecordingRequestSearchAndPackIngest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("killed probe leaves release retryable", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "ffprobe"), []byte(killedProbe), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir)
+		if err := h.ingest(t); !errors.Is(err, jobs.ErrTransient) || !strings.Contains(err.Error(), syscall.SIGKILL.String()) {
+			t.Fatalf("expected transient probe failure, got %v", err)
+		}
+		if blocked, err := h.cat.BlockedFor(t.Context(), h.want); err != nil || len(blocked) != 0 {
+			t.Fatalf("blocked releases after probe failure: %v, err %v", blocked, err)
+		}
+	})
 	if err := h.ingest(t); err != nil {
 		t.Fatal(err)
 	}
@@ -180,6 +197,13 @@ printf '%s' '{"format":{"tags":{"artist":"Van Halen","title":"Jump"}}}'
 	_, _, err = inspectMusicMetadata(context.Background(), t.TempDir(), path)
 	if !errors.Is(err, errMusicMatch) {
 		t.Fatalf("bad audio should be inconclusive: %v", err)
+	}
+	if err := os.WriteFile(probe, []byte(killedProbe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = inspectMusicMetadata(context.Background(), t.TempDir(), path)
+	if err == nil || errors.Is(err, errMusicMatch) || !strings.Contains(err.Error(), syscall.SIGKILL.String()) {
+		t.Fatalf("expected retryable error naming SIGKILL, got %v", err)
 	}
 	if err := os.Remove(probe); err != nil {
 		t.Fatal(err)

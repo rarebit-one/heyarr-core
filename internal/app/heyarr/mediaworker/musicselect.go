@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/domain/identification"
@@ -72,6 +73,9 @@ func inspectMusicMetadata(ctx context.Context, stagingDir, path string) (string,
 		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
+			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+				return "", nil, fmt.Errorf("ffprobe terminated by signal: %s", status.Signal())
+			}
 			return "", nil, fmt.Errorf("%w: unreadable audio metadata", errMusicMatch)
 		}
 		return "", nil, fmt.Errorf("running ffprobe: %w", err)
