@@ -4,7 +4,7 @@ go 1.26.9
 
 require (
 	github.com/rarebit-one/void-which-binds-go v0.28.1
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
