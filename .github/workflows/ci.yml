@@ -108,7 +108,7 @@ jobs:
       # Pinned, not `latest`: a new golangci-lint release can add or tighten
       # checks and turn main red with no change here. Bump it deliberately,
       # together with whatever .golangci.yml needs, after a clean local run.
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with: { version: v2.13.2 }
       # The shared fabric module (fabric/, #757) is its own module: `./...`
       # above stops at its go.mod, and it has its own .golangci.yml (whose
@@ -118,7 +118,7 @@ jobs:
         working-directory: fabric
         run: go vet ./...
       - name: golangci-lint (fabric module)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with: { version: v2.13.2, working-directory: fabric }
       # A function that nothing calls, not even a test, is a claim with no
       # evidence behind it (#613 removed the backlog). deadcode is pinned in the
