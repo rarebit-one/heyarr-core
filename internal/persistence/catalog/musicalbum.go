@@ -37,12 +37,29 @@ type AlbumCandidate struct {
 // InsertAlbumCandidate derives the replay key from the complete typed result.
 // The fixed field order includes source identity, even for identical displays.
 func (c *Catalog) InsertAlbumCandidate(ctx context.Context, a AlbumCandidate) error {
+	return c.insertAlbumCandidate(ctx, a, nil)
+}
+
+// InsertAlbumCandidateWithCover registers CAS bytes in the same transaction
+// as their first reference, without attaching a Work-wide artwork asset.
+func (c *Catalog) InsertAlbumCandidateWithCover(ctx context.Context, a AlbumCandidate, art FetchedArtwork) error {
+	a.CoverHash = art.BlobHash
+	return c.insertAlbumCandidate(ctx, a, &art)
+}
+
+func (c *Catalog) insertAlbumCandidate(ctx context.Context, a AlbumCandidate, art *FetchedArtwork) error {
 	data, err := json.Marshal(a)
 	if err != nil {
 		return err
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256(data))
 	return c.changeMusicAlbum(ctx, a.AlbumEvidence, func(tx *sql.Tx) (bool, error) {
+		if art != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO blobs(hash,size,mime,first_seen_at) VALUES(?,?,?,?) ON CONFLICT(hash) DO NOTHING`,
+				art.BlobHash, art.Size, art.MIME, c.clock.Now().UTC().Format(timestampFormat)); err != nil {
+				return false, err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO music_album_candidates
 			(work_id,matched_digest,metadata_version,result_key,source_asset_id,source_kind,
 			 album_name,album_artist,year,cover_hash,release_id,release_group_id,disc,position,

@@ -1,8 +1,11 @@
 package mediaworker
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +18,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/domain/ingest"
 	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
+	"github.com/rarebit-one/heyarr-core/internal/providers/musicbrainz"
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 )
 
@@ -62,6 +66,11 @@ func TestSelectMusicArtifactChoosesUniqueTaggedFile(t *testing.T) {
 const killedProbe = "#!/bin/sh\nkill -KILL $$\n"
 
 func TestRecordingRequestSearchAndPackIngest(t *testing.T) {
+	ingestMatchedRecording(t)
+}
+
+func ingestMatchedRecording(t *testing.T) (*ingestHarness, string) {
+	t.Helper()
 	h := newIngestHarness(t)
 	bin := t.TempDir()
 	script := `#!/bin/sh
@@ -135,6 +144,7 @@ func TestRecordingRequestSearchAndPackIngest(t *testing.T) {
 	if n := h.count(t, `SELECT count(*) FROM assets a JOIN editions e ON e.id=a.edition_id WHERE e.work_id='w1' AND a.role='primary'`); n != 1 {
 		t.Fatalf("pack exposed %d tracks", n)
 	}
+	return h, matched
 }
 
 func TestMusicIngestRefusesCorruptDeduplicatedBlob(t *testing.T) {
@@ -459,5 +469,225 @@ printf '%s' '{"format":{"tags":{"artist":"Van Halen","title":"Jump"}}}'
 	blocked, err := h.cat.BlockedKeys(ctx, h.want)
 	if err != nil || len(blocked) != 0 {
 		t.Fatalf("corruption blocked release: %v %v", blocked, err)
+	}
+}
+
+type albumTransport func(*http.Request) (*http.Response, error)
+
+func (f albumTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestAlbumResolution(t *testing.T) {
+	h, digest := ingestMatchedRecording(t)
+	ctx := t.Context()
+	const id = "11111111-1111-4111-8111-111111111111"
+	const first = "22222222-2222-4222-8222-222222222222"
+	const other = "33333333-3333-4333-8333-333333333333"
+	const group = "44444444-4444-4444-8444-444444444444"
+	const studio = `{"id":"` + first + `","title":"A","date":"2000","status":"Official","release-group":{"id":"` + group + `","primary-type":"Album"},"media":[{"position":2,"track-count":8,"tracks":[{"position":3}]}]}`
+	const tagged = `{"id":"` + other + `","title":"B","date":"2001","status":"Official","release-group":{"primary-type":"Album"}}`
+	const compilation = `{"id":"` + other + `","title":"B","date":"1990","release-group":{"primary-type":"Album","secondary-types":["Compilation"]}}`
+	store, err := cas.OpenFS(filepath.Join(filepath.Dir(h.downloads), "cas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func() jobs.Job {
+		j, err := h.queue.Claim(ctx, jobs.ClaimOptions{Owner: "test", Types: []string{catalog.AlbumJobType}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	job := claim()
+	var source string
+	if err := h.db.Reader().QueryRow("SELECT id FROM assets WHERE blob_hash=? AND role='primary'", digest).Scan(&source); err != nil {
+		t.Fatal(err)
+	}
+	ev := catalog.AlbumEvidence{WorkID: "w1", MatchedDigest: digest, SourceAssetID: source}
+	year := 2020
+	if err := h.cat.SetAlbumOverride(ctx, ev, 0, catalog.AlbumDisplay{Year: &year}); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, name), data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("ffprobe", []byte("#!/bin/sh\nprintf '%s' \"$PROBE\"\n"))
+	write("ffmpeg", []byte("#!/bin/sh\ncat \"$ART\"\n"))
+	t.Setenv("ART", filepath.Join(bin, "art"))
+	png := makePNG(t)
+	embedded, err := store.Put(ctx, bytes.NewReader(png))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedID := id
+	var response string
+	var failure error
+	var status, calls, slots int
+	// The limiter reads this clock once per slot. Advance past the
+	// interval so even repeated requests never sleep in the test.
+	client, err := musicbrainz.New(musicbrainz.Options{
+		Name: "test", Now: func() time.Time { slots++; return time.Unix(int64(slots)*2, 0) },
+		HTTPClient: &http.Client{Transport: albumTransport(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if !strings.HasSuffix(req.URL.Path, "/recording/"+expectedID) {
+				t.Errorf("unexpected path %s", req.URL.Path)
+			}
+			if failure != nil {
+				return nil, failure
+			}
+			return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": {"900"}}, Body: io.NopCloser(strings.NewReader(`{"id":"` + expectedID + `","releases":[` + response + `]}`))}, nil
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetcher := &scriptedFetcher{bodies: map[string]string{musicbrainz.RecordingAlbum{ID: first}.FrontCover().Reveal(): string(makeJPEG(t))}}
+	r := albumResolver{cat: h.cat, store: store, client: client, fetcher: fetcher}
+	// A second held Work enters through the backfill, using the same handler.
+	h.exec(t, `INSERT INTO works(id,content_type,work_key,title,sort_title,attributes,created_at,updated_at)
+ SELECT 'w2',content_type,?,title,sort_title,attributes,created_at,updated_at FROM works WHERE id='w1'`, "music-recording:"+group)
+	h.exec(t, `INSERT INTO editions(id,work_id,label,edition_type,language,attributes,created_at)
+ SELECT 'e2','w2',label,edition_type,language,attributes,created_at FROM editions WHERE work_id='w1'`)
+	h.exec(t, `INSERT INTO assets(id,edition_id,source_class,blob_hash,role,created_at,updated_at)
+ SELECT 'a2','e2',source_class,blob_hash,role,created_at,updated_at FROM assets WHERE id=?`, source)
+	if err := h.cat.BackfillAlbums(ctx); err != nil {
+		t.Fatal(err)
+	}
+	backfill := claim()
+	const tags = `{"album":"B","album_artist":"C","MUSICBRAINZ_ALBUMID":"` + other + `","date":"2002","track":"4/9","disc":"1"}`
+	const stream = `, "streams":[{"index":1,"disposition":{"attached_pic":1},"tags":{"comment":"Cover (front)"}}]`
+	for _, tc := range []struct {
+		name, metadata, streams, releases, want string
+		code                                    int
+		fail                                    error
+	}{
+		{"embedded", tags, stream, studio + "," + tagged, "embedded_cover=usable", 200, nil},
+		{"compilation", tags, stream, compilation + "," + studio, "tags=rejected", 200, nil},
+		{"malformed", "{}", stream, studio, "embedded_cover=malformed", 200, nil},
+		{"missing", "{}", "", studio, "embedded_cover=missing", 200, nil},
+		{"oversized", "{}", stream, studio, "embedded_cover=oversized", 200, nil},
+		{"miss", "{}", "", "", "lookup=miss", 200, nil},
+		{"error", "{}", "", "", "lookup=error", 503, nil},
+		{"timeout", "{}", "", "", "lookup=timeout", 200, context.DeadlineExceeded},
+		{"provisional", tags, stream, "", "embedded_cover=usable lookup=miss", 200, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := png
+			switch tc.name {
+			case "malformed":
+				data = []byte("invalid")
+			case "oversized":
+				data = bigPNG()
+			}
+			write("art", data)
+			t.Setenv("PROBE", `{"format":{"tags":`+tc.metadata+`}`+tc.streams+`}`)
+			response, status, failure = tc.releases, tc.code, tc.fail
+			fetcher.fetched = nil
+			run := func() error {
+				err := r.handle(ctx, job)
+				if errors.Is(err, jobs.ErrTransient) != (failure != nil || status != 200) || err != nil && !errors.Is(err, jobs.ErrTransient) {
+					t.Fatalf("handler: %v", err)
+				}
+				return err
+			}
+			_ = run()
+			before := h.count(t, "SELECT count(*) FROM events")
+			if tc.name == "compilation" {
+				response = studio + "," + compilation
+			}
+			jobErr := run()
+			if h.count(t, "SELECT count(*) FROM events") != before {
+				t.Fatal("duplicate event")
+			}
+			if tc.code == 503 {
+				if err := h.queue.Fail(ctx, job.ID, "test", jobErr); err != nil {
+					t.Fatal(err)
+				}
+				retry, err := h.queue.Get(ctx, job.ID)
+				if err != nil || retry.RunAfter.Before(job.RunAfter.Add(900*time.Second)) {
+					t.Fatalf("Retry-After ignored: %+v %v", retry, err)
+				}
+			}
+			rows, err := h.cat.AlbumCandidates(ctx, "w1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range rows {
+				if !strings.Contains(a.Provenance, tc.want) {
+					continue
+				}
+				if a.AlbumEvidence != ev || a.MetadataVersion != catalog.AlbumMetadataVersion {
+					t.Fatalf("evidence %+v", a)
+				}
+				switch tc.name {
+				case "provisional":
+					if a.SourceKind != "embedded" {
+						continue
+					}
+					if a.Resolution != "provisional" || a.CoverHash != embedded.Hash.String() || a.AlbumName != "B" {
+						t.Fatalf("provisional %+v", a)
+					}
+				case "embedded":
+					if a.SourceKind != "embedded" || a.AlbumName != "B" || a.Year != 2002 || a.ReleaseID != other || a.Position != 4 || a.TotalTracks != 9 || a.CoverHash != embedded.Hash.String() || len(fetcher.fetched) != 0 {
+						t.Fatalf("embedded %+v", a)
+					}
+				case "miss", "error", "timeout":
+					if a.Resolution != "unresolved" || a.AuthoritativeNegative != (tc.name == "miss") {
+						t.Fatalf("miss %+v", a)
+					}
+				default:
+					if a.SourceKind != "exact_recording" || a.AlbumName != "A" || a.Year != 2000 || a.ReleaseID != first || a.ReleaseGroupID != group || a.Disc != 2 || a.Position != 3 || a.TotalTracks != 8 || a.CoverHash == "" || a.CoverHash == embedded.Hash.String() {
+						t.Fatalf("lookup %+v", a)
+					}
+				}
+				return
+			}
+			t.Fatalf("missing %s in %+v", tc.want, rows)
+		})
+	}
+	o, err := h.cat.AlbumOverride(ctx, "w1")
+	if err != nil || o.Revision != 1 || o.Year == nil || *o.Year != year {
+		t.Fatalf("override %+v, %v", o, err)
+	}
+	if calls != slots {
+		t.Fatalf("match requests %d, limiter slots %d", calls, slots)
+	}
+	matchSlots := slots
+	expectedID = group
+	status = http.StatusOK
+	failure = nil
+	response = ""
+	if err := r.handle(ctx, backfill); err != nil {
+		t.Fatal(err)
+	}
+	if slots != matchSlots+1 || slots != calls {
+		t.Fatalf("requests %d, limiter slots %d", calls, slots)
+	}
+}
+
+func TestAlbumTieBreak(t *testing.T) {
+	a := musicbrainz.RecordingAlbum{ID: "a", Title: "A", Date: "2000", Studio: true}
+	b := a
+	b.ID = "b"
+	for _, rs := range [][]musicbrainz.RecordingAlbum{{a, b}, {b, a}} {
+		if got, _ := chooseAlbum(albumTags{}, rs); got != a {
+			t.Fatalf("tie %+v", got)
+		}
+	}
+	tags := parseAlbumTags(map[string]string{"ALBUM": "B", "album artist": "C"})
+	b.Title, b.Artist, b.Date = "B", "C", "2001"
+	if got, keep := chooseAlbum(tags, []musicbrainz.RecordingAlbum{a, b}); got != b || !keep {
+		t.Fatalf("album and artist %+v", got)
+	}
+	tags.compilation = true
+	if got, keep := chooseAlbum(tags, []musicbrainz.RecordingAlbum{b, a}); got != a || keep {
+		t.Fatalf("compilation flag %+v", got)
+	}
+	if got := checkAlbumArt(bigPNG()); got != "oversized" {
+		t.Fatalf("pixel guard: %s", got)
 	}
 }

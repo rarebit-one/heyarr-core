@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/providers/ratelimit"
 )
@@ -52,9 +54,10 @@ func Bearer(token string) Header { return Header{Key: "Authorization", Value: "B
 // Error is a non-200 answer, carrying the status so a caller (and a health
 // Check) can tell an auth failure from a throttle or an outage.
 type Error struct {
-	Service string
-	Op      string
-	Status  int
+	Service    string
+	Op         string
+	Status     int
+	RetryAfter string
 }
 
 func (e *Error) Error() string {
@@ -117,10 +120,19 @@ func (c Client) do(req *http.Request, op string, into any, headers []Header) err
 		return fmt.Errorf("%s: reading %s response: %w", c.Service, op, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &Error{Service: c.Service, Op: op, Status: resp.StatusCode}
+		return &Error{Service: c.Service, Op: op, Status: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
 	}
 	if err := json.Unmarshal(raw, into); err != nil {
 		return fmt.Errorf("%s: decoding %s response: %w", c.Service, op, err)
 	}
 	return nil
+}
+
+// RetryAt interprets both forms of Retry-After against the queue clock.
+func (e *Error) RetryAt(now time.Time) time.Time {
+	if seconds, err := strconv.ParseUint(e.RetryAfter, 10, 32); err == nil {
+		return now.Add(time.Duration(seconds) * time.Second)
+	}
+	at, _ := http.ParseTime(e.RetryAfter)
+	return at
 }

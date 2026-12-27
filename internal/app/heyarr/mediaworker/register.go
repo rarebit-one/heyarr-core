@@ -26,6 +26,7 @@ import (
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/sqlite"
 	"github.com/rarebit-one/heyarr-core/internal/providers"
+	"github.com/rarebit-one/heyarr-core/internal/providers/musicbrainz"
 	"github.com/rarebit-one/heyarr-core/internal/scanner"
 	"github.com/rarebit-one/heyarr-core/internal/worker"
 )
@@ -368,6 +369,13 @@ func registerProviderJobs(reg *worker.Registry, d workerDeps) {
 	// with no CapabilityEnrich provider never advertises it, so an enrich_work job
 	// stays PENDING AND VISIBLE rather than being claimed and failed (ADR-0025).
 	if d.providers.Has(providers.CapabilityEnrich) {
+		for _, provider := range d.providers.EnrichProviders() {
+			if client, ok := provider.(*musicbrainz.Client); ok {
+				resolver := albumResolver{cat: d.cat, store: d.store, client: client, fetcher: NewHTTPArtworkFetcher()}
+				reg.Register(catalog.AlbumJobType, worker.Registration{Handler: worker.HandlerFunc(resolver.handle), MaxConcurrent: 1, RequiredCapability: providers.CapabilityEnrich.JobCapability()})
+				break
+			}
+		}
 		d.log.Info("an enrich provider is available",
 			"providers", strings.Join(enrichProviderNames(d.providers), ", "))
 		reg.Register(acquisition.EnrichWorkJobType, worker.Registration{

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -595,6 +596,12 @@ func TestAlbumEvidenceMustStillMatch(t *testing.T) {
 	h.exec(t, `UPDATE editions SET edition_key='first' WHERE work_id='w1'`)
 	h.seedSatisfying(t, hashOf('b'), 1080, "web-dl")
 	mustDo(t, h.cat.RecordMusicMetadataMatch(ctx, "w1", "a-"+hashOf('b'), hashOf('b')))
+	if n := h.countRows(t, "SELECT count(*) FROM jobs WHERE type=?", catalog.AlbumJobType); n != 2 {
+		t.Fatalf("changed match left %d jobs", n)
+	}
+	if _, err := h.cat.AlbumRecordingID(ctx, a.AlbumEvidence); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("superseded job: %v", err)
+	}
 	reject(a) // The old primary still exists, but its match has been superseded.
 	h.exec(t, `UPDATE assets SET blob_hash=? WHERE id=?`, a.MatchedDigest, "a-"+hashOf('b'))
 	wrong.MatchedDigest, wrong.SourceAssetID = hashOf('b'), "a-"+hashOf('b')
@@ -740,5 +747,51 @@ func TestMusicAlbumNeverSatisfiesWants(t *testing.T) {
 		if err != nil || (got.Content.Satisfaction == acquisition.SatisfactionSatisfied) != (want == h.want) {
 			t.Fatalf("after match %s: %+v, %v", want, got.Content, err)
 		}
+	}
+}
+
+func TestAlbumBackfillBoundAndResume(t *testing.T) {
+	ctx := t.Context()
+	h, a := albumFixture(t)
+	for i := 1; i <= 33; i++ {
+		id := fmt.Sprintf("x%02d", i)
+		h.exec(t, `INSERT INTO works(id,content_type,work_key,title,sort_title,attributes,created_at,updated_at)
+ SELECT ?,content_type,?,title,sort_title,attributes,created_at,updated_at FROM works WHERE id='w1'`, id, fmt.Sprintf("music-recording:00000000-0000-4000-8000-%012d", i))
+		h.exec(t, `INSERT INTO editions(id,work_id,label,edition_type,language,attributes,created_at)
+ VALUES(?,?,'','web-dl','en','{}',?)`, id, id, stamp)
+		h.exec(t, `INSERT INTO assets(id,edition_id,source_class,blob_hash,role,created_at,updated_at)
+ VALUES(?,?,'managed',?,'primary',?,?)`, id, id, a.MatchedDigest, stamp, stamp)
+	}
+	check := func(after string, done bool, n int) {
+		t.Helper()
+		cursor, err := h.cat.AlbumBackfill(ctx, catalog.AlbumMetadataVersion)
+		if err != nil || cursor.AfterWorkID != after || cursor.Completed != done {
+			t.Fatalf("cursor %+v, %v", cursor, err)
+		}
+		if got := h.countRows(t, "SELECT count(*) FROM jobs WHERE type=?", catalog.AlbumJobType); got != n {
+			t.Fatalf("jobs %d, want %d", got, n)
+		}
+	}
+	// Interrupt the second batch after its inserts, before the cursor write.
+	h.exec(t, `CREATE TEMP TRIGGER stop_page BEFORE UPDATE ON music_album_backfill BEGIN SELECT RAISE(ABORT,'stop'); END`)
+	if h.cat.BackfillAlbums(ctx) == nil {
+		t.Fatal("expected interrupted batch")
+	}
+	check("x09", false, 10)
+	h.exec(t, `DROP TRIGGER stop_page`)
+	mustDo(t, h.cat.BackfillAlbums(ctx))
+	check("x29", false, 30)
+	mustDo(t, h.cat.BackfillAlbums(ctx))
+	check("x33", true, 34)
+	eventsBefore := h.countRows(t, "SELECT count(*) FROM events")
+	mustDo(t, h.cat.BackfillAlbums(ctx))
+	mustDo(t, h.cat.RecordMusicMetadataMatch(ctx, "w1", a.SourceAssetID, a.MatchedDigest))
+	if h.countRows(t, "SELECT count(*) FROM events") != eventsBefore {
+		t.Fatal("replay emitted events")
+	}
+	// A new version starts independently of this completed cursor.
+	cursor, err := h.cat.AlbumBackfill(ctx, catalog.AlbumMetadataVersion+1)
+	if err != nil || cursor.Completed || cursor.AfterWorkID != "" {
+		t.Fatalf("new version %+v, %v", cursor, err)
 	}
 }

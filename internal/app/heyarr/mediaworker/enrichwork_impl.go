@@ -11,6 +11,7 @@ import (
 
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
 	"github.com/rarebit-one/heyarr-core/internal/domain/secret"
+	"github.com/rarebit-one/heyarr-core/internal/providers/httpjson"
 )
 
 // CASArtworkStore adopts fetched cover bytes into the content-addressed store,
@@ -72,7 +73,7 @@ func (d *HTTPArtworkFetcher) Fetch(ctx context.Context, u secret.Value) (io.Read
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		return nil, "", fmt.Errorf("artwork download: link returned HTTP %d", resp.StatusCode)
+		return nil, "", &httpjson.Error{Service: "artwork download", Op: "link", Status: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
 	}
 	mime := imageMIME(resp.Header.Get("Content-Type"))
 	return &limitedReadCloser{r: io.LimitReader(resp.Body, maxArtworkBytes), c: resp.Body}, mime, nil

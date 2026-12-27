@@ -325,6 +325,44 @@ type EnqueueOptions struct {
 // ingest for a file that is already queued wants "fine", not an error to
 // handle.
 func (q *Queue) Enqueue(ctx context.Context, opts EnqueueOptions) (Job, error) {
+	job, err := prepareJob(opts, q.clock.Now())
+	if err != nil {
+		return Job{}, err
+	}
+	err = q.inTx(ctx, func(tx *sql.Tx) ([]events.Event, error) {
+		return insertJob(ctx, tx, q.events, job)
+	})
+	if err != nil {
+		// A unique-index violation means an equivalent job is already live.
+		if opts.DedupeKey != "" {
+			existing, findErr := q.findLiveByDedupeKey(ctx, opts.DedupeKey)
+			if findErr == nil {
+				return existing, nil
+			}
+		}
+		return Job{}, fmt.Errorf("jobs: enqueueing %s: %w", opts.Type, err)
+	}
+	return job, nil
+}
+
+// EnqueueTx schedules work atomically with its cause. Publish the returned
+// events only after commit. A live duplicate contributes no new event.
+func EnqueueTx(ctx context.Context, tx *sql.Tx, log *events.Log, now time.Time, opts EnqueueOptions) ([]events.Event, error) {
+	job, err := prepareJob(opts, now)
+	if err != nil {
+		return nil, err
+	}
+	if job.DedupeKey != "" {
+		var live bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE dedupe_key=? AND state IN ('pending','leased'))`, job.DedupeKey).Scan(&live)
+		if err != nil || live {
+			return nil, err
+		}
+	}
+	return insertJob(ctx, tx, log, job)
+}
+
+func prepareJob(opts EnqueueOptions, now time.Time) (Job, error) {
 	if opts.Type == "" {
 		return Job{}, errors.New("jobs: type must be set")
 	}
@@ -337,7 +375,6 @@ func (q *Queue) Enqueue(ctx context.Context, opts EnqueueOptions) (Job, error) {
 		payload = encoded
 	}
 
-	now := q.clock.Now()
 	runAfter := opts.RunAfter
 	if runAfter.IsZero() {
 		runAfter = now
@@ -365,33 +402,24 @@ func (q *Queue) Enqueue(ctx context.Context, opts EnqueueOptions) (Job, error) {
 		UpdatedAt:          now,
 	}
 
-	err := q.inTx(ctx, func(tx *sql.Tx) ([]events.Event, error) {
-		if _, err := tx.ExecContext(ctx, `
+	return job, nil
+}
+
+func insertJob(ctx context.Context, tx *sql.Tx, log *events.Log, job Job) ([]events.Event, error) {
+	if _, err := tx.ExecContext(ctx, `
 			INSERT INTO jobs (id, type, payload, state, priority, dedupe_key,
 				required_capability, run_after, attempts, max_attempts, created_at, updated_at)
 			VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, 0, ?, ?, ?)`,
-			job.ID, job.Type, string(job.Payload), job.Priority, nullable(job.DedupeKey),
-			job.RequiredCapability, format(job.RunAfter), job.MaxAttempts,
-			format(job.CreatedAt), format(job.UpdatedAt)); err != nil {
-			return nil, err
-		}
-		e, err := q.events.EmitTx(ctx, tx, events.TypeJobEnqueued, "job", job.ID, transitionPayload(job, nil))
-		if err != nil {
-			return nil, err
-		}
-		return []events.Event{e}, nil
-	})
-	if err != nil {
-		// A unique-index violation means an equivalent job is already live.
-		if opts.DedupeKey != "" {
-			existing, findErr := q.findLiveByDedupeKey(ctx, opts.DedupeKey)
-			if findErr == nil {
-				return existing, nil
-			}
-		}
-		return Job{}, fmt.Errorf("jobs: enqueueing %s: %w", opts.Type, err)
+		job.ID, job.Type, string(job.Payload), job.Priority, nullable(job.DedupeKey),
+		job.RequiredCapability, format(job.RunAfter), job.MaxAttempts,
+		format(job.CreatedAt), format(job.UpdatedAt)); err != nil {
+		return nil, err
 	}
-	return job, nil
+	e, err := log.EmitTx(ctx, tx, events.TypeJobEnqueued, "job", job.ID, transitionPayload(job, nil))
+	if err != nil {
+		return nil, err
+	}
+	return []events.Event{e}, nil
 }
 
 // LiveDedupeKeys returns the dedupe keys of every live — pending or leased —
@@ -620,6 +648,12 @@ func (q *Queue) Fail(ctx context.Context, id, owner string, cause error) error {
 	}
 
 	retryAt := now.Add(q.retryBackoff(transient, job.Attempts))
+	var delayed interface{ RetryAt(time.Time) time.Time }
+	if transient && errors.As(cause, &delayed) {
+		if until := delayed.RetryAt(now); until.After(retryAt) {
+			retryAt = until
+		}
+	}
 	return q.inTx(ctx, func(tx *sql.Tx) ([]events.Event, error) {
 		res, err := tx.ExecContext(ctx, `
 			UPDATE jobs SET state = 'pending', lease_owner = NULL, lease_expires_at = NULL,
