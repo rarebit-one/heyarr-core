@@ -1,8 +1,8 @@
 // Package httpjson is the one JSON-over-HTTP round trip the metadata and
 // subtitle provider adapters share: an optional rate-limit wait, a request with
 // Accept: application/json (plus the adapter's User-Agent and credential
-// headers), a body read under a size cap, a non-200 turned into an *Error that
-// carries the status, and a JSON decode.
+// headers), a non-200 turned into an *Error that carries the status,
+// and a bounded JSON read on success.
 //
 // Every error is prefixed with the adapter's service name and the operation, so
 // a failed discovery, enumeration or health check are told apart in a health
@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/rarebit-one/heyarr-core/internal/providers/ratelimit"
 )
@@ -52,9 +54,10 @@ func Bearer(token string) Header { return Header{Key: "Authorization", Value: "B
 // Error is a non-200 answer, carrying the status so a caller (and a health
 // Check) can tell an auth failure from a throttle or an outage.
 type Error struct {
-	Service string
-	Op      string
-	Status  int
+	Service    string
+	Op         string
+	Status     int
+	RetryAfter string
 }
 
 func (e *Error) Error() string {
@@ -112,15 +115,24 @@ func (c Client) do(req *http.Request, op string, into any, headers []Header) err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode != http.StatusOK {
+		return &Error{Service: c.Service, Op: op, Status: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, c.MaxBody))
 	if err != nil {
 		return fmt.Errorf("%s: reading %s response: %w", c.Service, op, err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return &Error{Service: c.Service, Op: op, Status: resp.StatusCode}
 	}
 	if err := json.Unmarshal(raw, into); err != nil {
 		return fmt.Errorf("%s: decoding %s response: %w", c.Service, op, err)
 	}
 	return nil
+}
+
+// RetryAt interprets both forms of Retry-After against the queue clock.
+func (e *Error) RetryAt(now time.Time) time.Time {
+	if seconds, err := strconv.ParseUint(e.RetryAfter, 10, 32); err == nil {
+		return now.Add(time.Duration(seconds) * time.Second)
+	}
+	at, _ := http.ParseTime(e.RetryAfter)
+	return at
 }

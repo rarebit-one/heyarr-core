@@ -65,6 +65,7 @@ var adminSurfaceFloor = []string{
 // (httpapi.PresentedPeerKey), not the decision: everything downstream of it is
 // the production path.
 type peerSurfaceHarness struct {
+	db         *sqlite.DB
 	server     *httptest.Server
 	tokens     *auth.Store
 	members    *membership.Store
@@ -81,6 +82,14 @@ func newPeerSurfaceHarness(t *testing.T, presented httpapi.PresentedPeerKey) *pe
 // caller built, so the same real router can be stood up for either profile
 // (ADR-0107) — see profile_peers_test.go.
 func newProfileSurfaceHarness(t *testing.T, c *Controller, presented httpapi.PresentedPeerKey) *peerSurfaceHarness {
+	t.Helper()
+	h, handler := profileSurfaceHandler(t, c, presented)
+	h.server = httptest.NewServer(handler)
+	t.Cleanup(h.server.Close)
+	return h
+}
+
+func profileSurfaceHandler(t *testing.T, c *Controller, presented httpapi.PresentedPeerKey) (*peerSurfaceHarness, http.Handler) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -149,9 +158,7 @@ func newProfileSurfaceHarness(t *testing.T, c *Controller, presented httpapi.Pre
 	if !ok {
 		t.Fatalf("the server handler is %T and cannot be walked; the admin surface could not be discovered", handler)
 	}
-	ts := httptest.NewServer(handler)
-	t.Cleanup(ts.Close)
-	return &peerSurfaceHarness{server: ts, tokens: tokens, members: members, identities: identities, router: router}
+	return &peerSurfaceHarness{db: db, tokens: tokens, members: members, identities: identities, router: router}, handler
 }
 
 // Two clients, because the two phases of this file want opposite things from a

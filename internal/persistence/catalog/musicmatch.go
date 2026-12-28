@@ -22,6 +22,11 @@ func (c *Catalog) RecordMusicMetadataMatch(ctx context.Context, workID, assetID,
 		if err != nil {
 			return fmt.Errorf("catalog: recording metadata match does not name current asset bytes: %w", err)
 		}
+		queued, err := c.queueAlbum(ctx, tx, AlbumEvidence{WorkID: workID, MatchedDigest: hash, SourceAssetID: assetID})
+		if err != nil {
+			return err
+		}
+		pending = append(pending, queued...)
 		if previous.Valid && previous.String == hash {
 			return nil
 		}

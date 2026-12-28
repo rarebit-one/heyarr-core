@@ -99,6 +99,9 @@ func (s *enrichScheduler) pass(ctx context.Context) (int, error) {
 func startEnrichBeat(ctx context.Context, cat *catalog.Catalog, queue *jobs.Queue, log *slog.Logger, newTicker beat.Ticker) {
 	s := newEnrichScheduler(cat, queue, wallClock{}, log)
 	run := func(reason string) {
+		if err := cat.BackfillAlbums(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("album backfill failed", "error", err)
+		}
 		if _, err := s.pass(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("an enrich scheduling pass failed", "reason", reason, "error", err)
 		}

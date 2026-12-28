@@ -98,8 +98,12 @@ func TestSplitAdoptsTheLegacyHead(t *testing.T) {
 }
 
 // Build the release schema with its original migrations. Only heyarr runs
-// the media migration. Mnemosyne stamps its chains on the unchanged schema.
-func TestPrepareFromLegacy81(t *testing.T) {
+// the missing media migrations. Mnemosyne stamps its chains on the unchanged schema.
+func TestPrepareFromLegacy81(t *testing.T) { checkLegacyUpgrade(t, 81) }
+func TestPrepareFromLegacy82(t *testing.T) { checkLegacyUpgrade(t, 82) }
+
+func checkLegacyUpgrade(t *testing.T, from int64) {
+	t.Helper()
 	for name, personal := range map[string]bool{"heyarr": false, "mnemosyne": true} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
@@ -108,16 +112,16 @@ func TestPrepareFromLegacy81(t *testing.T) {
 			if _, err := sqlite.SchemaVersion(ctx, db); err != nil {
 				t.Fatal(err)
 			}
-			if err := goose.UpToContext(ctx, db.Writer(), "migrations", 81); err != nil {
+			if err := goose.UpToContext(ctx, db.Writer(), "migrations", from); err != nil {
 				t.Fatal(err)
 			}
-			if v, err := sqlite.SchemaVersion(ctx, db); err != nil || v != 81 {
+			if v, err := sqlite.SchemaVersion(ctx, db); err != nil || v != from {
 				t.Fatalf("starting version %d, %v", v, err)
 			}
 			exec(t, db, `INSERT INTO jobs (id, type, run_after, created_at, updated_at)
 				VALUES ('j1', 'replicate_blob', '0', '0', '0')`)
 			set := schemaset.For(personal)
-			if err := set.Admit(ctx, db.Reader(), 81); err != nil {
+			if err := set.Admit(ctx, db.Reader(), from); err != nil {
 				t.Fatal(err)
 			}
 			if err := set.Prepare(ctx, db); err != nil {
@@ -144,14 +148,17 @@ func TestPrepareFromLegacy81(t *testing.T) {
 				if err != nil || !slices.Contains(missing, int64(81)) {
 					t.Fatalf("legacy worker fence missing from %v, %v", missing, err)
 				}
-			} else if v, err := set.Version(ctx, db); err != nil || v != 82 {
+			} else if v, err := set.Version(ctx, db); err != nil || v != 83 {
 				t.Fatalf("upgraded version %d, %v", v, err)
 			}
 			got := tables(t, db)
 			for _, table := range []string{"music_album_candidates", "music_album_overrides", "music_album_backfill"} {
-				if present := slices.Contains(got, table); present == personal {
-					t.Errorf("%s present = %v, want %v", table, present, !personal)
+				if present := slices.Contains(got, table); present != (!personal || from == 82) {
+					t.Errorf("%s present = %v, want %v", table, present, !personal || from == 82)
 				}
+			}
+			if slices.Contains(got, "music_album_private_covers") == personal {
+				t.Fatal("only the media chain should add private covers")
 			}
 			var kind string
 			if err := db.Reader().QueryRowContext(ctx, `SELECT type FROM jobs WHERE id='j1'`).Scan(&kind); err != nil || kind != "replicate_blob" {

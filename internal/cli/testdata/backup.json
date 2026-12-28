@@ -1,7 +1,7 @@
 {
   "path": "<path>",
   "generation": 1,
-  "schema_version": 82,
+  "schema_version": 83,
   "taken_at": "<taken_at>",
   "digest": "<digest>",
   "size_bytes": "<size>",

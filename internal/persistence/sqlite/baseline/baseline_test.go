@@ -22,9 +22,9 @@ import (
 // than passing silently.
 //
 // legacyHead is every object of a database the legacy chain brought to
-// version 82.
+// version 83, including the media-only private cover table and index.
 const (
-	legacyHeadFingerprint = "5af256ada1cda22563b42bb6386b9ebd4bf7e8fdd2931e0be91a931b764065bb"
+	legacyHeadFingerprint = "f9faedf34515430521d18a0799fc4ff313f2f9b71626982cd794c1b5913cc6b9"
 	ownedFingerprint      = "70d4032d7cd61599b27135ccb0950de74084a6810c276a1faa338e6a285a67cd"
 	fabricFingerprint     = "cad2c770970b19aa90d0514706ff7a43d0ad974a2c885cc03325a16345ec760e"
 	personalFingerprint   = "fc57f99a3671f1cc935bb67573661df86ad3500f46e423a4c48a5c7c2464fb31"

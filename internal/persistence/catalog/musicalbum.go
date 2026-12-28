@@ -37,11 +37,26 @@ type AlbumCandidate struct {
 // InsertAlbumCandidate derives the replay key from the complete typed result.
 // The fixed field order includes source identity, even for identical displays.
 func (c *Catalog) InsertAlbumCandidate(ctx context.Context, a AlbumCandidate) error {
+	return c.insertAlbumCandidate(ctx, a, nil, nil)
+}
+
+// InsertAlbumCandidateWithCover records private CAS metadata and recovery bytes
+// atomically. Only the canonical result includes the private digest.
+func (c *Catalog) InsertAlbumCandidateWithCover(ctx context.Context, a AlbumCandidate, art FetchedArtwork, data []byte) error {
+	a.CoverHash = art.BlobHash
+	return c.insertAlbumCandidate(ctx, a, &art, data)
+}
+
+func (c *Catalog) insertAlbumCandidate(ctx context.Context, a AlbumCandidate, art *FetchedArtwork, recovery []byte) error {
 	data, err := json.Marshal(a)
 	if err != nil {
 		return err
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256(data))
+	ordinaryCover := a.CoverHash
+	if art != nil {
+		ordinaryCover = "" // The legacy column references ordinary blobs.
+	}
 	return c.changeMusicAlbum(ctx, a.AlbumEvidence, func(tx *sql.Tx) (bool, error) {
 		res, err := tx.ExecContext(ctx, `INSERT INTO music_album_candidates
 			(work_id,matched_digest,metadata_version,result_key,source_asset_id,source_kind,
@@ -50,13 +65,20 @@ func (c *Catalog) InsertAlbumCandidate(ctx context.Context, a AlbumCandidate) er
 			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(work_id,matched_digest,metadata_version,result_key) DO NOTHING`,
 			a.WorkID, a.MatchedDigest, a.MetadataVersion, key, a.SourceAssetID, a.SourceKind,
-			a.AlbumName, a.AlbumArtist, a.Year, nullString(a.CoverHash), a.ReleaseID, a.ReleaseGroupID,
+			a.AlbumName, a.AlbumArtist, a.Year, nullString(ordinaryCover), a.ReleaseID, a.ReleaseGroupID,
 			a.Disc, a.Position, a.TotalTracks, a.Resolution, a.AuthoritativeNegative, a.Provenance)
 		if err != nil {
 			return false, err
 		}
 		n, err := res.RowsAffected()
-		return n != 0, err
+		if err != nil || n == 0 || art == nil {
+			return n != 0, err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO music_album_private_covers
+			(work_id,matched_digest,metadata_version,result_key,digest,mime,size,recovery_bytes)
+			VALUES (?,?,?,?,?,?,?,?)`, a.WorkID, a.MatchedDigest, a.MetadataVersion, key,
+			art.BlobHash, art.MIME, art.Size, recovery)
+		return err == nil, err
 	})
 }
 
@@ -64,9 +86,11 @@ func (c *Catalog) InsertAlbumCandidate(ctx context.Context, a AlbumCandidate) er
 // check currency and caller visibility before choosing a display result.
 func (c *Catalog) AlbumCandidates(ctx context.Context, workID string) ([]AlbumCandidate, error) {
 	rows, err := c.db.Reader().QueryContext(ctx, `SELECT matched_digest,metadata_version,source_asset_id,
-		source_kind,album_name,album_artist,year,coalesce(cover_hash,''),release_id,release_group_id,
+		source_kind,album_name,album_artist,year,coalesce(digest,cover_hash,''),release_id,release_group_id,
 		disc,position,total_tracks,resolution,authoritative_negative,provenance
-		FROM music_album_candidates WHERE work_id=? ORDER BY matched_digest,metadata_version,result_key`, workID)
+		FROM music_album_candidates LEFT JOIN music_album_private_covers
+		USING(work_id,matched_digest,metadata_version,result_key)
+		WHERE work_id=? ORDER BY matched_digest,metadata_version,result_key`, workID)
 	if err != nil {
 		return nil, err
 	}

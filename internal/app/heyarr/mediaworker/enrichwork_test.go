@@ -109,6 +109,7 @@ func (p *enrichProvider) Enrich(_ context.Context, q providers.EnrichQuery) (pro
 // scriptedFetcher serves bytes per URL and counts the fetches: the proof that a
 // face the Work already has is never downloaded again.
 type scriptedFetcher struct {
+	err     error
 	bodies  map[string]string
 	fetched []string
 }
@@ -116,6 +117,9 @@ type scriptedFetcher struct {
 func (f *scriptedFetcher) Fetch(_ context.Context, u secret.Value) (io.ReadCloser, string, error) {
 	url := u.Reveal()
 	f.fetched = append(f.fetched, url)
+	if f.err != nil {
+		return nil, "", f.err
+	}
 	body, ok := f.bodies[url]
 	if !ok {
 		return nil, "", errors.New("no such image")

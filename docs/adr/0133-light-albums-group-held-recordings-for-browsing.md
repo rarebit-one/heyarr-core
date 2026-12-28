@@ -32,16 +32,6 @@ can reuse existing results without resolving those recordings again.
 Distinguish authoritative misses from transient failures. Keep manual
 display overrides separate and retain their revision across clears.
 
-Use usable embedded tags and the embedded front cover first, then look up
-the exact recording by UUID. Honour a non-compilation album tag, matching
-release ID first, then album and album artist. A tagged compilation cannot
-displace the original release. Otherwise prefer the earliest official studio
-album or single, with compilations last. Break ties by release ID so the same
-inputs always give the same answer. Discard fields and art from a rejected
-release. Fill gaps from the chosen release, using the Cover Art Archive for
-a missing front cover. Missing or malformed covers never block import or
-playback.
-
 Before choosing among results, require the current matched digest and apply
 the same source-class visibility used for primary assets and artwork in
 browse. Check the specific source asset for each candidate and override,
@@ -54,12 +44,53 @@ Deliver this release in three changes.
 
 1. Add the media tables, transactional catalog writes, invalidation events
    and cover references. Rolling back to an earlier release after this
-   migration needs a database restore. Older binaries refuse the newer schema.
+   migration needs a database restore. Older controllers refuse a database
+   whose schema version exceeds their highest known migration. An older
+   standalone worker ignores unknown migrations and starts if all migrations
+   compiled into it are applied. If any are missing it waits up to two
+   minutes for the controller, then refuses to start.
 2. Resolve after a match and backfill in bounded pages through the same
    durable job. Commit the versioned cursor with each batch of enqueues.
    Share the MusicBrainz client limiter and retry transient failures with
    capped exponential backoff respecting Retry-After.
 3. Return visible enrichment and covers in REST, MCP and Subsonic reads.
+
+### Resolution and backfill
+
+A match queues a durable job for the matched primary. The worker checks the
+asset and digest, inspects embedded tags and front art, then looks up the
+exact recording UUID. Prefer a non-compilation release ID, then album and
+album artist, then the earliest official studio album or single, then other
+releases. Compilations come last even when tagged. Within a tier sort by
+date (unknown last), then release ID. Keep usable tags and front art for
+the selected release, discard rejected evidence and fill gaps from the
+release and the existing Cover Art Archive fetcher. If the embedded release
+ID identifies a compilation or the tags flag one, discard its tags and art
+together. Rank each lookup release by its own classification. A shared
+title and artist cannot demote a studio release. Retain partial embedded
+facts provisionally if lookup fails. An interrupted probe leaves an
+unresolved candidate and retries before lookup.
+
+Store resolved covers in the private `album-covers` CAS. Migration 83 adds
+`music_album_private_covers`, keyed by the full candidate key. Commit the
+digest, MIME type, size and recovery bytes with the candidate. Keep the
+digest in the replay key and leave the ordinary cover reference null.
+Removing a candidate cascades to its private row. Ordinary GC never walks
+this CAS. An independent ordinary copy retains its own visibility and
+lifetime, regardless of insertion order.
+
+Control snapshots carry a recovery copy per reference, increasing backup
+size. At startup the worker restores missing objects in the background,
+verifying each digest before publication. Generic digest routes and catalog
+exports see only ordinary blobs. Authorized cover reads come in change
+three and must recheck the current source asset and caller visibility.
+
+Each enrichment beat queues at most two pages of ten held Works in Work ID
+order. Each page commits its jobs and versioned cursor together. Restart
+after the last committed Work and deduplicate live jobs and identical
+results on replay. Both triggers use the same configured MusicBrainz client
+and limiter. Record definitive misses separately from temporary errors.
+Lookup and cover failures never block import or playback.
 
 ### Next release — grouping and album browsing
 
