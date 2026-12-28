@@ -372,8 +372,8 @@ func registerProviderJobs(reg *worker.Registry, d workerDeps) {
 		fetcher := NewHTTPArtworkFetcher()
 		for _, provider := range d.providers.EnrichProviders() {
 			if client, ok := provider.(*musicbrainz.Client); ok {
-				resolver := albumResolver{cat: d.cat, store: d.store, client: client, fetcher: fetcher}
-				reg.Register(catalog.AlbumJobType, worker.Registration{Handler: worker.HandlerFunc(resolver.handle), MaxConcurrent: 1, RequiredCapability: providers.CapabilityEnrich.JobCapability()})
+				resolver := AlbumHandler(d.cat, d.store, client, fetcher)
+				reg.Register(catalog.AlbumJobType, worker.Registration{Handler: resolver, MaxConcurrent: 1, RequiredCapability: providers.CapabilityEnrich.JobCapability()})
 				break
 			}
 		}

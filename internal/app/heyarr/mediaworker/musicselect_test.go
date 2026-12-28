@@ -1,10 +1,15 @@
 package mediaworker
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -946,6 +951,113 @@ func checkAlbumRecovery(t *testing.T, h *ingestHarness, store *cas.FS, recording
 			if ok, err := fresh.Has(ctx, key); err != nil || ok {
 				t.Fatalf("ordinary CAS after restore: %v, %v", ok, err)
 			}
+		}
+	}
+}
+
+func TestEmbeddedEvidenceWithDifferentReleaseID(t *testing.T) {
+	release := musicbrainz.RecordingAlbum{ID: "a", Title: "A", Artist: "C", Year: 2001, Position: 3, Studio: true}
+	for name, facts := range map[string]catalog.AlbumCandidate{
+		"title":    {AlbumName: "a", AlbumArtist: "D"},
+		"artist":   {AlbumArtist: "c"},
+		"position": {Position: 3},
+		"date":     {Year: 2001},
+	} {
+		t.Run(name, func(t *testing.T) {
+			facts.ReleaseID = "b"
+			if _, keep := chooseAlbum(albumTags{facts: facts}, []musicbrainz.RecordingAlbum{release}); !keep {
+				t.Fatal("discarded matching embedded evidence")
+			}
+		})
+	}
+}
+
+func TestAlbumStalledErrorBody(t *testing.T) {
+	for code, want := range map[int]string{429: "rate_limited", 503: "server_error"} {
+		t.Run(want, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer func() { _ = server.Close() }()
+			defer func() { _ = client.Close() }()
+			go func() {
+				if _, err := http.ReadRequest(bufio.NewReader(server)); err != nil {
+					return
+				}
+				// Leave the advertised body pending until the client closes.
+				fmt.Fprintf(server, "HTTP/1.1 %d Error\r\nRetry-After: 90\r\nContent-Length: 1\r\n\r\n", code)
+			}()
+			transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return client, nil }}
+			lookup, err := musicbrainz.New(musicbrainz.Options{Name: "test", Endpoint: "http://" + client.LocalAddr().String(), HTTPClient: &http.Client{Transport: transport, Timeout: time.Second}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = lookup.RecordingAlbums(t.Context(), "11111111-1111-4111-8111-111111111111")
+			var he *httpjson.Error
+			if albumFailure(t.Context(), err, "error") != want || !errors.As(err, &he) || he.Status != code || he.RetryAfter != "90" {
+				t.Fatalf("expected %s with retry header, got %v", want, err)
+			}
+		})
+	}
+}
+
+func TestPrivateCoverWriteFailure(t *testing.T) {
+	h, _ := ingestMatchedRecording(t)
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := cas.OpenFS(filepath.Join(filepath.Dir(h.downloads), "cas"))
+	check(err)
+	data := makePNG(t)
+	hash, _, err := hashing.HashReader(bytes.NewReader(data))
+	check(err)
+	// A self-referencing link forces Stat to fail even for privileged writers.
+	hex := hash.Hex()
+	dir := filepath.Join(store.Root(), "album-covers", "blobs", hashing.Algorithm, hex[:2], hex[2:4])
+	check(os.MkdirAll(dir, 0o700))
+	check(os.Symlink(hex, filepath.Join(dir, hex)))
+	stream, err := events.New(events.Options{Writer: h.db.Writer(), Reader: h.db.Reader()})
+	check(err)
+	start, err := stream.Latest(ctx)
+	check(err)
+	run, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	var cause error
+	var id string
+	reg := worker.NewRegistry()
+	reg.RegisterFunc(catalog.AlbumJobType, func(ctx context.Context, job jobs.Job) error {
+		defer stop()
+		id = job.ID
+		cause = (albumResolver{store: store, cat: h.cat}).record(ctx, catalog.AlbumCandidate{}, data)
+		return cause
+	})
+	var logs bytes.Buffer
+	rt, err := worker.NewRuntime(worker.Config{Owner: "test", Slots: 1}, h.queue, reg, slog.New(slog.NewTextHandler(&logs, nil)))
+	check(err)
+	check(rt.Run(run))
+	if cause == nil || cause.Error() != "writing private album cover failed" || !strings.Contains(logs.String(), "job failed") {
+		t.Fatal("expected logged write failure")
+	}
+	job, err := h.queue.Get(ctx, id)
+	check(err)
+	evs, err := stream.Since(ctx, start, nil, 100)
+	check(err)
+	found := false
+	for _, ev := range evs {
+		if ev.Type == events.TypeJobFailed && ev.SubjectID == id {
+			found = true
+		}
+	}
+	if !found || job.LastError == "" {
+		t.Fatal("missing persisted job failure")
+	}
+	raw, err := json.Marshal(evs)
+	check(err)
+	for name, value := range map[string]string{"error": cause.Error(), "job": job.LastError, "events": string(raw), "logs": logs.String()} {
+		if strings.Contains(value, hex) {
+			t.Errorf("private digest in %s", name)
 		}
 	}
 }

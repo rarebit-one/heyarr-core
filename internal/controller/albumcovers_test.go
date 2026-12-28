@@ -8,7 +8,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"image"
+	"image/png"
+	"io"
+	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -25,12 +30,16 @@ import (
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/manifests"
 	"github.com/rarebit-one/heyarr-core/internal/api/blobs"
 	"github.com/rarebit-one/heyarr-core/internal/api/peerapi"
+	"github.com/rarebit-one/heyarr-core/internal/app/heyarr/mediaworker"
 	"github.com/rarebit-one/heyarr-core/internal/auth"
 	"github.com/rarebit-one/heyarr-core/internal/config"
+	"github.com/rarebit-one/heyarr-core/internal/domain/secret"
 	"github.com/rarebit-one/heyarr-core/internal/events"
+	"github.com/rarebit-one/heyarr-core/internal/jobs"
 	"github.com/rarebit-one/heyarr-core/internal/peer/membership"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/catalog"
 	"github.com/rarebit-one/heyarr-core/internal/persistence/placementstore"
+	"github.com/rarebit-one/heyarr-core/internal/providers/musicbrainz"
 	"github.com/rarebit-one/void-which-binds-go/hashing"
 )
 
@@ -98,10 +107,10 @@ func TestPrivateCoverSurfaces(t *testing.T) {
  VALUES('w','music','music-recording:11111111-1111-4111-8111-111111111111','A','a',json_object('metadata_matched_blob',?),?,?)`, source, stamp, stamp)
 	exec(`INSERT INTO editions(id,work_id,created_at) VALUES('e','w',?)`, stamp)
 	exec(`INSERT INTO assets(id,edition_id,blob_hash,role,created_at,updated_at) VALUES('a','e',?,'primary',?,?)`, source, stamp, stamp)
-	candidate := catalog.AlbumCandidate{AlbumEvidence: catalog.AlbumEvidence{WorkID: "w", MatchedDigest: source, SourceAssetID: "a"}, MetadataVersion: 1, SourceKind: "embedded", Resolution: "resolved"}
-	private, err := cas.OpenFS(filepath.Join(store.Root(), "album-covers"))
-	check(err)
-	data := []byte("synthetic cover")
+	evidence := catalog.AlbumEvidence{WorkID: "w", MatchedDigest: source, SourceAssetID: "a"}
+	var cover bytes.Buffer
+	check(png.Encode(&cover, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+	data := cover.Bytes()
 	digest, size, err := hashing.HashReader(bytes.NewReader(data))
 	check(err)
 	hash := digest.String()
@@ -191,15 +200,28 @@ func TestPrivateCoverSurfaces(t *testing.T) {
 			t.Fatalf("event replay: %s", w.Body.String())
 		}
 	}
-	_, err = private.PutExpecting(ctx, bytes.NewReader(data), digest)
+	bin := t.TempDir()
+	check(os.WriteFile(filepath.Join(bin, "ffprobe"), []byte("#!/bin/sh\necho '{}'\n"), 0o700))
+	t.Setenv("PATH", bin)
+	stub := albumResponses(data)
+	lookup, err := musicbrainz.New(musicbrainz.Options{Name: "test", HTTPClient: &http.Client{Transport: stub}})
 	check(err)
+	payload, err := json.Marshal(evidence)
+	check(err)
+	resolve := mediaworker.AlbumHandler(cat, store, lookup, stub)
+	check(resolve(ctx, jobs.Job{Type: catalog.AlbumJobType, Payload: payload}))
+	resolved, err := cat.AlbumCandidates(ctx, "w")
+	check(err)
+	if len(resolved) != 1 || resolved[0].Resolution != "resolved" || resolved[0].CoverHash != hash || resolved[0].ReleaseID != coverRelease {
+		t.Fatal("lookup did not resolve the expected private cover")
+	}
+	private, err := cas.OpenFS(filepath.Join(store.Root(), "album-covers"))
+	check(err)
+	check(private.Verify(ctx, digest))
+	candidate := resolved[0]
+	candidate.CoverHash = ""
 	art := catalog.FetchedArtwork{BlobHash: hash, Size: size, MIME: "image/png"}
 	record := func() { t.Helper(); check(cat.InsertAlbumCandidateWithCover(ctx, candidate, art, data)) }
-	// Rejection of the private row rolls the candidate back too.
-	if cat.InsertAlbumCandidateWithCover(ctx, candidate, art, data[:1]) == nil || count("SELECT count(*) FROM music_album_candidates") != 0 {
-		t.Fatal("invalid private reference did not roll back")
-	}
-	record()
 	compare(unknown)
 	checkPrivateEvents()
 	if count("SELECT count(*) FROM assets WHERE blob_hash=?", hash) != 0 ||
@@ -295,6 +317,11 @@ func TestPrivateCoverSurfaces(t *testing.T) {
 	if len(confirmed) != 1 || confirmed[0].Status != placementstore.ConfirmNotHeld {
 		t.Fatalf("private upload confirmation: %+v", confirmed)
 	}
+	remove()
+	// Rejection of the private row rolls the candidate back too.
+	if cat.InsertAlbumCandidateWithCover(ctx, candidate, art, data[:1]) == nil || count("SELECT count(*) FROM music_album_candidates") != 0 {
+		t.Fatal("invalid private reference did not roll back")
+	}
 	// Cover identity participates in replay even with a NULL legacy column.
 	check(cat.InsertAlbumCandidate(ctx, candidate))
 	record()
@@ -353,4 +380,24 @@ func (r *albumEventRecorder) Flush() {
 	if strings.Contains(r.Body.String(), "music_album") {
 		r.cancel()
 	}
+}
+
+const coverRelease = "22222222-2222-4222-8222-222222222222"
+
+type albumResponses []byte
+
+func (albumResponses) RoundTrip(req *http.Request) (*http.Response, error) {
+	const recording = "11111111-1111-4111-8111-111111111111"
+	if !strings.HasSuffix(req.URL.Path, "/recording/"+recording) {
+		return nil, os.ErrInvalid
+	}
+	body := `{"id":"` + recording + `","releases":[{"id":"` + coverRelease + `","title":"A"}]}`
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func (data albumResponses) Fetch(_ context.Context, url secret.Value) (io.ReadCloser, string, error) {
+	if url.Reveal() != (musicbrainz.RecordingAlbum{ID: coverRelease}).FrontCover().Reveal() {
+		return nil, "", os.ErrInvalid
+	}
+	return io.NopCloser(bytes.NewReader(data)), "image/png", nil
 }

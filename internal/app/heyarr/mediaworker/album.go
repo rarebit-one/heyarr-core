@@ -33,6 +33,11 @@ type albumResolver struct {
 	fetcher ArtworkFetcher
 }
 
+// AlbumHandler resolves a recording against its embedded tags and lookup results.
+func AlbumHandler(cat *catalog.Catalog, store *cas.FS, client *musicbrainz.Client, fetcher ArtworkFetcher) worker.HandlerFunc {
+	return albumResolver{cat: cat, store: store, client: client, fetcher: fetcher}.handle
+}
+
 func (r albumResolver) handle(ctx context.Context, job jobs.Job) error {
 	e, err := worker.DecodePayload[catalog.AlbumEvidence](job)
 	if err != nil {
@@ -151,9 +156,10 @@ func (r albumResolver) record(ctx context.Context, a catalog.AlbumCandidate, dat
 	if err != nil {
 		return err
 	}
+	// CAS errors can contain the full digest in a filesystem path.
 	desc, err := covers.Put(ctx, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return errors.New("writing private album cover failed")
 	}
 	_, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -250,7 +256,12 @@ func chooseAlbum(t albumTags, rs []musicbrainz.RecordingAlbum) (musicbrainz.Reco
 			cmp.Compare(a.GroupID, b.GroupID), cmp.Compare(a.Title, b.Title), cmp.Compare(a.Artist, b.Artist),
 			cmp.Compare(a.Disc, b.Disc), cmp.Compare(a.Position, b.Position), cmp.Compare(a.TotalTracks, b.TotalTracks))
 	})
-	return best, rank(best) < 2
+	// Partial matches support the selected release without changing its rank.
+	matches := f.AlbumName != "" && strings.EqualFold(f.AlbumName, best.Title) ||
+		f.AlbumArtist != "" && strings.EqualFold(f.AlbumArtist, best.Artist) ||
+		f.Position > 0 && f.Position == best.Position ||
+		f.Year > 0 && f.Year == best.Year
+	return best, rank(best) < 2 || !t.compilation && !best.Compilation && matches
 }
 
 // restoreAlbumCovers rebuilds a missing private CAS after control restore.
@@ -273,11 +284,11 @@ func restoreAlbumCovers(ctx context.Context, db *sql.DB, store *cas.FS) error {
 		}
 		hash, err := hashing.Parse(cursor)
 		if err != nil {
-			return err
+			return errors.New("invalid private album cover digest")
 		}
 		ok, err := covers.Has(ctx, hash)
 		if err != nil {
-			return err
+			return errors.New("checking private album cover failed")
 		}
 		if ok {
 			continue
@@ -292,7 +303,7 @@ func restoreAlbumCovers(ctx context.Context, db *sql.DB, store *cas.FS) error {
 			return err
 		}
 		if _, err := covers.PutExpecting(ctx, bytes.NewReader(data), hash); err != nil {
-			return err
+			return errors.New("restoring private album cover failed")
 		}
 	}
 }
