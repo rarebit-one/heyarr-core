@@ -290,6 +290,16 @@ func (w *Worker) Run(ctx context.Context) error {
 		return nil
 	}
 
+	// Restore private covers independently of job dispatch and playback.
+	restoreCtx, stopRestore := context.WithCancel(ctx)
+	restored := make(chan struct{})
+	go func() {
+		defer close(restored)
+		if err := restoreAlbumCovers(restoreCtx, db.Reader(), store); err != nil && restoreCtx.Err() == nil {
+			w.log.Warn("restoring private album covers", "error", err)
+		}
+	}()
+	defer func() { stopRestore(); <-restored }()
 	go beat.Run(ctx)
 
 	w.log.Info("worker ready", "cas_root", store.Root(), "peer_id", peerID)

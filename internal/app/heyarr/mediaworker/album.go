@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"net"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/rarebit-one/heyarr-core/fabric/storagefabric/cas"
@@ -73,14 +75,14 @@ func (r albumResolver) handle(ctx context.Context, job jobs.Job) error {
 	if len(releases) == 0 {
 		outcome := "miss"
 		if lookupErr != nil {
-			outcome = "error"
-			if errors.Is(lookupErr, context.DeadlineExceeded) {
-				outcome = "timeout"
+			outcome = albumFailure(ctx, lookupErr, "error")
+			if ctx.Err() != nil {
+				return fmt.Errorf("%w: lookup=cancelled: %w", jobs.ErrTransient, ctx.Err())
 			}
 		}
 		a.Provenance = status + " lookup=" + outcome
 		a.AuthoritativeNegative = lookupErr == nil
-		if !tags.compilation && (tags.facts.AlbumName != "" || len(tags.art) > 0) {
+		if !tags.compilation && (tags.facts != (catalog.AlbumCandidate{}) || len(tags.art) > 0) {
 			local := tags.facts
 			local.AlbumEvidence = e
 			local.MetadataVersion = catalog.AlbumMetadataVersion
@@ -123,6 +125,9 @@ func (r albumResolver) handle(ctx context.Context, job jobs.Job) error {
 	if len(art) == 0 {
 		var remote string
 		art, remote, coverErr = r.front(ctx, chosen)
+		if coverErr != nil && ctx.Err() != nil {
+			return fmt.Errorf("%w: archive_cover=cancelled: %w", jobs.ErrTransient, ctx.Err())
+		}
 		status += " archive_cover=" + remote
 	}
 	a.Provenance = status + " lookup=matched"
@@ -154,25 +159,51 @@ func (r albumResolver) record(ctx context.Context, a catalog.AlbumCandidate, dat
 	if err != nil {
 		return err
 	}
-	return r.cat.InsertAlbumCandidateWithCover(ctx, a, catalog.FetchedArtwork{BlobHash: desc.Hash.String(), Size: desc.Size, MIME: "image/" + format})
+	return r.cat.InsertAlbumCandidateWithCover(ctx, a, catalog.FetchedArtwork{BlobHash: desc.Hash.String(), Size: desc.Size, MIME: "image/" + format}, data)
+}
+
+// Check the parent first. Its deadline can end the request before the
+// lookup budget or the artwork client's timeout expires.
+func albumFailure(parent context.Context, err error, fallback string) string {
+	var he *httpjson.Error
+	var ne net.Error
+	switch {
+	case parent.Err() != nil || errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.As(err, &he):
+		switch {
+		case he.Status == http.StatusRequestTimeout:
+			return "timeout"
+		case he.Status == http.StatusTooManyRequests:
+			return "rate_limited"
+		case he.Status >= 500 && he.Status < 600:
+			return "server_error"
+		case he.Status >= 400 && he.Status < 500:
+			return "client_error"
+		}
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "reset"
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout():
+		return "timeout"
+	}
+	return fallback
 }
 
 func (r albumResolver) front(ctx context.Context, a musicbrainz.RecordingAlbum) ([]byte, string, error) {
 	body, _, err := r.fetcher.Fetch(ctx, a.FrontCover())
 	if err != nil {
-		var he *httpjson.Error
-		if errors.As(err, &he) && he.Status < 500 && he.Status != http.StatusTooManyRequests && he.Status != http.StatusRequestTimeout {
+		class := albumFailure(ctx, err, "error")
+		if class == "client_error" {
 			return nil, "unavailable", nil
 		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, "timeout", err
-		}
-		return nil, "error", err
+		return nil, class, err
 	}
 	defer func() { _ = body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(body, maxArtworkBytes))
 	if err != nil {
-		return nil, "unreadable", err
+		return nil, albumFailure(ctx, err, "unreadable"), err
 	}
 	if status := checkAlbumArt(data); status != "usable" {
 		return nil, status, nil
@@ -194,9 +225,11 @@ func chooseAlbum(t albumTags, rs []musicbrainz.RecordingAlbum) (musicbrainz.Reco
 		t.compilation = true
 	}
 	rank := func(a musicbrainz.RecordingAlbum) int {
-		sameID := f.ReleaseID == a.ID
+		sameID := f.ReleaseID != "" && f.ReleaseID == a.ID
 		sameName := strings.EqualFold(f.AlbumName, a.Title) && (f.AlbumArtist == "" || strings.EqualFold(f.AlbumArtist, a.Artist))
-		if a.Compilation || t.compilation && (sameID || f.ReleaseID == "" && sameName) {
+		// Compilation tags disqualify embedded evidence, not a studio
+		// release independently classified by the recording lookup.
+		if a.Compilation {
 			return 4
 		}
 		if !t.compilation {
@@ -218,4 +251,48 @@ func chooseAlbum(t albumTags, rs []musicbrainz.RecordingAlbum) (musicbrainz.Reco
 			cmp.Compare(a.Disc, b.Disc), cmp.Compare(a.Position, b.Position), cmp.Compare(a.TotalTracks, b.TotalTracks))
 	})
 	return best, rank(best) < 2
+}
+
+// restoreAlbumCovers rebuilds a missing private CAS after control restore.
+// Seek one distinct digest at a time so a normal restart reads only the
+// covering index, and never hold a database reader across filesystem I/O.
+func restoreAlbumCovers(ctx context.Context, db *sql.DB, store *cas.FS) error {
+	covers, err := cas.OpenFS(filepath.Join(store.Root(), "album-covers"))
+	if err != nil {
+		return err
+	}
+	var cursor string
+	for {
+		err := db.QueryRowContext(ctx, `SELECT digest FROM music_album_private_covers
+			WHERE digest > ? ORDER BY digest LIMIT 1`, cursor).Scan(&cursor)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		hash, err := hashing.Parse(cursor)
+		if err != nil {
+			return err
+		}
+		ok, err := covers.Has(ctx, hash)
+		if err != nil {
+			return err
+		}
+		if ok {
+			continue
+		}
+		var data []byte
+		err = db.QueryRowContext(ctx, `SELECT recovery_bytes FROM music_album_private_covers
+			WHERE digest = ? LIMIT 1`, cursor).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // The last candidate disappeared during the scan.
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := covers.PutExpecting(ctx, bytes.NewReader(data), hash); err != nil {
+			return err
+		}
+	}
 }

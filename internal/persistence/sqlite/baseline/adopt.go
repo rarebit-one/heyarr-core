@@ -20,9 +20,11 @@ import (
 // table must change this constant, visibly, in the same review.
 const (
 	legacy81Fingerprint = "17489f6ab47422f4642ec3b3381b5b612aff9ce5cf2ef89cc501393911e080e8"
+	// Preserve admission before private cover references were added.
+	legacy82Fingerprint = "5af256ada1cda22563b42bb6386b9ebd4bf7e8fdd2931e0be91a931b764065bb"
 	// LegacyHeadFingerprint is every object of a database the legacy chain
 	// brought to the head LegacyAdoptable names.
-	LegacyHeadFingerprint = "5af256ada1cda22563b42bb6386b9ebd4bf7e8fdd2931e0be91a931b764065bb"
+	LegacyHeadFingerprint = "f9faedf34515430521d18a0799fc4ff313f2f9b71626982cd794c1b5913cc6b9"
 	// OwnedFingerprint is the fabric and personal chains' tables and indexes.
 	OwnedFingerprint = "70d4032d7cd61599b27135ccb0950de74084a6810c276a1faa338e6a285a67cd"
 )
@@ -39,16 +41,22 @@ var legacy81 = func() []int64 {
 	return v
 }()
 
-// LegacyAdoptable is the newest reviewed legacy applied set, including
-// media-only migration 82. Keep it independent of the embedded migrations
-// so adding a migration requires a review of its effect on the baselines.
-var LegacyAdoptable = append(slices.Clone(legacy81), 82)
+// The first media extension predates the private reference table.
+var legacy82 = append(slices.Clone(legacy81), 82)
 
-// The baseline cut and the media-only extension have identical owned DDL.
+// LegacyAdoptable is the newest reviewed legacy applied set, including
+// media-only migrations 82 and 83. Keep it independent of the embedded migrations
+// so adding a migration requires a review of its effect on the baselines.
+var LegacyAdoptable = append(slices.Clone(legacy82), 83)
+
+// The baseline cut and the media-only extensions have identical owned DDL.
 // Each requires its own exact applied set and whole-schema fingerprint.
 func legacyTarget(maxVersion int64) ([]int64, string) {
 	if maxVersion == 81 {
 		return legacy81, legacy81Fingerprint
+	}
+	if maxVersion == 82 {
+		return legacy82, legacy82Fingerprint
 	}
 	return LegacyAdoptable, LegacyHeadFingerprint
 }

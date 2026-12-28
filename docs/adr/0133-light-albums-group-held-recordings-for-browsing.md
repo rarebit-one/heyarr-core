@@ -65,14 +65,25 @@ releases. Compilations come last even when tagged. Within a tier sort by
 date (unknown last), then release ID. Keep usable tags and front art for
 the selected release, discard rejected evidence and fill gaps from the
 release and the existing Cover Art Archive fetcher. If the embedded release
-ID identifies a compilation, discard its tags and art together even when
-the original has the same title and artist. An interrupted probe leaves
-an unresolved candidate and retries before lookup.
+ID identifies a compilation or the tags flag one, discard its tags and art
+together. Rank each lookup release by its own classification. A shared
+title and artist cannot demote a studio release. Retain partial embedded
+facts provisionally if lookup fails. An interrupted probe leaves an
+unresolved candidate and retries before lookup.
 
-Store candidate art in a separate `album-covers` CAS under the storage
-root, outside the blob tree served by the generic digest route. The
-catalog records the digest and reference. Future cover delivery must
-check the current source asset and caller visibility before opening it.
+Store resolved covers in the private `album-covers` CAS. Migration 83 adds
+`music_album_private_covers`, keyed by the full candidate key. Commit the
+digest, MIME type, size and recovery bytes with the candidate. Keep the
+digest in the replay key and leave the ordinary cover reference null.
+Removing a candidate cascades to its private row. Ordinary GC never walks
+this CAS. An independent ordinary copy retains its own visibility and
+lifetime, regardless of insertion order.
+
+Control snapshots carry a recovery copy per reference, increasing backup
+size. At startup the worker restores missing objects in the background,
+verifying each digest before publication. Generic digest routes and catalog
+exports see only ordinary blobs. Authorized cover reads come in change
+three and must recheck the current source asset and caller visibility.
 
 Each enrichment beat queues at most two pages of ten held Works in Work ID
 order. Each page commits its jobs and versioned cursor together. Restart

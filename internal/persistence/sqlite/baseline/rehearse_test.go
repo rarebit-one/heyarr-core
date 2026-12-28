@@ -59,7 +59,8 @@ func TestRehearseAdoptsACopyAndLeavesTheSourceAlone(t *testing.T) {
 	if !b.FingerprintMatches || !b.OwnedMatches {
 		t.Errorf("before: fingerprints %s / %s did not match", b.Fingerprint, b.OwnedFingerprint)
 	}
-	if b.LegacyApplied.Count != 78 || b.LegacyApplied.Max != 82 ||
+	// The private cover migration advances only the legacy chain.
+	if b.LegacyApplied.Count != 79 || b.LegacyApplied.Max != 83 ||
 		len(b.LegacyApplied.Missing)+len(b.LegacyApplied.Extra)+len(b.LegacyApplied.RolledBack) > 0 {
 		t.Errorf("legacy applied: %+v", b.LegacyApplied)
 	}
@@ -90,21 +91,30 @@ func TestRehearseAdoptsACopyAndLeavesTheSourceAlone(t *testing.T) {
 	}
 }
 
-func TestRehearseLegacy81(t *testing.T) {
+func TestRehearseEarlierHeads(t *testing.T) {
 	ctx := t.Context()
 	db := testdb.Migrated(t)
-	if err := sqlite.MigrateDown(ctx, db); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "legacy.db")
-	mustExec(t, db.Writer(), `VACUUM INTO ?`, path)
-	r, err := baseline.Rehearse(ctx, path, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !r.OK() || r.Before.LegacyApplied.Count != 77 || r.Before.LegacyApplied.Max != 81 ||
-		r.Before.Fingerprint != "17489f6ab47422f4642ec3b3381b5b612aff9ce5cf2ef89cc501393911e080e8" {
-		t.Fatalf("legacy 81 rehearsal: %+v", r)
+	// Undo each media-only extension and check the exact earlier head.
+	for _, head := range []struct {
+		version     int64
+		fingerprint string
+	}{
+		{82, "5af256ada1cda22563b42bb6386b9ebd4bf7e8fdd2931e0be91a931b764065bb"},
+		{81, "17489f6ab47422f4642ec3b3381b5b612aff9ce5cf2ef89cc501393911e080e8"},
+	} {
+		if err := sqlite.MigrateDown(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "legacy.db")
+		mustExec(t, db.Writer(), `VACUUM INTO ?`, path)
+		r, err := baseline.Rehearse(ctx, path, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !r.OK() || int64(r.Before.LegacyApplied.Count) != head.version-4 || r.Before.LegacyApplied.Max != head.version ||
+			r.Before.Fingerprint != head.fingerprint {
+			t.Fatalf("legacy %d rehearsal: %+v", head.version, r)
+		}
 	}
 
 	// An applied row alone cannot turn the schema at the cut into head 82.
@@ -302,10 +312,11 @@ func TestReportOKRequiresEveryRow(t *testing.T) {
 		t.Fatalf("the baseline report does not pass: %+v", pass)
 	}
 	for name, mutate := range map[string]func(*baseline.Report){
-		"source changed":          func(r *baseline.Report) { r.Source.Untouched = false },
-		"copy differs":            func(r *baseline.Report) { r.Source.CopyMatches = false },
-		"legacy version missing":  func(r *baseline.Report) { r.Before.LegacyApplied.Missing = []int64{82} },
-		"legacy version extra":    func(r *baseline.Report) { r.Before.LegacyApplied.Extra = []int64{83} },
+		"source changed":         func(r *baseline.Report) { r.Source.Untouched = false },
+		"copy differs":           func(r *baseline.Report) { r.Source.CopyMatches = false },
+		"legacy version missing": func(r *baseline.Report) { r.Before.LegacyApplied.Missing = []int64{82} },
+		// The first unreviewed version follows private covers at 83.
+		"legacy version extra":    func(r *baseline.Report) { r.Before.LegacyApplied.Extra = []int64{84} },
 		"legacy rolled back":      func(r *baseline.Report) { r.Before.LegacyApplied.RolledBack = []int64{82} },
 		"whole fingerprint":       func(r *baseline.Report) { r.Before.FingerprintMatches = false },
 		"owned fingerprint":       func(r *baseline.Report) { r.Before.OwnedMatches = false },

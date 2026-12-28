@@ -361,7 +361,7 @@ func TestSchemaVersionIsTheHighestAppliedMigration(t *testing.T) {
 }
 
 func TestMusicAlbumMigration(t *testing.T) {
-	for _, from := range []int64{0, 81} {
+	for _, from := range []int64{0, 81, 82} {
 		t.Run(fmt.Sprintf("from_%d", from), func(t *testing.T) {
 			db := openUnmigrated(t)
 			ctx := t.Context()

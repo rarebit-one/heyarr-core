@@ -57,17 +57,17 @@ func fetchWith(t *testing.T, set schemaset.Set, dir string, m backup.Manifest, s
 	})
 }
 
-// A legacy backup at the adoptable head (version 82) is not "too new" for a
+// A legacy backup at the adoptable head (version 83, including private covers) is not "too new" for a
 // split binary whose chains start at 1 (#975): the dry run admits it and the
 // restore adopts it.
 func TestASplitBinaryRecoversALegacyBackup(t *testing.T) {
 	dir, m, seed := backupOfSet(t, schemaset.Legacy{}, nil)
-	if m.SchemaVersion != 82 {
-		t.Fatalf("the legacy backup's manifest says %d, want 82", m.SchemaVersion)
+	if m.SchemaVersion != 83 {
+		t.Fatalf("the legacy backup's manifest says %d, want 83", m.SchemaVersion)
 	}
 	plan, err := fetchWith(t, schemaset.Split{}, dir, m, seed)
 	if err != nil {
-		t.Fatalf("a split binary's dry run refused a legacy-82 backup: %v", err)
+		t.Fatalf("a split binary's dry run refused a legacy-83 backup: %v", err)
 	}
 	dataDir := t.TempDir()
 	if err := recover.Apply(t.Context(), plan, seed, recover.ApplyOptions{DataDir: dataDir, Schema: schemaset.Split{}}); err != nil {

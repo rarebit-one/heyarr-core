@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/rarebit-one/heyarr-core/internal/domain/secret"
-	"github.com/rarebit-one/heyarr-core/internal/providers/httpjson"
 )
 
 // RecordingAlbum describes one appearance of the exact recording.
@@ -44,7 +42,7 @@ type recordingEdition struct {
 
 // RecordingAlbums uses the configured client's ordinary limited round trip.
 // Unlike discovery this needs release groups and the recording's track slots.
-// A 404 or an explicitly empty list is a definitive miss. A malformed or
+// Only an explicitly empty list is a definitive miss. A malformed or
 // mismatched response must never become a permanent negative.
 func (c *Client) RecordingAlbums(ctx context.Context, id string) ([]RecordingAlbum, error) {
 	parsed, err := uuid.Parse(id)
@@ -57,10 +55,6 @@ func (c *Client) RecordingAlbums(ctx context.Context, id string) ([]RecordingAlb
 	}
 	path := fmt.Sprintf("%s/recording/%s?fmt=json&inc=releases+release-groups+media+artist-credits", c.endpoint, parsed)
 	if err := c.get(ctx, path, "recording albums", &result); err != nil {
-		var he *httpjson.Error
-		if errors.As(err, &he) && he.Status == http.StatusNotFound {
-			return nil, nil
-		}
 		return nil, err
 	}
 	if !strings.EqualFold(result.ID, id) || result.Releases == nil {
